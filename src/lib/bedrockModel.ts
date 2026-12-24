@@ -40,6 +40,8 @@ interface WeaponAssetConfig {
   adsBoneOffset: Vec3Tuple;
   shellBoneName: string;
   shellStripBeforeZ: number | null;
+  shellScale: number;
+  shellPortOffset: Vec3Tuple;
   magCloneBoneName: string | null;
 }
 
@@ -55,6 +57,9 @@ const WEAPON_ASSET_CONFIGS: Record<PrimaryWeaponId, WeaponAssetConfig> = {
     shellBoneName: '762x2',
     // Strip the copper/yellow projectile tip (z <= -4.703) while safely keeping the hollow steel mouth (z >= -4.338)
     shellStripBeforeZ: -4.5,
+    shellScale: 1,
+    // Exact offset in shellBone local Bedrock units from shell pivot [-0.5, 9.15, 0.225] to AK-47 open ejection port window
+    shellPortOffset: [0.42, 0.07, -0.645],
     magCloneBoneName: 'mag_standard',
   },
   awp: {
@@ -68,6 +73,9 @@ const WEAPON_ASSET_CONFIGS: Record<PrimaryWeaponId, WeaponAssetConfig> = {
     adsBoneOffset: [-0.2, 0.836, 0],
     shellBoneName: '86x5',
     shellStripBeforeZ: null,
+    shellScale: 1,
+    // Exact offset in shellBone local Bedrock units from shell pivot [-0.188, 7.938, 1.938] to AWP open port window
+    shellPortOffset: [0.55, -0.1, 0.11],
     magCloneBoneName: null,
   },
 };
@@ -1298,6 +1306,8 @@ export interface WeaponRig {
   getMuzzleWorldPosition: (target: THREE.Vector3) => THREE.Vector3;
   /** Get current world position of ejection port / shell bone */
   getShellWorldPosition: (target: THREE.Vector3) => boolean;
+  /** Get exact world position & orientation of the weapon's open ejection port window */
+  getShellWorldTransform: (posOut: THREE.Vector3, quatOut: THREE.Quaternion) => boolean;
   /** Get current world position of primary magazine bone */
   getMagWorldPosition: (target: THREE.Vector3) => boolean;
   /** Get exact world center & quaternion of the animated dropped magazine bone (additional_magazine / mag_standard2) */
@@ -1880,7 +1890,19 @@ export async function loadWeaponRig(
 
   const getShellWorldPosition = (target: THREE.Vector3): boolean => {
     if (!shellBone) return false;
-    shellBone.getWorldPosition(target);
+    target.set(cfg.shellPortOffset[0], cfg.shellPortOffset[1], cfg.shellPortOffset[2]);
+    shellBone.localToWorld(target);
+    return true;
+  };
+
+  const getShellWorldTransform = (
+    posOut: THREE.Vector3,
+    quatOut: THREE.Quaternion,
+  ): boolean => {
+    if (!shellBone) return false;
+    posOut.set(cfg.shellPortOffset[0], cfg.shellPortOffset[1], cfg.shellPortOffset[2]);
+    shellBone.localToWorld(posOut);
+    shellBone.getWorldQuaternion(quatOut);
     return true;
   };
 
@@ -1950,6 +1972,7 @@ export async function loadWeaponRig(
     layOnBroadSide: boolean,
     stripBeforeZ: number | null = null,
     preserveBoneFrame = false,
+    extraScale = 1,
   ): ClonedWeaponProp | null => {
     if (!boneName) return null;
     const node = boneMap.get(boneName);
@@ -1993,7 +2016,7 @@ export async function loadWeaponRig(
     if (meshCount === 0) return null;
 
     // Center the cloned bone geometry around (0, 0, 0) in scaled world space so spinning & floor contact are exact
-    const worldScale = BEDROCK_UNIT_SCALE * scaleMultiplier;
+    const worldScale = BEDROCK_UNIT_SCALE * scaleMultiplier * extraScale;
     const pivotWrap = new THREE.Group();
     pivotWrap.scale.setScalar(worldScale);
     pivotWrap.add(inner);
@@ -2031,7 +2054,7 @@ export async function loadWeaponRig(
 
   // Pre-measure exact cloned bone metadata without allocating during combat
   const cloneShellObject = (): ClonedWeaponProp | null =>
-    buildClonedBoneProp(cfg.shellBoneName, false, cfg.shellStripBeforeZ);
+    buildClonedBoneProp(cfg.shellBoneName, false, cfg.shellStripBeforeZ, false, cfg.shellScale);
 
   const cloneMagObject = (): ClonedWeaponProp | null =>
     buildClonedBoneProp(droppedMagBoneName, true, null, true);
@@ -2071,6 +2094,7 @@ export async function loadWeaponRig(
     update,
     getMuzzleWorldPosition,
     getShellWorldPosition,
+    getShellWorldTransform,
     getMagWorldPosition,
     getDroppedMagWorldTransform,
     setAdditionalMagHidden,
@@ -2081,3 +2105,106 @@ export async function loadWeaponRig(
     dispose,
   };
 }
+
+export async function loadBedrockModelGroup(
+  geoUrl: string,
+  texUrl: string,
+  scale = 1 / 16,
+  alphaTest = 0.4,
+): Promise<THREE.Group> {
+  const [geoRes, texture] = await Promise.all([
+    fetch(geoUrl).then((r) => {
+      if (!r.ok) throw new Error(`Failed to load ${geoUrl}`);
+      return r.json() as Promise<BedrockGeoFile>;
+    }),
+    loadTexture(texUrl),
+  ]);
+
+  const geo = geoRes['minecraft:geometry']?.[0];
+  if (!geo) throw new Error(`Invalid Bedrock geometry: ${geoUrl}`);
+
+  const texW = geo.description.texture_width || 16;
+  const texH = geo.description.texture_height || 16;
+  const texImg = texture.image as { width?: number; height?: number } | undefined;
+  const actualTexW = texImg?.width || texW;
+  const actualTexH = texImg?.height || texH;
+
+  const material = new THREE.MeshStandardMaterial({
+    map: texture,
+    alphaTest,
+    transparent: alphaTest > 0,
+    side: THREE.DoubleSide,
+    roughness: 0.8,
+    metalness: 0.05,
+  });
+
+  const group = new THREE.Group();
+  const wrapper = new THREE.Group();
+  wrapper.rotation.y = Math.PI;
+  wrapper.scale.setScalar(scale);
+  group.add(wrapper);
+
+  const rawPivots = new Map<string, Vec3Tuple>();
+  for (const bDef of geo.bones) {
+    rawPivots.set(bDef.name, bDef.pivot ?? [0, 0, 0]);
+  }
+
+  const boneMap = new Map<string, THREE.Group>();
+  for (const bDef of geo.bones) {
+    const bGroup = new THREE.Group();
+    bGroup.name = bDef.name;
+    bGroup.rotation.order = 'ZYX';
+
+    const pivot = bDef.pivot ?? [0, 0, 0];
+    const parentPivot = bDef.parent ? (rawPivots.get(bDef.parent) ?? [0, 0, 0]) : [0, 0, 0];
+    const restPos: Vec3Tuple = [
+      -(pivot[0] - parentPivot[0]),
+      pivot[1] - parentPivot[1],
+      pivot[2] - parentPivot[2],
+    ];
+    bGroup.position.set(restPos[0], restPos[1], restPos[2]);
+
+    if (bDef.rotation) {
+      bGroup.rotation.set(
+        -bDef.rotation[0] * DEG2RAD,
+        -bDef.rotation[1] * DEG2RAD,
+        bDef.rotation[2] * DEG2RAD,
+        'ZYX',
+      );
+    }
+
+    if (bDef.poly_mesh) {
+      const meshGeo = buildPolyMeshGeometry(bDef.poly_mesh, pivot, texW, texH, actualTexW, actualTexH);
+      const mesh = new THREE.Mesh(meshGeo, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      bGroup.add(mesh);
+    }
+
+    if (bDef.cubes) {
+      const spaceOffset: Vec3Tuple = [-pivot[0], pivot[1], pivot[2]];
+      for (const cube of bDef.cubes) {
+        const cubeGeo = buildCubeGeometry(cube, pivot, texW, texH, actualTexW, actualTexH, undefined, spaceOffset);
+        const mesh = new THREE.Mesh(cubeGeo, material);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        bGroup.add(mesh);
+      }
+    }
+
+    boneMap.set(bDef.name, bGroup);
+  }
+
+  for (const bDef of geo.bones) {
+    const bGroup = boneMap.get(bDef.name);
+    if (!bGroup) continue;
+    if (bDef.parent && boneMap.has(bDef.parent)) {
+      boneMap.get(bDef.parent)!.add(bGroup);
+    } else {
+      wrapper.add(bGroup);
+    }
+  }
+
+  return group;
+}
+

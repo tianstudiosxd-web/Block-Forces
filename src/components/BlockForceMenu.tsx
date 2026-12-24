@@ -34,6 +34,7 @@ import {
   renderHeadgearThumbnail,
   renderSkinThumbnail,
 } from '../lib/characterThumbnail';
+import { renderWeaponThumbnail } from '../lib/weaponThumbnail';
 import { HEADGEAR, SKINS, xpRequiredForLevel } from '../lib/blockForceStore';
 import { soundEngine } from '../lib/soundEngine';
 import {
@@ -511,6 +512,12 @@ export function BlockForceMenu({
         renderHeadgearThumbnail(account.wardrobe.skin, hg.id);
       });
     }
+    tasks.push(() => {
+      void renderWeaponThumbnail('ak47');
+    });
+    tasks.push(() => {
+      void renderWeaponThumbnail('awp');
+    });
     let timer = 0;
     const runNext = () => {
       if (cancelled || step >= tasks.length) return;

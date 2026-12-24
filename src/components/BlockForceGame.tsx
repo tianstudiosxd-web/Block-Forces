@@ -19,6 +19,7 @@ import type {
   WardrobeConfig,
 } from '../types/blockForce';
 import { createMinecraftEnvironment } from '../lib/environment';
+import { createVolumetricFogSystem } from '../lib/volumetricFog';
 import {
   type ArenaCollider,
   type BlockSurfaceKind,
@@ -195,6 +196,24 @@ export function BlockForceGame({
   const crosshairBottomRef = useRef<HTMLSpanElement | null>(null);
   const pausedRef = useRef(false);
   const restartSignalRef = useRef<(() => void) | null>(null);
+  const pointerLockActiveRef = useRef(false);
+  const lastPointerLockExitAtRef = useRef(0);
+
+  const requestCanvasPointerLock = (target: HTMLElement | null | undefined) => {
+    if (!target || typeof target.requestPointerLock !== 'function') return;
+    if (document.pointerLockElement === target) return;
+    if (performance.now() - lastPointerLockExitAtRef.current < 1500) return;
+    try {
+      const maybePromise = target.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {
+          lastPointerLockExitAtRef.current = performance.now();
+        });
+      }
+    } catch {
+      // Ignore browser pointer lock cooldown or sandboxed iframe restrictions
+    }
+  };
 
   const primaryWeapon = getWeaponSpec(account.loadout.primary);
   const tacticalKit = getTacticalSpec(account.loadout.tactical);
@@ -279,14 +298,17 @@ export function BlockForceGame({
     const renderer = createStudioRenderer(container, isSoftwareGl, account.settings.graphics);
     renderer.autoClear = false;
     const scene = new THREE.Scene();
-    const horizon = new THREE.Color('#a4cef5');
-    const fogDensity = 0.0068;
+    const horizon = new THREE.Color('#97c4ef');
+    const fogDensity = 0.0064;
     scene.fog = new THREE.FogExp2(horizon, fogDensity);
     const envTex = applyStudioEnvironment(
       renderer,
       scene,
       isSoftwareGl || account.settings.graphics === 'performance',
     );
+    if (envTex) {
+      scene.environmentIntensity = 0.72;
+    }
 
     const camera = new THREE.PerspectiveCamera(
       account.settings.fov,
@@ -296,21 +318,38 @@ export function BlockForceGame({
     );
     scene.add(camera);
 
-    const sunDir = new THREE.Vector3(0.5, 0.48, 0.72).normalize();
-    const hemi = new THREE.HemisphereLight('#c8e4ff', '#506440', 0.98);
+    // Golden-afternoon sun rig + cool sky fill + warm ground bounce + cool sky rim
+    const sunDir = new THREE.Vector3(0.54, 0.42, 0.73).normalize();
+    const hemi = new THREE.HemisphereLight('#9ec7ff', '#3f4f36', 0.86);
     hemi.layers.enable(1);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight('#fff0cc', 2.2);
+
+    const sun = new THREE.DirectionalLight('#ffe4b5', 2.35);
     sun.layers.enable(1);
-    sun.position.copy(sunDir).multiplyScalar(38);
+    sun.position.copy(sunDir).multiplyScalar(44);
     sun.castShadow = !isSoftwareGl && account.settings.graphics !== 'performance';
-    const shadowSize = account.settings.graphics === 'fancy' ? 1024 : 768;
+    const shadowSize = account.settings.graphics === 'fancy' ? 2048 : 1024;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
-    sun.shadow.camera.left = -28;
-    sun.shadow.camera.right = 28;
-    sun.shadow.camera.top = 28;
-    sun.shadow.camera.bottom = -28;
+    sun.shadow.bias = -0.00045;
+    sun.shadow.normalBias = 0.025;
+    sun.shadow.radius = 2.6;
+    sun.shadow.camera.near = 6;
+    sun.shadow.camera.far = 92;
+    sun.shadow.camera.left = -30;
+    sun.shadow.camera.right = 30;
+    sun.shadow.camera.top = 30;
+    sun.shadow.camera.bottom = -30;
     scene.add(sun);
+
+    const bounceLight = new THREE.DirectionalLight('#ffd59e', 0.34);
+    bounceLight.layers.enable(1);
+    bounceLight.position.set(-18, 9, -24);
+    scene.add(bounceLight);
+
+    const skyRim = new THREE.DirectionalLight('#8ac2ff', 0.38);
+    skyRim.layers.enable(1);
+    skyRim.position.set(-24, 22, -28);
+    scene.add(skyRim);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const env = createMinecraftEnvironment(24, maxAniso, sunDir, {
@@ -325,6 +364,16 @@ export function BlockForceGame({
 
     const arena = createBlockForceArena(maxAniso);
     scene.add(arena.group);
+
+    const volumetricFog = createVolumetricFogSystem({
+      sunDirection: sunDir,
+      horizonColor: horizon,
+      isMobile: window.innerWidth < 900,
+      isLowQuality: isSoftwareGl || account.settings.graphics === 'performance',
+    });
+    scene.add(volumetricFog.group);
+    volumetricFog.applyToObject(env.group);
+    volumetricFog.applyToObject(arena.group);
 
     // Extra textures for placed blocks, TNT, and target blocks
     const oakTex = createPixelBlockTexture('oak_planks', maxAniso);
@@ -353,6 +402,9 @@ export function BlockForceGame({
             : cobbleTex,
       roughness: 0.86,
     });
+    volumetricFog.applyToMaterial(targetMat);
+    tntMats.forEach((m) => volumetricFog.applyToMaterial(m));
+    volumetricFog.applyToMaterial(placedMat);
 
     // Viewmodel AK-47 Bedrock rig attached to camera (rendered on Layer 1 after depth clear for 0% block clipping)
     const vmPivot = new THREE.Group();
@@ -362,8 +414,8 @@ export function BlockForceGame({
     vmPivot.layers.set(1);
     camera.add(vmPivot);
 
-    // Subtle dedicated fill light for viewmodel readability in shadows
-    const vmLight = new THREE.PointLight('#fff4de', 0.9, 3.2);
+    // Subtle dedicated fill light calibrated for realistic light/shadow contrast on the weapon
+    const vmLight = new THREE.PointLight('#fff4de', 0.55, 3.2);
     vmLight.layers.enable(1);
     vmLight.position.set(0.25, 0.25, -0.15);
     camera.add(vmLight);
@@ -570,8 +622,15 @@ export function BlockForceGame({
           magHandoffElapsed = 0;
           magHandoffHasSample = false;
         }
-        // AI AWP bolt-action: eject exact blocky .338 Lapua casing right as the bolt pulls back
-        if (effectName === 'ai_awp.rechamber_out' && pendingAwpShell) {
+        // AI AWP bolt-action: eject exact .338 Lapua casing right as the bolt pulls wide open past the ejection port
+        if (effectName === 'ai_awp.rechember_ejectclick' && pendingAwpShell) {
+          pendingAwpShell = false;
+          pendingAkShellTimers.push(0.075);
+        } else if (
+          effectName === 'ai_awp.rechamber_out' &&
+          pendingAwpShell &&
+          ak47Rig?.getActiveAction() !== 'animation.ai_awp.bolt'
+        ) {
           pendingAwpShell = false;
           spawnSpentShell();
         }
@@ -654,17 +713,19 @@ export function BlockForceGame({
     const leafTex0 = createMinecraftLeafTexture(0);
     const leafTex1 = createMinecraftLeafTexture(1);
     const leafTex2 = createMinecraftLeafTexture(2);
-    const leafMats = [leafTex0, leafTex1, leafTex2].map(
-      (map) =>
-        new THREE.MeshStandardMaterial({
-          map,
-          alphaTest: 0.45,
-          side: THREE.DoubleSide,
-          roughness: 0.94,
-          metalness: 0.0,
-          envMapIntensity: 0.12,
-        }),
-    );
+    const leafMats = [leafTex0, leafTex1, leafTex2].map((map) => {
+      const mat = new THREE.MeshLambertMaterial({
+        map,
+        alphaTest: 0.5,
+        side: THREE.DoubleSide,
+        envMapIntensity: 0,
+      });
+      volumetricFog.applyToMaterial(mat);
+      return mat;
+    });
+    volumetricFog.applyToMaterial(sharedBulletHoleMat);
+    gunSmokeMats.forEach((m) => volumetricFog.applyToMaterial(m));
+    volumetricFog.applyToMaterial(impactDustMat);
     const particleGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
     const leafFlakeGeo = new THREE.PlaneGeometry(0.28, 0.28);
     const smokeCubeGeo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
@@ -729,8 +790,11 @@ export function BlockForceGame({
     const _propPrevPos = new THREE.Vector3();
     const _propFwd = new THREE.Vector3();
     const _propRight = new THREE.Vector3();
+    const _propCamUp = new THREE.Vector3();
     const _propDir = new THREE.Vector3();
     const _propInvQ = new THREE.Quaternion();
+    const _propPortQuat = new THREE.Quaternion();
+    const _propTmpQuat = new THREE.Quaternion();
     const _propBasisX = new THREE.Vector3();
     const _propBasisY = new THREE.Vector3();
     const _propBasisZ = new THREE.Vector3();
@@ -799,6 +863,7 @@ export function BlockForceGame({
     // Game mutable state
     const playerPos = new THREE.Vector3(0, PLAYER_HEIGHT, 16);
     const playerVel = new THREE.Vector3();
+    const playerHorizVel = new THREE.Vector3();
     let yaw = 0; // looking toward -Z
     let pitch = 0;
     let grounded = true;
@@ -809,6 +874,7 @@ export function BlockForceGame({
     let reloadWasEmpty = false;
     let magDroppedThisReload = false;
     let pendingAwpShell = false;
+    const pendingAkShellTimers: number[] = [];
     let fireCooldown = 0;
     let boltDelayTimer = -1;
     let pendingEmptyReloadTimer = -1;
@@ -894,6 +960,7 @@ export function BlockForceGame({
       }
       oppRig = createDuelOpponentRig(wardrobe, weaponId);
       oppRig.group.position.copy(oppPos);
+      volumetricFog.applyToObject(oppRig.group);
       dynamicGroup.add(oppRig.group);
     };
 
@@ -903,6 +970,7 @@ export function BlockForceGame({
       let mat = particleMatCache.get(colorHex);
       if (!mat) {
         mat = new THREE.MeshBasicMaterial({ color: colorHex });
+        volumetricFog.applyToMaterial(mat);
         particleMatCache.set(colorHex, mat);
       }
       return mat;
@@ -1380,6 +1448,7 @@ export function BlockForceGame({
           sp[1] + (Math.random() - 0.5) * 1.6,
         );
         rig.group.position.copy(pos);
+        volumetricFog.applyToObject(rig.group);
         dynamicGroup.add(rig.group);
         const maxHp = variant === 'heavy' ? 125 + waveNum * 15 : 65 + waveNum * 10;
         enemies.push({
@@ -1504,6 +1573,10 @@ export function BlockForceGame({
     };
 
     const isPropFlatOnBroadSide = (prop: GroundProp, minAlign = 0.94): boolean => {
+      if (prop.kind === 'shell') {
+        // Spent casings have 4 symmetric side faces (±bx, ±by) around long axis Z
+        return Math.max(Math.abs(prop.bx.y), Math.abs(prop.by.y)) >= minAlign;
+      }
       const h = prop.halfExtents;
       const maxH = Math.max(h.x, h.y, h.z);
       const minH = Math.min(h.x, h.y, h.z);
@@ -1759,43 +1832,70 @@ export function BlockForceGame({
       const cloned = ak47Rig.cloneShellObject();
       if (!cloned) return;
       const isAwp = primaryWeapon.id === 'awp';
-      camera.getWorldDirection(_propFwd);
-      _propRight.crossVectors(_propFwd, _up).normalize();
-      if (!ak47Rig.getShellWorldPosition(_propPos)) {
+
+      const hasPortTransform = ak47Rig.getShellWorldTransform(_propPos, _propPortQuat);
+      if (!hasPortTransform) {
+        _propPortQuat.copy(camera.quaternion);
+        camera.getWorldDirection(_propFwd);
+        _propRight.crossVectors(_propFwd, _up);
+        if (_propRight.lengthSq() < 1e-6) {
+          _propRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+        }
+        _propRight.normalize();
+        _propCamUp.crossVectors(_propRight, _propFwd).normalize();
         _propPos
           .copy(camera.position)
           .addScaledVector(_propFwd, 0.42)
-          .addScaledVector(_propRight, 0.16);
-        _propPos.y -= 0.1;
+          .addScaledVector(_propRight, 0.16)
+          .addScaledVector(_propCamUp, -0.09);
+      } else {
+        // Align ejection basis directly to the gun receiver & ejection port tilt during fire/bolt animations
+        _propFwd.set(0, 0, -1).applyQuaternion(_propPortQuat).normalize();
+        _propRight.set(1, 0, 0).applyQuaternion(_propPortQuat).normalize();
+        _propCamUp.set(0, 1, 0).applyQuaternion(_propPortQuat).normalize();
       }
+
       const { mesh, halfExtents } = cloned;
       const minHalf = Math.min(halfExtents.x, halfExtents.y, halfExtents.z);
-      ensurePropSpawnClear(camera.position, _propPos, minHalf + 0.02);
+      ensurePropSpawnClear(camera.position, _propPos, minHalf + 0.015);
       mesh.position.copy(_propPos);
-      mesh.quaternion.setFromEuler(
+
+      // Start aligned directly inside the receiver's ejection port opening with subtle extractor rim deflection
+      _propTmpQuat.setFromEuler(
         new THREE.Euler(
-          Math.random() * Math.PI,
-          Math.random() * Math.PI * 2,
-          Math.random() * Math.PI,
+          0.12 + (Math.random() - 0.5) * 0.12,
+          -0.3 + (Math.random() - 0.5) * 0.18,
+          (Math.random() - 0.5) * 0.24,
           'YXZ',
         ),
       );
+      mesh.quaternion.copy(_propPortQuat).multiply(_propTmpQuat);
       dynamicGroup.add(mesh);
 
-      // Eject briskly to the right with slight upward arc & forward carry
-      const ejectRight = (isAwp ? 1.85 : 2.25) + Math.random() * 0.75;
-      const ejectUp = (isAwp ? 1.35 : 1.55) + Math.random() * 0.55;
-      const ejectFwd = (Math.random() - 0.35) * 0.65;
+      // Realistic right-and-rearward ejection arc: clears out of the port hole & never falls forward ahead of the gun
+      const ejectRight = (isAwp ? 2.15 : 2.7) + Math.random() * (isAwp ? 0.45 : 0.65);
+      const ejectUp = (isAwp ? 1.35 : 1.65) + Math.random() * (isAwp ? 0.35 : 0.45);
+      const ejectFwd = -((isAwp ? 1.4 : 1.3) + Math.random() * (isAwp ? 0.45 : 0.55));
       const vel = new THREE.Vector3()
         .addScaledVector(_propRight, ejectRight)
+        .addScaledVector(_propCamUp, ejectUp)
         .addScaledVector(_propFwd, ejectFwd);
-      vel.y += ejectUp;
-      vel.addScaledVector(playerVel, 0.45);
+      vel.x += playerHorizVel.x * 0.85;
+      vel.z += playerHorizVel.z * 0.85;
+      vel.y += playerVel.y * 0.5;
 
       if (spentShells.length >= 48) {
         const oldest = spentShells.shift();
         if (oldest) dynamicGroup.remove(oldest.mesh);
       }
+
+      // Spin end-over-end relative to the weapon's ejection port frame
+      const angVel = new THREE.Vector3(
+        (Math.random() > 0.5 ? 1 : -1) * (18 + Math.random() * 11),
+        -(14 + Math.random() * 10),
+        (Math.random() - 0.5) * 14,
+      ).applyQuaternion(_propPortQuat);
+
       const shellProp: GroundProp = {
         mesh,
         halfExtents: halfExtents.clone(),
@@ -1803,19 +1903,15 @@ export function BlockForceGame({
         mass: 1.0,
         minHalf,
         vel,
-        angVel: new THREE.Vector3(
-          (Math.random() - 0.5) * 28,
-          (Math.random() - 0.5) * 20,
-          (Math.random() > 0.5 ? 1 : -1) * (16 + Math.random() * 14),
-        ),
+        angVel,
         bx: new THREE.Vector3(1, 0, 0),
         by: new THREE.Vector3(0, 1, 0),
         bz: new THREE.Vector3(0, 0, 1),
         extX: halfExtents.x,
         extY: halfExtents.y,
         extZ: halfExtents.z,
-        bounce: 0.44,
-        friction: 0.48,
+        bounce: 0.48,
+        friction: 0.42,
         bounces: 0,
         sleepTimer: 0,
         supportedTime: 0,
@@ -1932,6 +2028,7 @@ export function BlockForceGame({
 
       playerPos.set(0, PLAYER_HEIGHT, mySpawnZ);
       playerVel.set(0, 0, 0);
+      playerHorizVel.set(0, 0, 0);
       yaw = mySpawnYaw;
       pitch = 0;
       grounded = true;
@@ -1939,6 +2036,8 @@ export function BlockForceGame({
       ammo = primaryWeapon.magSize;
       reloading = false;
       reloadTimer = 0;
+      pendingAwpShell = false;
+      pendingAkShellTimers.length = 0;
       boltDelayTimer = -1;
       pendingEmptyReloadTimer = -1;
       recoilCamPitch = 0;
@@ -1987,6 +2086,7 @@ export function BlockForceGame({
         mode === 'duel' ? (duelMySlot === 0 ? 18 : -18) : mode === 'target_range' ? 6 : 16,
       );
       playerVel.set(0, 0, 0);
+      playerHorizVel.set(0, 0, 0);
       yaw = mode === 'duel' && duelMySlot === 1 ? Math.PI : 0;
       pitch = 0;
       grounded = true;
@@ -1997,6 +2097,7 @@ export function BlockForceGame({
       reloadWasEmpty = false;
       magDroppedThisReload = false;
       pendingAwpShell = false;
+      pendingAkShellTimers.length = 0;
       fireCooldown = 0;
       boltDelayTimer = -1;
       pendingEmptyReloadTimer = -1;
@@ -2093,7 +2194,10 @@ export function BlockForceGame({
       if (gameOver) return;
       gameOver = true;
       soundEngine.stopAk47Foley();
-      document.exitPointerLock?.();
+      if (document.pointerLockElement) {
+        lastPointerLockExitAtRef.current = performance.now();
+        document.exitPointerLock?.();
+      }
       const accuracy = shotsFired > 0 ? Math.min(100, Math.round((shotsHit / shotsFired) * 100)) : 0;
       const xpEarned =
         mode === 'duel'
@@ -2574,7 +2678,8 @@ export function BlockForceGame({
           boltDelayTimer = 0.24;
         }
       } else {
-        spawnSpentShell();
+        // Sync AK-47 ejection with bolt carrier full rearward peak (~42ms after trigger pull)
+        pendingAkShellTimers.push(0.042);
       }
 
       camera.getWorldDirection(_aimDir);
@@ -2761,11 +2866,12 @@ export function BlockForceGame({
         if (pausedRef.current) {
           resetActiveInputs();
           soundEngine.stopAk47Foley();
-          document.exitPointerLock?.();
+          if (document.pointerLockElement) {
+            lastPointerLockExitAtRef.current = performance.now();
+            document.exitPointerLock?.();
+          }
         } else if (window.matchMedia('(pointer: fine)').matches) {
-          try {
-            renderer.domElement.requestPointerLock?.();
-          } catch {}
+          requestCanvasPointerLock(renderer.domElement);
         }
         setHud((prev) => ({ ...prev, paused: pausedRef.current }));
         return;
@@ -2818,11 +2924,7 @@ export function BlockForceGame({
       soundEngine.unlock();
       if (e.button === 0 && window.matchMedia('(pointer: fine)').matches) {
         if (!document.pointerLockElement) {
-          try {
-            renderer.domElement.requestPointerLock?.();
-          } catch {
-            // Pointer lock may be blocked in sandboxed iframes
-          }
+          requestCanvasPointerLock(renderer.domElement);
         }
         inputRef.current.firing = true;
       } else if (e.button === 2) {
@@ -2912,16 +3014,27 @@ export function BlockForceGame({
 
     const onPointerLockChange = () => {
       if (document.pointerLockElement === renderer.domElement) {
+        pointerLockActiveRef.current = true;
         pointerLockSkipFrames = 2;
         inputRef.current.lookId = -1;
-      } else if (!gameOver && !pausedRef.current) {
-        pausedRef.current = true;
-        resetActiveInputs();
-        soundEngine.stopAk47Foley();
-        setHud((prev) => ({ ...prev, paused: true }));
+      } else {
+        if (pointerLockActiveRef.current) {
+          pointerLockActiveRef.current = false;
+          lastPointerLockExitAtRef.current = performance.now();
+        }
+        if (!gameOver && !pausedRef.current) {
+          pausedRef.current = true;
+          resetActiveInputs();
+          soundEngine.stopAk47Foley();
+          setHud((prev) => ({ ...prev, paused: true }));
+        }
       }
     };
+    const onPointerLockError = () => {
+      lastPointerLockExitAtRef.current = performance.now();
+    };
     document.addEventListener('pointerlockchange', onPointerLockChange);
+    document.addEventListener('pointerlockerror', onPointerLockError);
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -3124,11 +3237,20 @@ export function BlockForceGame({
           resolveHorizontal(playerPos, PLAYER_RADIUS);
         }
 
-        // Actual horizontal displacement speed (stops head bob when pushing against a wall)
+        // Actual horizontal displacement speed (stops head bob when pushing against a wall & feeds shell inheritance)
         const dispX = playerPos.x - prevPosX;
         const dispZ = playerPos.z - prevPosZ;
         const actualSpeed = dt > 1e-4 ? Math.hypot(dispX, dispZ) / dt : 0;
         const speedNorm = THREE.MathUtils.clamp(actualSpeed / speed, 0, 1);
+        if (dt > 1e-4) {
+          playerHorizVel.set(
+            THREE.MathUtils.clamp(dispX / dt, -12, 12),
+            0,
+            THREE.MathUtils.clamp(dispZ / dt, -12, 12),
+          );
+        } else {
+          playerHorizVel.set(0, 0, 0);
+        }
 
         // Base camera look + dynamic weapon recoil kick
         const effPitch = THREE.MathUtils.clamp(pitch + recoilCamPitch, -1.15, 1.15);
@@ -3322,6 +3444,14 @@ export function BlockForceGame({
 
         camera.updateMatrixWorld();
         camera.getWorldDirection(_aimDir);
+
+        for (let si = pendingAkShellTimers.length - 1; si >= 0; si--) {
+          pendingAkShellTimers[si] -= dt;
+          if (pendingAkShellTimers[si] <= 0) {
+            pendingAkShellTimers.splice(si, 1);
+            spawnSpentShell();
+          }
+        }
 
         // Seamless viewmodel -> world physics handoff for AK-47 empty magazine drop
         if (magHandoffActive && ak47Rig) {
@@ -4115,8 +4245,12 @@ export function BlockForceGame({
 
             _propPrevPos.copy(pos);
 
-            // Gravity + smooth exponential air drag
-            prop.vel.y -= grav * sdt;
+            // Gravity + smooth exponential air drag (skip gravity micro-step when squarely stacked on a settled prop)
+            if (prop.stackedOnSettled && prop.vel.y <= 0 && prop.vel.y > -0.25) {
+              prop.vel.y = 0;
+            } else {
+              prop.vel.y -= grav * sdt;
+            }
             prop.vel.multiplyScalar(linAirDamp);
             prop.angVel.multiplyScalar(angAirDamp);
 
@@ -4391,7 +4525,15 @@ export function BlockForceGame({
                   const jn = (-(1 + e) * vn) / denomN;
 
                   prop.vel.addScaledVector(n, jn * invM);
-                  prop.angVel.addScaledVector(_propInvIRN, jn);
+                  const angScale =
+                    prop.kind === 'shell'
+                      ? impactSpeed < 0.45
+                        ? 0.35
+                        : 1
+                      : impactSpeed < 0.5
+                        ? 0.28
+                        : 1;
+                  prop.angVel.addScaledVector(_propInvIRN, jn * angScale);
 
                   // Coulomb tangential friction impulse (drives realistic rolling, skidding, and settling)
                   _propCross.crossVectors(prop.angVel, r);
@@ -4449,7 +4591,13 @@ export function BlockForceGame({
 
             let flatAxis = prop.bx;
             let flatAlign = alignX;
-            if (hy <= hx && hy <= hz) {
+            if (prop.kind === 'shell') {
+              // Spent casings rest stably on whichever lateral side (±bx or ±by) is facing up
+              if (alignY >= alignX) {
+                flatAxis = prop.by;
+                flatAlign = alignY;
+              }
+            } else if (hy <= hx && hy <= hz) {
               flatAxis = prop.by;
               flatAlign = alignY;
             } else if (hz <= hx && hz <= hy) {
@@ -4458,12 +4606,21 @@ export function BlockForceGame({
             }
 
             const hasVerticalSupport = anySupported || prop.stackedOnSettled;
-            const isFlatOnBroadSide = !isElongated || flatAlign >= 0.96;
+            const isFlatOnBroadSide =
+              !isElongated || flatAlign >= (prop.stackedOnSettled ? 0.94 : 0.96);
             const isStandingUpright = isElongated && longAlign > 0.6;
             const isNarrowEdge = isElongated && !isFlatOnBroadSide && maxH > minH * 1.6;
+            const isStableLeaningMag =
+              prop.kind === 'mag' &&
+              !isStandingUpright &&
+              (prop.touchingProp || hasSideContact) &&
+              flatAlign >= 0.78 &&
+              prop.vel.lengthSq() < 0.14 &&
+              prop.angVel.lengthSq() < 0.65;
             const isUnstableTilt =
               hasVerticalSupport &&
               !isFlatOnBroadSide &&
+              !isStableLeaningMag &&
               (isStandingUpright || isNarrowEdge || flatAlign < 0.96);
 
             if (hasVerticalSupport) {
@@ -4549,7 +4706,18 @@ export function BlockForceGame({
                 // Already flat on broad side (or round/compact) while truly supported:
                 // Zero tipping torque, strong resting damping, and gentle flush-alignment onto the surface!
                 const horizSpeedSq = prop.vel.x * prop.vel.x + prop.vel.z * prop.vel.z;
-                const linRate = prop.touchingProp ? 18.0 : horizSpeedSq < 0.08 ? 16.0 : 5.5;
+                const isShell = prop.kind === 'shell';
+                const linRate = prop.touchingProp
+                  ? isShell
+                    ? 22.0
+                    : 21.0
+                  : horizSpeedSq < 0.12
+                    ? isShell
+                      ? 19.0
+                      : 18.5
+                    : isShell
+                      ? 7.5
+                      : 6.0;
                 const contactDamp = Math.exp(-linRate * sdt);
                 prop.vel.x *= contactDamp;
                 prop.vel.z *= contactDamp;
@@ -4557,11 +4725,26 @@ export function BlockForceGame({
                 if (prop.stackedOnSettled && Math.abs(prop.vel.y) < 0.22) {
                   prop.vel.y = 0;
                 }
-                const angRate = prop.touchingProp ? 20.0 : prop.angVel.lengthSq() < 0.6 ? 18.0 : 6.0;
+                const angRate = prop.touchingProp
+                  ? isShell
+                    ? 24.0
+                    : 22.0
+                  : prop.angVel.lengthSq() < 0.7
+                    ? isShell
+                      ? 22.0
+                      : 20.0
+                    : isShell
+                      ? 8.5
+                      : 6.5;
                 prop.angVel.multiplyScalar(Math.exp(-angRate * sdt));
 
                 // Gently seat the broad face completely flush with the horizontal surface when nearly stopped
-                if (isElongated && flatAlign >= 0.96 && flatAlign < 0.9995 && horizSpeedSq < 0.16) {
+                if (
+                  isElongated &&
+                  flatAlign >= (prop.stackedOnSettled ? 0.94 : 0.96) &&
+                  flatAlign < 0.9995 &&
+                  horizSpeedSq < 0.16
+                ) {
                   _propTmp.copy(flatAxis);
                   if (_propTmp.y < 0) _propTmp.negate();
                   _propCross.crossVectors(_propTmp, _up);
@@ -4590,18 +4773,27 @@ export function BlockForceGame({
               prop.bounces += 1;
             }
 
-            // Sleep cleanly ONLY once genuinely supported (floor/block OR flat stacked on settled prop) AND flat!
+            // Sleep cleanly ONLY once genuinely supported (floor/block OR flat stacked on settled prop) AND flat or braced!
             if (hasVerticalSupport && !isUnstableTilt) {
               prop.supportedTime += sdt;
+              const isShell = prop.kind === 'shell';
               const vSq = prop.vel.lengthSq();
               const wSq = prop.angVel.lengthSq();
-              const sleepVSq = prop.touchingProp ? 0.055 : 0.036;
-              const sleepWSq = prop.touchingProp ? 0.42 : 0.28;
+              const sleepVSq = isShell ? (prop.touchingProp ? 0.08 : 0.055) : prop.touchingProp ? 0.075 : 0.05;
+              const sleepWSq = isShell ? (prop.touchingProp ? 0.65 : 0.45) : prop.touchingProp ? 0.55 : 0.38;
               if (vSq < sleepVSq && wSq < sleepWSq) {
                 prop.sleepTimer += sdt;
-                const needSleep = prop.touchingProp ? 0.12 : hasSideContact ? 0.2 : 0.16;
+                const needSleep = isShell
+                  ? prop.touchingProp
+                    ? 0.08
+                    : 0.11
+                  : prop.touchingProp
+                    ? 0.1
+                    : hasSideContact
+                      ? 0.15
+                      : 0.12;
                 if (prop.sleepTimer >= needSleep) {
-                  // Snap broad face completely flat on sleep so resting magazines never look slightly tilted
+                  // Snap broad face completely flat on sleep so resting props never look slightly tilted
                   if (isElongated) {
                     const fx = flatAxis.y >= 0 ? flatAxis.x : -flatAxis.x;
                     const fy = Math.abs(flatAxis.y);
@@ -4609,7 +4801,7 @@ export function BlockForceGame({
                     _propTmp.set(fx, fy, fz);
                     _propCross.crossVectors(_propTmp, _up);
                     const sinAng = _propCross.length();
-                    if (sinAng > 1e-4 && fy >= 0.96) {
+                    if (sinAng > 1e-4 && fy >= (prop.stackedOnSettled ? 0.94 : 0.96)) {
                       _propCross.multiplyScalar(1 / sinAng);
                       _propStepQ.setFromAxisAngle(_propCross, Math.asin(Math.min(1, sinAng)));
                       q.premultiply(_propStepQ).normalize();
@@ -4623,13 +4815,30 @@ export function BlockForceGame({
                   prop.vel.set(0, 0, 0);
                   prop.angVel.set(0, 0, 0);
                 }
-              } else if (isFlatOnBroadSide && prop.supportedTime >= 0.75 && vSq < 0.16 && wSq < 0.7) {
+              } else if (
+                (isFlatOnBroadSide || isStableLeaningMag) &&
+                prop.supportedTime >= (isShell ? 0.42 : 0.62) &&
+                vSq < (isShell ? 0.25 : 0.18) &&
+                wSq < (isShell ? 0.95 : 0.75)
+              ) {
                 prop.settled = true;
                 prop.vel.set(0, 0, 0);
                 prop.angVel.set(0, 0, 0);
               } else {
                 prop.sleepTimer = 0;
               }
+            } else if (
+              prop.kind === 'mag' &&
+              hasVerticalSupport &&
+              (prop.touchingProp || hasSideContact) &&
+              prop.life > 1.6 &&
+              prop.vel.lengthSq() < 0.045 &&
+              prop.angVel.lengthSq() < 0.3
+            ) {
+              // Wedged magazine jammed upright/tilted against a wall or neighbor settles without perpetual twitching
+              prop.settled = true;
+              prop.vel.set(0, 0, 0);
+              prop.angVel.set(0, 0, 0);
             } else {
               prop.sleepTimer = 0;
               if (!hasVerticalSupport) prop.supportedTime = 0;
@@ -4837,10 +5046,14 @@ export function BlockForceGame({
                 }
               }
 
-              // Penetration slop + gentle XZ positional correction (slide cleanly side-by-side without lifting!)
-              const pen = Math.max(0, minOverlap - PROP_SLOP);
+              // Penetration slop + gentle XZ positional correction (slide cleanly side-by-side without lifting or pile jitter!)
+              const isSlowPropPair = a.vel.lengthSq() + b.vel.lengthSq() < 0.14;
+              const isShellPair = a.kind === 'shell' || b.kind === 'shell';
+              const effSlop = isSlowPropPair ? (isShellPair ? 0.0055 : 0.006) : PROP_SLOP;
+              const pen = Math.max(0, minOverlap - effSlop);
               if (pen > 0) {
-                const corr = (Math.min(pen, 0.045) * 0.6) / invMSum;
+                const corrRate = isSlowPropPair ? (isShellPair ? 0.35 : 0.28) : 0.6;
+                const corr = (Math.min(pen, 0.045) * corrRate) / invMSum;
                 if (invMA > 0) {
                   pa.x -= _satAxis.x * corr * invMA;
                   pa.z -= _satAxis.z * corr * invMA;
@@ -4870,17 +5083,17 @@ export function BlockForceGame({
               if (vn >= 0) continue;
 
               const impactSpeed = -vn;
-              // Deadzone kills perpetual low-speed ping-pong jitter when two magazines rest beside each other
-              if (impactSpeed < 0.16) {
+              // Deadzone kills perpetual low-speed ping-pong jitter when props rest beside each other
+              if (impactSpeed < 0.18) {
                 if (invMA > 0) {
-                  a.vel.x *= 0.72;
-                  a.vel.z *= 0.72;
-                  a.angVel.multiplyScalar(0.68);
+                  a.vel.x *= 0.65;
+                  a.vel.z *= 0.65;
+                  a.angVel.multiplyScalar(0.62);
                 }
                 if (invMB > 0) {
-                  b.vel.x *= 0.72;
-                  b.vel.z *= 0.72;
-                  b.angVel.multiplyScalar(0.68);
+                  b.vel.x *= 0.65;
+                  b.vel.z *= 0.65;
+                  b.angVel.multiplyScalar(0.62);
                 }
                 continue;
               }
@@ -5001,6 +5214,7 @@ export function BlockForceGame({
       }
 
       env.update(elapsed, camera, false);
+      volumetricFog.update(elapsed, camera);
       arena.update?.(elapsed);
 
       // Two-pass render: Pass 1 world (layer 0), then clearDepth + Pass 2 viewmodel weapon (layer 1)
@@ -5205,7 +5419,11 @@ export function BlockForceGame({
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', onResize);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
-      document.exitPointerLock?.();
+      document.removeEventListener('pointerlockerror', onPointerLockError);
+      if (document.pointerLockElement) {
+        lastPointerLockExitAtRef.current = performance.now();
+        document.exitPointerLock?.();
+      }
       rigDisposed = true;
       soundEngine.stopAk47Foley();
       if (ak47Rig) {
@@ -5257,6 +5475,7 @@ export function BlockForceGame({
       tntTopTex.dispose();
       tntBottomTex.dispose();
       targetTex.dispose();
+      volumetricFog.dispose();
       env.dispose();
       arena.dispose();
       envTex?.dispose();
@@ -5593,7 +5812,10 @@ export function BlockForceGame({
           type="button"
           onClick={() => {
             pausedRef.current = !pausedRef.current;
-            document.exitPointerLock?.();
+            if (document.pointerLockElement) {
+              lastPointerLockExitAtRef.current = performance.now();
+              document.exitPointerLock?.();
+            }
             setHud((prev) => ({ ...prev, paused: pausedRef.current }));
             soundEngine.playClick();
           }}
@@ -6172,9 +6394,7 @@ export function BlockForceGame({
                   setHud((prev) => ({ ...prev, paused: false }));
                   soundEngine.playClick();
                   if (window.matchMedia('(pointer: fine)').matches) {
-                    try {
-                      mountRef.current?.querySelector('canvas')?.requestPointerLock?.();
-                    } catch {}
+                    requestCanvasPointerLock(mountRef.current?.querySelector('canvas'));
                   }
                 }}
                 className="ore-btn-green font-mc-ten flex min-h-[46px] cursor-pointer items-center justify-center gap-2 text-base uppercase"

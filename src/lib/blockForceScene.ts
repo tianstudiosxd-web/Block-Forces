@@ -15,6 +15,7 @@ import {
   createPlayerSkinTexture,
 } from './minecraftHumanoid';
 import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
+import { createArenaNatureLayer } from './arenaFoliage';
 
 export function detectSoftwareWebGL(): boolean {
   try {
@@ -42,7 +43,7 @@ export function createStudioRenderer(
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = 1.04;
   const isCoarseTouch =
     typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
   const maxDpr =
@@ -57,7 +58,7 @@ export function createStudioRenderer(
           : 1.75;
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr));
   renderer.shadowMap.enabled = !isSoftwareGl && quality !== 'performance';
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -965,47 +966,19 @@ export function createBulletHoleTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-// Bleed RGB from opaque leaf pixels into neighboring transparent pixels so mipmaps never show dark/white halos.
-function bleedTransparentRgb(canvas: HTMLCanvasElement, passes = 2) {
+// Snap canvas alpha strictly to 0 or 255 so NearestFilter + alphaTest has zero pale/dark fringe pixels.
+function snapBinaryLeafAlpha(canvas: HTMLCanvasElement, threshold = 110) {
   const ctx = canvas.getContext('2d')!;
-  const w = canvas.width;
-  const h = canvas.height;
-  const img = ctx.getImageData(0, 0, w, h);
-  const src = new Uint8ClampedArray(img.data);
-  const dst = img.data;
-
-  for (let p = 0; p < passes; p++) {
-    if (p > 0) src.set(dst);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const idx = (y * w + x) * 4;
-        if (src[idx + 3] > 0) continue;
-        let rr = 0;
-        let gg = 0;
-        let bb = 0;
-        let count = 0;
-        for (let oy = -1; oy <= 1; oy++) {
-          const ny = y + oy;
-          if (ny < 0 || ny >= h) continue;
-          for (let ox = -1; ox <= 1; ox++) {
-            const nx = x + ox;
-            if (nx < 0 || nx >= w || (ox === 0 && oy === 0)) continue;
-            const nIdx = (ny * w + nx) * 4;
-            if (src[nIdx + 3] > 24) {
-              rr += src[nIdx];
-              gg += src[nIdx + 1];
-              bb += src[nIdx + 2];
-              count += 1;
-            }
-          }
-        }
-        if (count > 0) {
-          dst[idx] = Math.round(rr / count);
-          dst[idx + 1] = Math.round(gg / count);
-          dst[idx + 2] = Math.round(bb / count);
-          dst[idx + 3] = 0;
-        }
-      }
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] >= threshold) {
+      d[i + 3] = 255;
+    } else {
+      d[i] = 0;
+      d[i + 1] = 0;
+      d[i + 2] = 0;
+      d[i + 3] = 0;
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -1127,7 +1100,7 @@ export function createBushyLeafClusterTexture(
   variant = 0,
   maxAnisotropy = 4,
 ): THREE.CanvasTexture {
-  const size = 128;
+  const size = 64;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -1139,179 +1112,87 @@ export function createBushyLeafClusterTexture(
   const seedBase = variant === 0 ? 131 : 277;
   const isDenseCore = variant === 1;
 
-  // Fine branching woody oak twigs fanning out underneath the leaves
-  const twigCount = isDenseCore ? 6 : 7;
-  ctx.lineCap = 'round';
-  for (let i = 0; i < twigCount; i++) {
-    const a = (i / twigCount) * Math.PI * 2 + (hash2(i, 3, seedBase) - 0.5) * 0.45;
-    const len = size * (isDenseCore ? 0.26 : 0.31) * (0.8 + hash2(i, 9, seedBase) * 0.35);
-    ctx.strokeStyle = i % 2 === 0 ? '#4d351d' : '#5e4124';
-    ctx.lineWidth = isDenseCore ? 2.4 : 2.1;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * 4, cy + Math.sin(a) * 4);
-    ctx.quadraticCurveTo(
-      cx + Math.cos(a + 0.16) * len * 0.52,
-      cy + Math.sin(a + 0.16) * len * 0.52,
-      cx + Math.cos(a) * len,
-      cy + Math.sin(a) * len,
-    );
-    ctx.stroke();
+  if (isDenseCore) {
+    // Rich solid deep oak-green base so core canopy blocks have zero bright sky holes
+    ctx.fillStyle = '#245412';
+    ctx.fillRect(0, 0, size, size);
+  } else {
+    // Fine branching woody oak twigs fanning out underneath the outer frond cluster
+    const twigCount = 6;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < twigCount; i++) {
+      const a = (i / twigCount) * Math.PI * 2 + (hash2(i, 3, seedBase) - 0.5) * 0.45;
+      const len = size * 0.3 * (0.8 + hash2(i, 9, seedBase) * 0.35);
+      ctx.strokeStyle = i % 2 === 0 ? '#4a321a' : '#593d20';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 2, cy + Math.sin(a) * 2);
+      ctx.quadraticCurveTo(
+        cx + Math.cos(a + 0.16) * len * 0.52,
+        cy + Math.sin(a + 0.16) * len * 0.52,
+        cx + Math.cos(a) * len,
+        cy + Math.sin(a) * len,
+      );
+      ctx.stroke();
+    }
   }
 
-  // Layer 1: deeper shaded interior oak leaves for rich canopy depth & zero flat gaps
-  const innerCount = isDenseCore ? 22 : 13;
+  // Layer 1: deeper shaded interior oak leaves
+  const innerCount = isDenseCore ? 26 : 14;
   for (let i = 0; i < innerCount; i++) {
     const angle =
-      (i / innerCount) * Math.PI * 2 + (hash2(i, 17, seedBase) - 0.5) * 0.52;
-    const r = size * (0.04 + hash2(i, 23, seedBase) * (isDenseCore ? 0.2 : 0.17));
+      (i / innerCount) * Math.PI * 2 + (hash2(i, 17, seedBase) - 0.5) * 0.55;
+    const r = size * (isDenseCore ? hash2(i, 23, seedBase) * 0.42 : 0.04 + hash2(i, 23, seedBase) * 0.16);
     const lx = cx + Math.cos(angle) * r;
     const ly = cy + Math.sin(angle) * r;
-    const leafLen = size * (isDenseCore ? 0.28 : 0.26) * (0.84 + hash2(i, 31, seedBase) * 0.3);
+    const leafLen = size * (isDenseCore ? 0.32 : 0.27) * (0.84 + hash2(i, 31, seedBase) * 0.3);
     const leafW = leafLen * (0.64 + hash2(i, 41, seedBase) * 0.14);
-    const toneShift = (isDenseCore ? -0.58 : -0.35) + (hash2(i, 47, seedBase) - 0.5) * 0.38;
+    const toneShift = (isDenseCore ? -0.55 : -0.35) + (hash2(i, 47, seedBase) - 0.5) * 0.36;
     drawOakLeafShape(ctx, lx, ly, leafLen, leafW, angle + Math.PI * 0.5, toneShift, false);
   }
 
-  // Layer 2: lush mid-canopy foliage ring filling out the bushy cluster
-  const midCount = isDenseCore ? 18 : 16;
+  // Layer 2: lush mid-canopy oak foliage ring
+  const midCount = isDenseCore ? 22 : 16;
   for (let i = 0; i < midCount; i++) {
     const angle =
-      ((i + 0.37) / midCount) * Math.PI * 2 + (hash2(i, 53, seedBase) - 0.5) * 0.38;
-    const r = size * (isDenseCore ? 0.18 : 0.19) * (0.82 + hash2(i, 59, seedBase) * 0.36);
+      ((i + 0.37) / midCount) * Math.PI * 2 + (hash2(i, 53, seedBase) - 0.5) * 0.4;
+    const r = size * (isDenseCore ? 0.16 + hash2(i, 59, seedBase) * 0.32 : 0.17 + hash2(i, 59, seedBase) * 0.16);
     const lx = cx + Math.cos(angle) * r;
     const ly = cy + Math.sin(angle) * r;
     const leafLen = size * (0.24 + hash2(i, 61, seedBase) * 0.08);
     const leafW = leafLen * (0.6 + hash2(i, 67, seedBase) * 0.16);
-    const toneShift = (isDenseCore ? -0.18 : 0.12) + (hash2(i, 71, seedBase) - 0.5) * 0.42;
+    const toneShift = (isDenseCore ? -0.15 : 0.08) + (hash2(i, 71, seedBase) - 0.5) * 0.38;
     drawOakLeafShape(ctx, lx, ly, leafLen, leafW, angle + Math.PI * 0.5, toneShift, i % 7 === 0);
   }
 
-  // Layer 3: protruding sunlit outer sprigs giving an unmistakable organic bushy silhouette
-  const outerCount = isDenseCore ? 12 : 13;
+  // Layer 3: protruding sunlit outer sprigs
+  const outerCount = isDenseCore ? 14 : 13;
   for (let i = 0; i < outerCount; i++) {
     const angle =
-      ((i + 0.15) / outerCount) * Math.PI * 2 + (hash2(i, 79, seedBase) - 0.5) * 0.34;
-    const r = size * (0.25 + hash2(i, 83, seedBase) * (isDenseCore ? 0.09 : 0.11));
+      ((i + 0.15) / outerCount) * Math.PI * 2 + (hash2(i, 79, seedBase) - 0.5) * 0.35;
+    const r = size * (isDenseCore ? 0.28 + hash2(i, 83, seedBase) * 0.18 : 0.24 + hash2(i, 83, seedBase) * 0.11);
     const lx = cx + Math.cos(angle) * r;
     const ly = cy + Math.sin(angle) * r;
     const leafLen = size * (0.19 + hash2(i, 89, seedBase) * 0.06);
     const leafW = leafLen * (0.58 + hash2(i, 97, seedBase) * 0.14);
-    const toneShift = (isDenseCore ? 0.18 : 0.52) + (hash2(i, 101, seedBase) - 0.5) * 0.36;
+    const toneShift = (isDenseCore ? 0.15 : 0.38) + (hash2(i, 101, seedBase) - 0.5) * 0.34;
     drawOakLeafShape(ctx, lx, ly, leafLen, leafW, angle + Math.PI * 0.5, toneShift, i % 5 === 0);
   }
 
-  bleedTransparentRgb(canvas, 3);
+  if (!isDenseCore) {
+    snapBinaryLeafAlpha(canvas, 110);
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = true;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   tex.anisotropy = maxAnisotropy;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.wrapS = isDenseCore ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.wrapT = isDenseCore ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
-}
-
-// Create a lush 3-plane crossed & gently arched botanical leaf-frond cluster geometry
-// with soft upward/radial volumetric normals (zero flat billboard seams from any view angle!).
-function createBushyClusterGeometry(size = 1.48): THREE.BufferGeometry {
-  const segX = 2;
-  const segY = 2;
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  const planes: Array<{ yaw: number; pitch: number; roll: number; arch: number; scale: number }> = [
-    { yaw: 0, pitch: 0.24, roll: 0.08, arch: 0.18, scale: 1.0 },
-    { yaw: Math.PI / 3, pitch: -0.22, roll: -0.1, arch: 0.16, scale: 0.96 },
-    { yaw: (Math.PI * 2) / 3, pitch: 0.68, roll: 0.14, arch: 0.2, scale: 0.92 },
-  ];
-
-  const q = new THREE.Quaternion();
-  const euler = new THREE.Euler();
-  const v = new THREE.Vector3();
-  const n = new THREE.Vector3();
-  const half = size * 0.5;
-  let vertOffset = 0;
-
-  for (const cfg of planes) {
-    euler.set(cfg.pitch, cfg.yaw, cfg.roll, 'YXZ');
-    q.setFromEuler(euler);
-    const s = cfg.scale;
-
-    for (let iy = 0; iy <= segY; iy++) {
-      const ty = iy / segY;
-      const ly = (ty - 0.5) * 2 * half * s;
-      for (let ix = 0; ix <= segX; ix++) {
-        const tx = ix / segX;
-        const lx = (tx - 0.5) * 2 * half * s;
-        // Subtle organic cup/arch so cards catch directional sunlight richly instead of flat planes
-        const distSq = (tx - 0.5) * (tx - 0.5) + (ty - 0.5) * (ty - 0.5);
-        const lz = -distSq * size * cfg.arch;
-
-        v.set(lx, ly, lz).applyQuaternion(q);
-        positions.push(v.x, v.y, v.z);
-        uvs.push(tx, ty);
-
-        // Soft canopy-like normal blending outward radial direction with gentle skyward bias
-        n.set(v.x * 0.72, v.y * 0.5 + 0.85, v.z * 0.72).normalize();
-        normals.push(n.x, n.y, n.z);
-      }
-    }
-
-    const row = segX + 1;
-    for (let iy = 0; iy < segY; iy++) {
-      for (let ix = 0; ix < segX; ix++) {
-        const a = vertOffset + iy * row + ix;
-        const b = a + 1;
-        const c = a + row;
-        const d = c + 1;
-        indices.push(a, b, d, a, d, c);
-      }
-    }
-    vertOffset += row * (segY + 1);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-function attachLeafWindShader(
-  mat: THREE.MeshStandardMaterial,
-  windUniforms: { uWindTime: { value: number } },
-  strength: number,
-) {
-  mat.customProgramCacheKey = () => `blockforce-bushy-leaves-${strength.toFixed(2)}`;
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uWindTime = windUniforms.uWindTime;
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-uniform float uWindTime;`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-vec4 _lwPos = vec4(transformed, 1.0);
-#ifdef USE_INSTANCING
-  _lwPos = instanceMatrix * _lwPos;
-#endif
-float _lwPhase = uWindTime * 1.45 + _lwPos.x * 0.58 + _lwPos.z * 0.52 + _lwPos.y * 0.36;
-float _lwAmp = ${strength.toFixed(4)} * clamp(length(position), 0.14, 1.0);
-transformed.x += sin(_lwPhase) * _lwAmp;
-transformed.y += cos(_lwPhase * 0.85 + 1.1) * (_lwAmp * 0.42);
-transformed.z += sin(_lwPhase * 0.92 + 2.3) * _lwAmp;`,
-      );
-  };
 }
 
 export function createMinecraftLeafTexture(variant = 0): THREE.CanvasTexture {
@@ -1323,19 +1204,19 @@ export function createMinecraftLeafTexture(variant = 0): THREE.CanvasTexture {
   ctx.clearRect(0, 0, size, size);
 
   if (variant === 0) {
-    drawOakLeafShape(ctx, 16, 26, 22, 16, 0, 0.25, false);
+    drawOakLeafShape(ctx, 16, 26, 22, 16, 0, 0.2, false);
   } else if (variant === 1) {
-    drawOakLeafShape(ctx, 12, 24, 21, 13.5, 0.34, 0.05, false);
+    drawOakLeafShape(ctx, 12, 24, 21, 13.5, 0.34, 0.0, false);
   } else {
-    drawOakLeafShape(ctx, 16, 25, 20, 15, -0.14, 0.45, true);
+    drawOakLeafShape(ctx, 16, 25, 20, 15, -0.14, 0.36, true);
   }
-  bleedTransparentRgb(canvas, 2);
+  snapBinaryLeafAlpha(canvas, 110);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   tex.needsUpdate = true;
   return tex;
 }
@@ -1387,7 +1268,6 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     crateSideMat,
   ];
   const deepslateMat = loadMat('deepslate_tiles', 0.72, 0.14);
-  const emeraldMat = loadMat('emerald_block', 0.35, 0.35);
 
   const placeBlock = (
     x: number,
@@ -1470,10 +1350,6 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     placeBlock(cx, 8, cz, 6, 1, 6, deepslateMat, true, 'tile', 'stone');
   }
 
-  // Center tactical citadel dais — sunken integer blocks keeping top surface flush at y = 0.95 with zero UV squash
-  placeBlock(0, -0.4, 0, 6, 1, 6, deepslateMat, true, 'tile', 'stone');
-  placeBlock(0, -0.05, 0, 2, 1, 2, emeraldMat, true, 'single', 'metal');
-
   // Symmetric tactical cover walls and barrel crates (exact integer sizes, single-face barrel UVs)
   placeBlock(-8, 0, -8, 4, 2, 1, cobbleMat, true, 'tile', 'cobble');
   placeBlock(8, 0, -8, 4, 2, 1, cobbleMat, true, 'tile', 'cobble');
@@ -1493,357 +1369,20 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
   placeBlock(15, 0, 11, 2, 2, 2, crateMats, true, 'single', 'wood');
   placeBlock(-15, 0, 11, 2, 2, 2, crateMats, true, 'single', 'wood');
 
-  // Realistic multi-layered 3D bushy oak foliage (2 instanced draw calls across ALL trees & shrubs!)
-  const windUniforms = { uWindTime: { value: 0 } };
-  const outerLeafTex = createBushyLeafClusterTexture(0, maxAnisotropy);
-  const innerLeafTex = createBushyLeafClusterTexture(1, maxAnisotropy);
-  texs.push(outerLeafTex, innerLeafTex);
-
-  const outerLeafMat = new THREE.MeshStandardMaterial({
-    map: outerLeafTex,
-    alphaTest: 0.42,
-    side: THREE.DoubleSide,
-    roughness: 0.94,
-    metalness: 0.0,
-    envMapIntensity: 0.1,
-    depthWrite: true,
+  // Low-poly branching trees (varied silhouettes & sizes), sculpted woody shrubs,
+  // and wind-animated short & long meadow grass patches
+  const nature = createArenaNatureLayer({
+    colliders,
+    maxAnisotropy,
   });
-  attachLeafWindShader(outerLeafMat, windUniforms, 0.055);
-  mats.push(outerLeafMat);
-
-  const innerLeafMat = new THREE.MeshStandardMaterial({
-    map: innerLeafTex,
-    alphaTest: 0.44,
-    side: THREE.DoubleSide,
-    roughness: 0.96,
-    metalness: 0.0,
-    envMapIntensity: 0.08,
-    depthWrite: true,
-  });
-  attachLeafWindShader(innerLeafMat, windUniforms, 0.032);
-  mats.push(innerLeafMat);
-
-  const outerDepthMat = new THREE.MeshDepthMaterial({
-    depthPacking: THREE.RGBADepthPacking,
-    map: outerLeafTex,
-    alphaTest: 0.45,
-  });
-  const innerDepthMat = new THREE.MeshDepthMaterial({
-    depthPacking: THREE.RGBADepthPacking,
-    map: innerLeafTex,
-    alphaTest: 0.45,
-  });
-  mats.push(outerDepthMat, innerDepthMat);
-
-  const outerClusterGeo = createBushyClusterGeometry(1.56);
-  const innerClusterGeo = createBushyClusterGeometry(1.68);
-  geos.push(outerClusterGeo, innerClusterGeo);
-
-  interface FoliagePlacement {
-    x: number;
-    y: number;
-    z: number;
-    sx: number;
-    sy: number;
-    sz: number;
-    rx: number;
-    ry: number;
-    rz: number;
-    color: THREE.Color;
-  }
-  const innerPlacements: FoliagePlacement[] = [];
-  const outerPlacements: FoliagePlacement[] = [];
-
-  const pushTreeCrown = (tx: number, tz: number, seed: number) => {
-    // Preserve exact ArenaCollider bounds for bullet raycasts & prop bounces (no boxy mesh!)
-    colliders.push({
-      minX: tx - 2,
-      maxX: tx + 2,
-      minY: 4,
-      maxY: 6,
-      minZ: tz - 2,
-      maxZ: tz + 2,
-      surface: 'leaves',
-      walkSolid: false,
-    });
-    colliders.push({
-      minX: tx - 1,
-      maxX: tx + 1,
-      minY: 6,
-      maxY: 7,
-      minZ: tz - 1,
-      maxZ: tz + 1,
-      surface: 'leaves',
-      walkSolid: false,
-    });
-
-    // Subtle wooden branch stubs branching beneath the canopy for grounded botanical structure
-    const branchGeo = new THREE.BoxGeometry(0.28, 0.28, 1.35);
-    geos.push(branchGeo);
-    for (let bi = 0; bi < 4; bi++) {
-      const ba = bi * (Math.PI * 0.5) + 0.42;
-      const br = new THREE.Mesh(branchGeo, spruceSideMat);
-      br.position.set(
-        tx + Math.cos(ba) * 0.72,
-        3.95 + (bi % 2) * 0.24,
-        tz + Math.sin(ba) * 0.72,
-      );
-      br.rotation.set(-0.42 * Math.sin(ba), -ba + Math.PI * 0.5, 0.42 * Math.cos(ba), 'YXZ');
-      br.castShadow = true;
-      br.receiveShadow = true;
-      group.add(br);
-    }
-
-    // Lower main crown (4x2x4 cells, rounded organically by pulling corner clusters inward/down slightly)
-    let idx = 0;
-    for (let iy = 0; iy < 2; iy++) {
-      for (let ix = 0; ix < 4; ix++) {
-        for (let iz = 0; iz < 4; iz++) {
-          idx += 1;
-          const ox = ix - 1.5;
-          const oz = iz - 1.5;
-          const rDist = Math.hypot(ox, oz);
-          const isOuterCorner = rDist > 1.95;
-          const isOuterEdge = Math.abs(ox) > 1.0 || Math.abs(oz) > 1.0;
-
-          const h1 = hash2(idx * 3, seed, 19);
-          const h2 = hash2(idx * 5, seed + 7, 43);
-          const h3 = hash2(idx * 7, seed + 13, 67);
-          const h4 = hash2(idx * 11, seed + 19, 89);
-
-          const pullIn = isOuterCorner ? 0.86 : 1.0;
-          const cx = tx + ox * pullIn + (h1 - 0.5) * 0.42;
-          const cy = 4.5 + iy * 0.96 + (h2 - 0.5) * 0.34 - (isOuterCorner && iy === 0 ? 0.16 : 0);
-          const cz = tz + oz * pullIn + (h3 - 0.5) * 0.42;
-
-          // Dense deep emerald core cluster (AO darker inside and lower)
-          const innerShade = 0.4 + iy * 0.1 + Math.min(0.1, rDist * 0.05);
-          innerPlacements.push({
-            x: cx,
-            y: cy,
-            z: cz,
-            sx: 0.96 + h1 * 0.28,
-            sy: 0.92 + h2 * 0.24,
-            sz: 0.96 + h3 * 0.28,
-            rx: (h1 - 0.5) * 0.85,
-            ry: h2 * Math.PI * 2,
-            rz: (h3 - 0.5) * 0.85,
-            color: new THREE.Color().setRGB(
-              Math.min(0.58, innerShade * (0.72 + h4 * 0.12)),
-              Math.min(0.7, innerShade * (0.94 + h1 * 0.12)),
-              Math.min(0.46, innerShade * (0.62 + h3 * 0.08)),
-            ),
-          });
-
-          // Lush billowing outer frond clusters breaking organically past the blocky silhouette
-          if (isOuterEdge || iy === 1) {
-            const outDir = rDist > 0.05 ? 1 / rDist : 0;
-            const outPush = isOuterCorner ? 0.18 : 0.32 + h4 * 0.2;
-            const lightFactor = 0.52 + iy * 0.12 + Math.min(0.1, rDist * 0.04);
-            outerPlacements.push({
-              x: cx + ox * outDir * outPush,
-              y: cy + (iy === 1 ? 0.16 + h2 * 0.22 : -0.14 + (h1 - 0.5) * 0.22),
-              z: cz + oz * outDir * outPush,
-              sx: 0.88 + h2 * 0.34,
-              sy: 0.86 + h3 * 0.3,
-              sz: 0.88 + h4 * 0.34,
-              rx: (h3 - 0.5) * 1.15,
-              ry: h4 * Math.PI * 2,
-              rz: (h1 - 0.5) * 1.15,
-              color: new THREE.Color().setRGB(
-                Math.min(0.72, lightFactor * (0.84 + h2 * 0.14)),
-                Math.min(0.84, lightFactor * (1.02 + h1 * 0.12)),
-                Math.min(0.54, lightFactor * (0.68 + h3 * 0.1)),
-              ),
-            });
-          }
-        }
-      }
-    }
-
-    // Upper sunlit rounded crown (2x1x2 + rounded peak tuft)
-    for (let ix = 0; ix < 2; ix++) {
-      for (let iz = 0; iz < 2; iz++) {
-        idx += 1;
-        const ox = (ix - 0.5) * 1.05;
-        const oz = (iz - 0.5) * 1.05;
-        const h1 = hash2(idx * 3, seed + 29, 101);
-        const h2 = hash2(idx * 5, seed + 31, 127);
-        const h3 = hash2(idx * 7, seed + 37, 149);
-        const cx = tx + ox + (h1 - 0.5) * 0.28;
-        const cy = 6.38 + (h2 - 0.5) * 0.22;
-        const cz = tz + oz + (h3 - 0.5) * 0.28;
-
-        innerPlacements.push({
-          x: cx,
-          y: cy,
-          z: cz,
-          sx: 0.94 + h1 * 0.22,
-          sy: 0.88 + h2 * 0.22,
-          sz: 0.94 + h3 * 0.22,
-          rx: (h2 - 0.5) * 0.7,
-          ry: h1 * Math.PI * 2,
-          rz: (h3 - 0.5) * 0.7,
-          color: new THREE.Color().setRGB(0.5 + h1 * 0.08, 0.66 + h2 * 0.08, 0.4 + h3 * 0.06),
-        });
-        outerPlacements.push({
-          x: cx + ox * 0.28,
-          y: cy + 0.28 + h2 * 0.18,
-          z: cz + oz * 0.28,
-          sx: 0.92 + h3 * 0.28,
-          sy: 0.88 + h1 * 0.26,
-          sz: 0.92 + h2 * 0.28,
-          rx: (h1 - 0.5) * 1.0,
-          ry: h3 * Math.PI * 2,
-          rz: (h2 - 0.5) * 1.0,
-          color: new THREE.Color().setRGB(0.62 + h2 * 0.08, 0.78 + h1 * 0.08, 0.46 + h3 * 0.06),
-        });
-      }
-    }
-    // Crown apex tuft
-    outerPlacements.push({
-      x: tx,
-      y: 7.02,
-      z: tz,
-      sx: 1.08,
-      sy: 0.92,
-      sz: 1.08,
-      rx: 0.18,
-      ry: seed * 1.13,
-      rz: -0.14,
-      color: new THREE.Color(0.66, 0.82, 0.48),
-    });
-  };
-
-  const pushBushShrub = (sx: number, sz: number, seed: number) => {
-    colliders.push({
-      minX: sx - 0.5,
-      maxX: sx + 0.5,
-      minY: 0,
-      maxY: 2,
-      minZ: sz - 0.5,
-      maxZ: sz + 0.5,
-      surface: 'leaves',
-      walkSolid: false,
-    });
-    // Short hidden woody shrub stem
-    const stemGeo = new THREE.BoxGeometry(0.24, 1.1, 0.24);
-    geos.push(stemGeo);
-    const stem = new THREE.Mesh(stemGeo, spruceSideMat);
-    stem.position.set(sx, 0.55, sz);
-    stem.castShadow = true;
-    group.add(stem);
-
-    for (let i = 0; i < 6; i++) {
-      const h1 = hash2(i * 5, seed, 211);
-      const h2 = hash2(i * 7, seed + 11, 229);
-      const h3 = hash2(i * 11, seed + 23, 251);
-      const ang = (i / 6) * Math.PI * 2 + h1 * 0.5;
-      const tier = i < 3 ? 0 : 1;
-      const rad = tier === 0 ? 0.26 + h2 * 0.16 : 0.16 + h2 * 0.14;
-      const cx = sx + Math.cos(ang) * rad;
-      const cy = 0.62 + tier * 0.72 + (h3 - 0.5) * 0.2;
-      const cz = sz + Math.sin(ang) * rad;
-      const scale = (tier === 0 ? 0.66 : 0.58) + h1 * 0.18;
-
-      innerPlacements.push({
-        x: cx,
-        y: cy,
-        z: cz,
-        sx: scale,
-        sy: scale * 0.94,
-        sz: scale,
-        rx: (h1 - 0.5) * 0.9,
-        ry: h2 * Math.PI * 2,
-        rz: (h3 - 0.5) * 0.9,
-        color: new THREE.Color().setRGB(
-          0.42 + tier * 0.08 + h2 * 0.06,
-          0.56 + tier * 0.1 + h1 * 0.08,
-          0.34 + tier * 0.06 + h3 * 0.05,
-        ),
-      });
-      outerPlacements.push({
-        x: cx + Math.cos(ang) * 0.16,
-        y: cy + 0.08 + (h2 - 0.5) * 0.12,
-        z: cz + Math.sin(ang) * 0.16,
-        sx: scale * 1.06,
-        sy: scale * 0.98,
-        sz: scale * 1.06,
-        rx: (h3 - 0.5) * 1.15,
-        ry: h1 * Math.PI * 2,
-        rz: (h2 - 0.5) * 1.15,
-        color: new THREE.Color().setRGB(
-          0.56 + tier * 0.08 + h1 * 0.08,
-          0.7 + tier * 0.1 + h2 * 0.08,
-          0.42 + tier * 0.06 + h3 * 0.06,
-        ),
-      });
-    }
-    outerPlacements.push({
-      x: sx,
-      y: 1.72,
-      z: sz,
-      sx: 0.62,
-      sy: 0.54,
-      sz: 0.62,
-      rx: 0.2,
-      ry: seed * 0.91,
-      rz: -0.16,
-      color: new THREE.Color(0.64, 0.8, 0.46),
-    });
-  };
-
-  const trees = [
-    [-16.5, -16.5],
-    [16.5, -16.5],
-    [-16.5, 16.5],
-    [16.5, 16.5],
-  ];
-  trees.forEach(([tx, tz], ti) => {
-    placeBlock(tx, 0, tz, 1, 4, 1, spruceMats, true, 'tile', 'wood');
-    pushTreeCrown(tx, tz, 11 + ti * 37);
-  });
-  // Low tactical bushy oak shrubs near side lanes (eye-level foliage impacts!)
-  pushBushShrub(-13.5, -4.5, 173);
-  pushBushShrub(13.5, -4.5, 241);
-
-  const buildInstancedLeaves = (
-    geo: THREE.BufferGeometry,
-    mat: THREE.MeshStandardMaterial,
-    depthMat: THREE.MeshDepthMaterial,
-    placements: FoliagePlacement[],
-  ) => {
-    const inst = new THREE.InstancedMesh(geo, mat, placements.length);
-    inst.customDepthMaterial = depthMat;
-    inst.castShadow = true;
-    inst.receiveShadow = true;
-    const dummy = new THREE.Object3D();
-    for (let i = 0; i < placements.length; i++) {
-      const p = placements[i];
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(p.rx, p.ry, p.rz, 'YXZ');
-      dummy.scale.set(p.sx, p.sy, p.sz);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
-      inst.setColorAt(i, p.color);
-    }
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.computeBoundingSphere();
-    group.add(inst);
-    return inst;
-  };
-
-  buildInstancedLeaves(innerClusterGeo, innerLeafMat, innerDepthMat, innerPlacements);
-  buildInstancedLeaves(outerClusterGeo, outerLeafMat, outerDepthMat, outerPlacements);
+  group.add(nature.group);
 
   return {
     group,
     colliders,
-    update: (timeSec: number) => {
-      windUniforms.uWindTime.value = timeSec;
-    },
+    update: nature.update,
     dispose: () => {
+      nature.dispose();
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
       texs.forEach((t) => t.dispose());

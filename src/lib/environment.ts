@@ -390,13 +390,14 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
 
     float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);
     float horizonWarmth = exp(-max(elev, 0.0) * 4.4);
-    float wideScatter = pow(max(sunCos, 0.0001), 3.2) * (0.14 + 0.24 * horizonWarmth);
-    float midCorona = pow(max(sunCos, 0.0001), 18.0) * 0.26;
+    float wideScatter = pow(max(sunCos, 0.0001), 2.8) * (0.16 + 0.30 * horizonWarmth);
+    float midCorona = pow(max(sunCos, 0.0001), 18.0) * 0.28;
     float tightCorona = pow(max(sunCos, 0.0001), 96.0) * 0.34;
     float innerSheen = pow(max(sunCos, 0.0001), 360.0) * 0.30;
 
-    float aboveHorizon = smoothstep(-0.18, 0.08, elev);
-    sky += uSunGlowColor * (wideScatter + midCorona + tightCorona) * aboveHorizon;
+    float aboveHorizon = smoothstep(-0.22, 0.08, elev);
+    float mistRim = horizonBand * pow(max(sunCos, 0.0001), 2.2) * 0.24;
+    sky += uSunGlowColor * ((wideScatter + midCorona + tightCorona) * aboveHorizon + mistRim);
     sky += vec3(1.0, 0.97, 0.88) * innerSheen * aboveHorizon;
 
     gl_FragColor = vec4(sky, 1.0);
@@ -534,26 +535,45 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
       color = mix(color, vec3(0.88, 0.96, 1.0), foam * 0.62);
     }
 
-    float distXZ = length(vWorldPos.xz - cameraPosition.xz);
+    vec3 viewDir = normalize(vWorldPos - cameraPosition);
+    float cosTheta = dot(viewDir, L);
     float fogFactor;
+    vec3 dynamicFog;
     if (uFogDensity > 0.0) {
-      // Analytical height-based volumetric fog (thicker low over the water, thinner looking upward)
-      float hFactor = exp(-max(cameraPosition.y, 0.0) * 0.06);
-      float opticalDepth = dist * uFogDensity * (0.72 + 0.55 * hFactor);
-      fogFactor = 1.0 - exp(-opticalDepth * opticalDepth * 1.15);
-      // Keep immediate arena foreground crystal clear
-      fogFactor *= smoothstep(14.0, 42.0, distXZ);
+      // Matched height-stratified optical depth with VolumetricFogSystem (low mist + aerial haze)
+      float y0 = cameraPosition.y + 0.35;
+      float y1 = vWorldPos.y + 0.35;
+      float dy = y1 - y0;
+      float ay0 = clamp(0.22 * y0, -2.0, 12.0);
+      float ay1 = clamp(0.22 * y1, -2.0, 12.0);
+      float heightInt = abs(dy) > 0.025
+        ? (exp(-ay0) - exp(-ay1)) / (0.22 * dy)
+        : exp(-0.5 * (ay0 + ay1));
+      heightInt = clamp(heightInt, 0.0, 2.2);
+
+      float nearRamp = smoothstep(3.8, 22.0, dist);
+      float groundOptical = 0.0155 * dist * heightInt * nearRamp;
+      float aerialOptical = max(uFogDensity, 0.0052) * dist * smoothstep(10.0, 46.0, dist);
+      float opticalDepth = groundOptical + aerialOptical;
+      fogFactor = clamp(1.0 - exp(-opticalDepth), 0.0, 0.96);
+
+      // Dual-lobe Henyey-Greenstein Mie forward scattering + golden sunlight reflection on fog
+      float hgTight = 0.4816 / pow(max(1.5184 - 1.44 * cosTheta, 0.045), 1.5);
+      float hgBroad = 0.8844 / pow(max(1.1156 - 0.68 * cosTheta, 0.10), 1.5);
+      float forwardScatter = clamp(hgTight * 0.14 + hgBroad * 0.28, 0.0, 2.1);
+      float skyLift = smoothstep(-0.22, 0.35, viewDir.y + 0.28);
+
+      dynamicFog = uFogColor * (0.92 + 0.16 * max(cosTheta, 0.0));
+      dynamicFog += uSunGlowColor * (forwardScatter * 0.86 * skyLift);
+      dynamicFog += vec3(1.0, 0.71, 0.43) * pow(max(cosTheta, 0.0), 2.4) * clamp(groundOptical * 1.25, 0.0, 0.52);
     } else {
       fogFactor = smoothstep(uFogNear, uFogFar, dist);
+      float g = 0.52;
+      float hg = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cosTheta, 0.08), 1.5);
+      float fogSunGlow = min(hg * 0.08, 0.34);
+      dynamicFog = uFogColor + uSunGlowColor * fogSunGlow;
     }
-    vec3 viewDir = normalize(vWorldPos - cameraPosition);
-    // Soft Henyey-Greenstein forward scattering glow toward the sun
-    float cosTheta = dot(viewDir, L);
-    float g = 0.52;
-    float hg = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cosTheta, 0.08), 1.5);
-    float fogSunGlow = min(hg * 0.08, 0.34);
-    vec3 dynamicFog = uFogColor + uSunGlowColor * fogSunGlow;
-    color = mix(color, dynamicFog, clamp(fogFactor, 0.0, 0.94));
+    color = mix(color, dynamicFog, clamp(fogFactor, 0.0, 0.96));
 
     // Crystal-clear transparency straight down so seabed caustics shine through
     float baseAlpha = mix(0.40, 0.60, smoothstep(0.0, 14.0, shoreDist));
@@ -584,21 +604,43 @@ const SEABED_FRAGMENT_SHADER = /* glsl */ `
 
   void main() {
     float dist = length(cameraPosition - vWorldPos);
-    float distXZ = length(vWorldPos.xz - cameraPosition.xz);
+    vec3 viewDir = normalize(vWorldPos - cameraPosition);
+    vec3 L = normalize(uSunDir);
+    float cosTheta = dot(viewDir, L);
     float fogFactor;
+    vec3 dynamicFog;
     if (uFogDensity > 0.0) {
-      float hFactor = exp(-max(cameraPosition.y, 0.0) * 0.06);
-      float opticalDepth = dist * uFogDensity * (0.72 + 0.55 * hFactor);
-      fogFactor = (1.0 - exp(-opticalDepth * opticalDepth * 1.15)) * smoothstep(14.0, 42.0, distXZ);
+      float y0 = cameraPosition.y + 0.35;
+      float y1 = vWorldPos.y + 0.35;
+      float dy = y1 - y0;
+      float ay0 = clamp(0.22 * y0, -2.0, 12.0);
+      float ay1 = clamp(0.22 * y1, -2.0, 12.0);
+      float heightInt = abs(dy) > 0.025
+        ? (exp(-ay0) - exp(-ay1)) / (0.22 * dy)
+        : exp(-0.5 * (ay0 + ay1));
+      heightInt = clamp(heightInt, 0.0, 2.2);
+
+      float nearRamp = smoothstep(3.8, 22.0, dist);
+      float groundOptical = 0.0155 * dist * heightInt * nearRamp;
+      float aerialOptical = max(uFogDensity, 0.0052) * dist * smoothstep(10.0, 46.0, dist);
+      fogFactor = clamp(1.0 - exp(-(groundOptical + aerialOptical)), 0.0, 0.96);
+
+      float hgTight = 0.4816 / pow(max(1.5184 - 1.44 * cosTheta, 0.045), 1.5);
+      float hgBroad = 0.8844 / pow(max(1.1156 - 0.68 * cosTheta, 0.10), 1.5);
+      float forwardScatter = clamp(hgTight * 0.14 + hgBroad * 0.28, 0.0, 2.1);
+      float skyLift = smoothstep(-0.22, 0.35, viewDir.y + 0.28);
+
+      dynamicFog = uFogColor * (0.92 + 0.16 * max(cosTheta, 0.0));
+      dynamicFog += uSunGlowColor * (forwardScatter * 0.86 * skyLift);
+      dynamicFog += vec3(1.0, 0.71, 0.43) * pow(max(cosTheta, 0.0), 2.4) * clamp(groundOptical * 1.25, 0.0, 0.52);
     } else {
       fogFactor = smoothstep(uFogNear, uFogFar, dist);
+      float fogSunGlow = pow(max(cosTheta, 0.0001), 3.2) * 0.29;
+      dynamicFog = uFogColor + uSunGlowColor * fogSunGlow;
     }
 
     // Early out into horizon fog color far from camera (saves massive mobile fill-rate)
-    if (fogFactor > 0.96) {
-      vec3 viewDir = normalize(vWorldPos - cameraPosition);
-      vec3 L = normalize(uSunDir);
-      vec3 dynamicFog = uFogColor + uSunGlowColor * (pow(max(dot(viewDir, L), 0.0001), 3.4) * 0.2);
+    if (fogFactor > 0.955) {
       gl_FragColor = vec4(dynamicFog, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -624,10 +666,6 @@ const SEABED_FRAGMENT_SHADER = /* glsl */ `
     vec3 causticTint = mix(vec3(0.24, 0.80, 0.88), uSunGlowColor, 0.30);
     floorCol += causticTint * caustics * 0.76;
 
-    vec3 viewDir = normalize(vWorldPos - cameraPosition);
-    vec3 L = normalize(uSunDir);
-    float fogSunGlow = pow(max(dot(viewDir, L), 0.0001), 3.2) * 0.29;
-    vec3 dynamicFog = uFogColor + uSunGlowColor * fogSunGlow;
     floorCol = mix(floorCol, dynamicFog, fogFactor);
 
     gl_FragColor = vec4(floorCol, 1.0);

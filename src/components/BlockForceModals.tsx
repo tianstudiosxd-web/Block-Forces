@@ -43,6 +43,7 @@ import {
 } from '../lib/characterThumbnail';
 import { TouchHudEditor } from './TouchHudEditor';
 import { BlockKitIcon3D } from './BlockKitIcon3D';
+import { WeaponIcon3D } from './WeaponIcon3D';
 
 function OreModalShell({
   title,
@@ -244,32 +245,49 @@ export function LoadoutModal({
   const activePrimary = PRIMARY_WEAPONS.find((w) => w.id === loadout.primary) || PRIMARY_WEAPONS[0];
   const activeTactical = TACTICAL_KITS.find((t) => t.id === loadout.tactical) || TACTICAL_KITS[0];
 
-  const renderBar = (label: string, val: number, max: number, color: string) => {
+  const renderStatBar = (
+    label: string,
+    val: number,
+    max: number,
+    displayValue: string,
+    equipped: boolean,
+  ) => {
     const pct = Math.max(8, Math.min(100, Math.round((val / max) * 100)));
     return (
-      <div>
-        <div className="mb-1 flex items-center justify-between text-[11px]">
-          <span className="font-mc-ten text-[#cfd4dc]">{label}</span>
-          <span className="font-mc-ten text-white tabular-nums">{val}</span>
+      <div className="flex items-center gap-2.5">
+        <span
+          className={`w-[62px] shrink-0 font-sans text-[11px] font-medium leading-none ${
+            equipped ? 'text-[#e5f5e0]' : 'text-[#c5cbd4]'
+          }`}
+        >
+          {label}
+        </span>
+        <div className="h-1.5 min-w-0 flex-1 overflow-hidden border border-[#141516] bg-[#17181a]">
+          <div
+            className={`h-full transition-[width] duration-200 ${
+              equipped ? 'bg-[#d1d5db]' : 'bg-[#9ca3af]'
+            }`}
+            style={{ width: `${pct}%` }}
+          />
         </div>
-        <div className="h-3 w-full border-2 border-[#1e1e1f] bg-[#1a1b1d]">
-          <div className="h-full" style={{ width: `${pct}%`, backgroundColor: color }} />
-        </div>
+        <span className="w-[40px] shrink-0 text-right font-mono text-[11px] font-semibold leading-none text-white tabular-nums">
+          {displayValue}
+        </span>
       </div>
     );
   };
 
   return (
-    <OreModalShell title="Loadout" onClose={onClose} maxWidth="max-w-[820px]">
+    <OreModalShell title="Loadout" onClose={onClose} maxWidth="max-w-[780px]">
       {/* Slot tabs */}
-      <div className="mb-4 grid grid-cols-2 gap-2">
+      <div className="mb-2.5 grid grid-cols-2 gap-2">
         <button
           type="button"
           onClick={() => {
             soundEngine.playClick();
             setTab('primary');
           }}
-          className={`font-mc-ten min-h-[42px] cursor-pointer px-2 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
+          className={`font-mc-ten min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap px-3 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
             tab === 'primary' ? 'ore-btn-green' : 'ore-btn-stone'
           }`}
         >
@@ -281,7 +299,7 @@ export function LoadoutModal({
             soundEngine.playClick();
             setTab('tactical');
           }}
-          className={`font-mc-ten min-h-[42px] cursor-pointer px-2 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
+          className={`font-mc-ten min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap px-3 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
             tab === 'tactical' ? 'ore-btn-green' : 'ore-btn-stone'
           }`}
         >
@@ -289,22 +307,60 @@ export function LoadoutModal({
         </button>
       </div>
 
-      {/* Currently equipped summary */}
-      <div className="ore-inset mb-4 grid grid-cols-2 gap-2 p-2.5 text-center">
-        <div>
-          <div className="font-mc-ten text-[10px] text-[#9ea4ab]">Primary</div>
-          <div className="font-mc-ten truncate text-xs text-white sm:text-sm">{activePrimary.name}</div>
+      {/* Currently equipped summary bar */}
+      <div className="ore-inset mb-3 grid grid-cols-2 items-center gap-2 px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-14 shrink-0 items-center justify-center">
+            <WeaponIcon3D
+              weaponId={activePrimary.id}
+              alt={activePrimary.name}
+              className="h-full w-full object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
+              Equipped Primary
+            </div>
+            <div className="font-mc-ten truncate text-xs leading-tight text-white sm:text-sm">
+              {activePrimary.name}
+            </div>
+          </div>
         </div>
-        <div className="border-l-2 border-[#1e1e1f] px-1">
-          <div className="font-mc-ten text-[10px] text-[#9ea4ab]">Kit</div>
-          <div className="font-mc-ten truncate text-xs text-white sm:text-sm">{activeTactical.name}</div>
+        <div className="flex min-w-0 items-center gap-2.5 border-l-2 border-[#1e1e1f] pl-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+            <BlockKitIcon3D
+              kitId={activeTactical.id}
+              alt={activeTactical.name}
+              className="h-full w-full object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
+              Equipped Kit
+            </div>
+            <div className="font-mc-ten truncate text-xs leading-tight text-white sm:text-sm">
+              {activeTactical.name}
+            </div>
+          </div>
         </div>
       </div>
 
       {tab === 'primary' && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {PRIMARY_WEAPONS.map((w) => {
             const equipped = loadout.primary === w.id;
+            const recoilScore = Math.min(
+              100,
+              Math.round(
+                w.recoilVertical * 2400 +
+                  w.recoilHorizontal * 1800 +
+                  w.recoilMaxClimb * 60,
+              ),
+            );
+            const spreadScore = Math.min(
+              100,
+              Math.round(w.spread * 1600 + w.maxSpraySpread * 420),
+            );
             return (
               <button
                 key={w.id}
@@ -313,52 +369,53 @@ export function LoadoutModal({
                   soundEngine.playClick();
                   onChange({ ...loadout, primary: w.id as LoadoutConfig['primary'] });
                 }}
-                className={`flex cursor-pointer flex-col gap-2.5 p-3.5 text-left ${
+                className={`flex cursor-pointer flex-col gap-2 p-2.5 text-left sm:p-3 ${
                   equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-mc-ten text-base text-white sm:text-lg">{w.name}</h3>
-                    <p className="font-mc-ten text-[11px] text-[#d4e8ce]">{w.role}</p>
+                  <div className="min-w-0">
+                    <h3 className="font-mc-ten truncate text-base leading-tight text-white sm:text-lg">
+                      {w.name}
+                    </h3>
+                    <p
+                      className={`mt-0.5 truncate font-sans text-[11px] font-medium leading-tight ${
+                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
+                      }`}
+                    >
+                      {w.role}
+                    </p>
                   </div>
+                  <span
+                    className={`font-mc-ten flex shrink-0 items-center gap-1 whitespace-nowrap pt-0.5 text-[11px] tracking-wide uppercase ${
+                      equipped ? 'text-white' : 'text-[#aeb5bf]'
+                    }`}
+                  >
+                    {equipped && <Check className="h-3.5 w-3.5" />}
+                    {equipped ? 'Equipped' : 'Equip'}
+                  </span>
+                </div>
+
+                {/* 3D Rendered Weapon Preview */}
+                <div className="ore-inset relative flex h-24 w-full items-center justify-center overflow-hidden px-3 py-1.5 sm:h-25">
                   <div
-                    className="h-6 w-12 shrink-0 border-2 border-[#1e1e1f]"
-                    style={{
-                      background: `linear-gradient(90deg, ${w.color} 0%, ${w.color} 68%, ${w.accent} 68%, ${w.accent} 100%)`,
-                    }}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
+                  />
+                  <WeaponIcon3D
+                    weaponId={w.id}
+                    alt={`${w.name} 3D model`}
+                    className="relative z-10 h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(0,0,0,0.7)]"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  {renderBar('Damage', w.damage * w.pellets, 120, '#e55c4c')}
-                  {renderBar('Fire Rate', Math.round(w.fireRate * 10), 115, '#ffd24d')}
-                  {renderBar('Mag Size', w.magSize, 40, '#63b8ff')}
-                  {renderBar(
-                    'Recoil',
-                    Math.min(
-                      100,
-                      Math.round(
-                        w.recoilVertical * 2400 +
-                          w.recoilHorizontal * 1800 +
-                          w.recoilMaxClimb * 60,
-                      ),
-                    ),
-                    100,
-                    '#f97316',
-                  )}
-                  {renderBar(
-                    'Spread',
-                    Math.min(
-                      100,
-                      Math.round(w.spread * 1600 + w.maxSpraySpread * 420),
-                    ),
-                    100,
-                    '#c084fc',
-                  )}
-                </div>
-                <div className="font-mc-ten mt-1 flex items-center justify-end gap-1 text-xs uppercase text-white">
-                  {equipped && <Check className="h-3.5 w-3.5" />}
-                  {equipped ? 'Equipped' : 'Equip'}
+
+                {/* Compact slim stat bars */}
+                <div className="space-y-1.5 pt-0.5">
+                  {renderStatBar('Damage', w.damage * w.pellets, 120, `${w.damage * w.pellets}`, equipped)}
+                  {renderStatBar('Fire Rate', w.fireRate, 11.5, `${w.fireRate.toFixed(1)}/s`, equipped)}
+                  {renderStatBar('Mag Size', w.magSize, 35, `${w.magSize}`, equipped)}
+                  {renderStatBar('Recoil', recoilScore, 100, `${recoilScore}`, equipped)}
+                  {renderStatBar('Spread', spreadScore, 100, `${spreadScore}`, equipped)}
                 </div>
               </button>
             );
@@ -367,7 +424,7 @@ export function LoadoutModal({
       )}
 
       {tab === 'tactical' && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {TACTICAL_KITS.map((kit) => {
             const equipped = loadout.tactical === kit.id;
             return (
@@ -378,24 +435,36 @@ export function LoadoutModal({
                   soundEngine.playClick();
                   onChange({ ...loadout, tactical: kit.id });
                 }}
-                className={`flex cursor-pointer items-center gap-3 p-3.5 text-left ${
+                className={`flex cursor-pointer items-center gap-3 p-2.5 text-left sm:p-3 ${
                   equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
                 }`}
               >
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center">
                   <BlockKitIcon3D
                     kitId={kit.id}
                     alt={kit.name}
-                    className="h-14 w-14 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
+                    className="h-12 w-12 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h3 className="font-mc-ten text-base text-white sm:text-lg">{kit.name}</h3>
-                  <p className="font-mc-ten text-[11px] text-[#d4e8ce]">
+                  <h3 className="font-mc-ten truncate text-sm leading-tight text-white sm:text-base">
+                    {kit.name}
+                  </h3>
+                  <p
+                    className={`mt-0.5 font-sans text-[11px] font-medium leading-tight tabular-nums ${
+                      equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
+                    }`}
+                  >
                     {kit.role} · {kit.charges} charges
                   </p>
-                  <p className="font-mc-ten mt-1 text-[11px] text-[#cfd4dc]">
-                    {kit.explosive ? 'Throws an explosive TNT charge' : `Block Durability: ${kit.hp} HP`}
+                  <p
+                    className={`mt-1 font-sans text-[11px] leading-tight tabular-nums ${
+                      equipped ? 'text-white/90' : 'text-[#cfd4dc]'
+                    }`}
+                  >
+                    {kit.explosive
+                      ? 'Throws an explosive TNT charge'
+                      : `Block Durability: ${kit.hp} HP`}
                   </p>
                 </div>
                 <div className="font-mc-ten shrink-0 text-xs uppercase text-white">
