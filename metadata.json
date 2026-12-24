@@ -1,0 +1,6 @@
+{
+  "name": "Gridbench Studio",
+  "description": "3D Minecraft block builder sandbox that generates Minecraft Bedrock Script API (.js) code with authentic pixel-art textures, resizable workspace panels, and local storage saves.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

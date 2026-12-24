@@ -1,0 +1,477 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Minecraft Ten";
+  src: url("/fonts/MinecraftTen.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-display: "Fredoka", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-mc-ten: "Minecraft Ten", "Pixelify Sans", "Silkscreen", sans-serif;
+  --font-mc-ui: "Silkscreen", "Pixelify Sans", "Plus Jakarta Sans", sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.cartoon-card {
+  border: 3px solid #141926;
+  box-shadow: 6px 6px 0px #141926;
+}
+
+.cartoon-btn {
+  border: 2.5px solid #141926;
+  box-shadow: 0px 4px 0px #141926;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
+}
+
+.cartoon-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0px 5px 0px #141926;
+}
+
+.cartoon-btn:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0px 1px 0px #141926;
+}
+
+.font-mc-ten {
+  font-family: var(--font-mc-ten);
+  font-weight: 400;
+  font-synthesis-weight: none;
+}
+
+.font-mc-ui {
+  font-family: var(--font-mc-ui);
+  font-synthesis-weight: none;
+  -webkit-font-smoothing: none;
+  -moz-osx-font-smoothing: auto;
+  font-smooth: never;
+}
+
+/* Authentic Minecraft Bedrock Ore UI surfaces */
+.ore-bg {
+  background-color: #202124;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(0, 0, 0, 0.16) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(0, 0, 0, 0.16) 75%),
+    radial-gradient(circle at 50% 0%, #3a4f7a 0%, #24262b 58%, #18191b 100%);
+  background-size: 32px 32px, 32px 32px, 32px 32px, 32px 32px, 100% 100%;
+  background-position: 0 0, 0 16px, 16px -16px, -16px 0, 0 0;
+}
+
+.ore-panel {
+  background-color: #313233;
+  border: 3px solid #1e1e1f;
+  box-shadow:
+    inset 0 3px 0 #4d4e50,
+    inset 3px 0 0 #414244,
+    inset -3px 0 0 #262728,
+    inset 0 -4px 0 #1e1f20,
+    0 12px 0 rgba(0, 0, 0, 0.45);
+}
+
+.ore-inset {
+  background-color: #252628;
+  border: 2px solid #1e1e1f;
+  box-shadow:
+    inset 0 3px 0 #1a1b1c,
+    inset 2px 0 0 #1d1e1f,
+    inset -2px 0 0 #3a3b3d,
+    inset 0 -2px 0 #424345;
+}
+
+.ore-frame {
+  border: 3px solid #1e1e1f;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.25),
+    0 4px 0 #1e1e1f;
+}
+
+.ore-btn-green {
+  background-color: #3c8527;
+  border: 3px solid #1e1e1f;
+  color: #ffffff;
+  text-shadow: 0 2px 0 #1d4d13;
+  box-shadow:
+    inset 0 3px 0 #63c241,
+    inset 3px 0 0 #4ea632,
+    inset -3px 0 0 #2a611a,
+    inset 0 -5px 0 #1d4d13,
+    0 4px 0 #141516;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ore-btn-green:hover:not(:disabled) {
+  background-color: #469a2e;
+  box-shadow:
+    inset 0 3px 0 #72d64d,
+    inset 3px 0 0 #57b539,
+    inset -3px 0 0 #31701f,
+    inset 0 -5px 0 #205715,
+    0 4px 0 #141516;
+}
+
+.ore-btn-green:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 3px 0 #2b611c,
+    inset 3px 0 0 #2a5d1b,
+    inset -3px 0 0 #234d16,
+    inset 0 -2px 0 #1d4d13,
+    0 1px 0 #141516;
+}
+
+.ore-warning {
+  background-color: #3b2d17;
+  border: 2px solid #1e1e1f;
+  box-shadow:
+    inset 0 2px 0 #5e4722,
+    inset 0 -2px 0 #241b0d;
+}
+
+.ore-header {
+  background-color: #313233;
+  border-bottom: 3px solid #1e1e1f;
+  box-shadow:
+    inset 0 2px 0 #4d4e50,
+    inset 0 -3px 0 #222324,
+    0 4px 0 rgba(0, 0, 0, 0.35);
+}
+
+.ore-btn-stone {
+  background-color: #48494a;
+  border: 3px solid #1e1e1f;
+  color: #f0f1f3;
+  text-shadow: 0 2px 0 #1c1d1e;
+  box-shadow:
+    inset 0 2px 0 #6b6d6f,
+    inset 2px 0 0 #5c5e60,
+    inset -2px 0 0 #343536,
+    inset 0 -4px 0 #292a2b,
+    0 3px 0 #141516;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ore-btn-stone:hover:not(:disabled) {
+  background-color: #555759;
+  box-shadow:
+    inset 0 2px 0 #7b7d80,
+    inset 2px 0 0 #696b6e,
+    inset -2px 0 0 #3e3f41,
+    inset 0 -4px 0 #313234,
+    0 3px 0 #141516;
+}
+
+.ore-btn-stone:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 0 #2f3031,
+    inset 2px 0 0 #363738,
+    inset -2px 0 0 #2c2d2e,
+    inset 0 -2px 0 #232425,
+    0 1px 0 #141516;
+}
+
+.ore-tile-active {
+  background-color: #3c8527;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.04) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.04) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(0, 0, 0, 0.08) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(0, 0, 0, 0.08) 75%);
+  background-size: 24px 24px;
+  background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+  border: 3px solid #1e1e1f;
+  color: #ffffff;
+  box-shadow:
+    inset 0 4px 0 #63c241,
+    inset 4px 0 0 #4ea632,
+    inset -4px 0 0 #2a611a,
+    inset 0 -6px 0 #1d4d13,
+    0 6px 0 #141516;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ore-tile-active:hover:not(:disabled) {
+  background-color: #469a2e;
+  box-shadow:
+    inset 0 4px 0 #76dc50,
+    inset 4px 0 0 #5ab83b,
+    inset -4px 0 0 #31701f,
+    inset 0 -6px 0 #205715,
+    0 6px 0 #141516;
+}
+
+.ore-tile-active:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow:
+    inset 0 4px 0 #2b611c,
+    inset 4px 0 0 #2a5d1b,
+    inset -4px 0 0 #234d16,
+    inset 0 -3px 0 #1d4d13,
+    0 2px 0 #141516;
+}
+
+.ore-btn-locked {
+  background-color: #2c2d30;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.02) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.02) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(0, 0, 0, 0.14) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(0, 0, 0, 0.14) 75%);
+  background-size: 24px 24px;
+  background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+  border: 3px solid #1e1e1f;
+  color: #9ea4ab;
+  box-shadow:
+    inset 0 3px 0 #3e4044,
+    inset 3px 0 0 #36383c,
+    inset -3px 0 0 #222326,
+    inset 0 -5px 0 #1b1c1e,
+    0 4px 0 rgba(0, 0, 0, 0.35);
+}
+
+.cartoon-dot-bg {
+  background-color: #dcf2ff;
+  background-image:
+    radial-gradient(#9fd7f8 1.6px, transparent 1.6px),
+    linear-gradient(180deg, #b8e6ff 0%, #eaf8ff 60%, #fff7e6 100%);
+  background-size: 26px 26px, 100% 100%;
+}
+
+/* Clean custom scrollbars for panels */
+.studio-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.studio-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.25);
+}
+
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 4px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}
+
+/* Authentic Minecraft Ore UI slanted edge-docked corner buttons */
+.ore-dock-btn {
+  position: relative;
+  border: 3px solid #1e1e1f;
+  background-color: #3a3b3d;
+  color: #ffffff;
+  text-shadow: 0 2px 0 #141516;
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -4px 0 rgba(0, 0, 0, 0.38);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, filter 140ms ease;
+}
+
+.ore-dock-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.ore-dock-btn:active:not(:disabled) {
+  filter: brightness(0.92);
+  box-shadow:
+    inset 0 3px 0 rgba(0, 0, 0, 0.3),
+    inset 0 -2px 0 rgba(255, 255, 255, 0.14);
+}
+
+.ore-dock-green {
+  background-color: #3c8527;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.05) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.05) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(0, 0, 0, 0.08) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(0, 0, 0, 0.08) 75%);
+  background-size: 20px 20px;
+  text-shadow: 0 3px 0 #184210;
+  box-shadow:
+    inset 0 4px 0 #63c241,
+    inset 0 -6px 0 #1d4d13;
+}
+
+.ore-dock-stone {
+  background-color: #46484b;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.03) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.03) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(0, 0, 0, 0.1) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(0, 0, 0, 0.1) 75%);
+  background-size: 20px 20px;
+  text-shadow: 0 2px 0 #1b1c1e;
+  box-shadow:
+    inset 0 3px 0 #6e7175,
+    inset 0 -5px 0 #262729;
+}
+
+.ore-dock-panel {
+  background-color: #2f3033;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(0, 0, 0, 0.12) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(0, 0, 0, 0.12) 75%);
+  background-size: 20px 20px;
+  border: 3px solid #1e1e1f;
+  box-shadow:
+    inset 0 3px 0 #4d4e50,
+    inset 0 -4px 0 #1f2022;
+}
+
+.ore-dock-blue {
+  background-color: #2d5d9f;
+  text-shadow: 0 2px 0 #163057;
+  box-shadow:
+    inset 0 3px 0 #5995e6,
+    inset 0 -5px 0 #1a3a66;
+}
+
+.ore-dock-amber {
+  background-color: #9e6b21;
+  text-shadow: 0 2px 0 #4a300c;
+  box-shadow:
+    inset 0 3px 0 #e0a943,
+    inset 0 -5px 0 #5e3d0f;
+}
+
+.ore-skew-left {
+  transform: skewX(-16deg);
+}
+
+.ore-skew-right {
+  transform: skewX(16deg);
+}
+
+.ore-unskew-left {
+  transform: skewX(16deg);
+}
+
+.ore-unskew-right {
+  transform: skewX(-16deg);
+}
+
+/* Shimmer subtitle animation */
+@keyframes bf-subtitle-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  78% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@keyframes bf-shimmer-sweep {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.bf-subtitle-shimmer {
+  animation: bf-subtitle-fade 3.0s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.bf-shimmer-text {
+  background: linear-gradient(
+    110deg,
+    #cfd4dc 18%,
+    #ffffff 36%,
+    #ffe680 48%,
+    #ffffff 58%,
+    #9ce884 70%,
+    #cfd4dc 84%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: bf-shimmer-sweep 2.1s linear infinite;
+}
+
+/* Sharp pixel-perfect Ore UI scrollbar */
+.ore-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.ore-scroll::-webkit-scrollbar-track {
+  background: #1d1e20;
+  border-left: 2px solid #121213;
+}
+
+.ore-scroll::-webkit-scrollbar-thumb {
+  background: #5c5e62;
+  border: 2px solid #1e1e1f;
+  box-shadow: inset 0 2px 0 #7b7d82;
+}
+
+.ore-scroll::-webkit-scrollbar-thumb:hover {
+  background: #707378;
+}
+
+/* Prevent unintended selection/callout on mobile touch controls */
+.game-touch-none {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cartoon-btn,
+  .ore-btn-green,
+  .ore-btn-stone,
+  .ore-tile-active,
+  .ore-dock-btn,
+  .bf-subtitle-shimmer,
+  .bf-shimmer-text,
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

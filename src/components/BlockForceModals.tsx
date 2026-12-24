@@ -1,0 +1,1000 @@
+import { useState } from 'react';
+import {
+  Check,
+  Copy,
+  Crosshair,
+  Mail,
+  MailOpen,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Shield,
+  Shirt,
+  SlidersHorizontal,
+  Swords,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type {
+  GameModeId,
+  GameSettings,
+  GraphicsQuality,
+  LoadoutConfig,
+  MailItem,
+  PlayerAccount,
+  WardrobeConfig,
+} from '../types/blockForce';
+import {
+  HEADGEAR,
+  PRIMARY_WEAPONS,
+  SKINS,
+  TACTICAL_KITS,
+  WEAPON_FINISHES,
+  sanitizePlayerName,
+  xpRequiredForLevel,
+} from '../lib/blockForceStore';
+import { soundEngine } from '../lib/soundEngine';
+import { useIsTouchHudDevice } from '../lib/touchHud';
+import {
+  renderHeadgearThumbnail,
+  renderSkinThumbnail,
+} from '../lib/characterThumbnail';
+import { TouchHudEditor } from './TouchHudEditor';
+import { BlockKitIcon3D } from './BlockKitIcon3D';
+
+function OreModalShell({
+  title,
+  onClose,
+  maxWidth = 'max-w-[780px]',
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  maxWidth?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-2.5 sm:p-5 select-none"
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          soundEngine.playClick();
+          onClose();
+        }
+      }}
+    >
+      <div
+        className={`ore-panel flex max-h-[92dvh] w-full ${maxWidth} flex-col overflow-hidden text-white`}
+      >
+        <div className="ore-header flex shrink-0 items-center justify-between gap-3 px-3.5 py-2.5 sm:px-5 sm:py-3">
+          <h2 className="font-mc-ten truncate text-lg tracking-wider text-white [text-shadow:0_2px_0_#1e1e1f] sm:text-2xl">
+            {title}
+          </h2>
+          <button
+            type="button"
+            aria-label="Close modal"
+            onClick={() => {
+              soundEngine.playClick();
+              onClose();
+            }}
+            className="ore-btn-stone flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="ore-scroll min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-5">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ────────────────────── MODE SELECT MODAL ────────────────────── */
+export function ModeSelectModal({
+  onSelectMode,
+  onClose,
+}: {
+  onSelectMode: (mode: GameModeId) => void;
+  onClose: () => void;
+}) {
+  const modes: Array<{
+    id: GameModeId;
+    title: string;
+    subtitle: string;
+    detail: string;
+    color: string;
+    icon: React.ReactNode;
+    primary?: boolean;
+  }> = [
+    {
+      id: 'skirmish',
+      title: 'Skirmish Arena',
+      subtitle: '3D Wave Combat',
+      detail: 'Battle waves of voxel raiders inside the stone bastion with your equipped weapons and block barricades.',
+      color: 'bg-[#3c8527]',
+      icon: <Swords className="h-6 w-6" />,
+      primary: true,
+    },
+    {
+      id: 'target_range',
+      title: 'Target Range',
+      subtitle: '60s Aim Challenge',
+      detail: 'Test your loadout against moving redstone target blocks to sharpen aim and earn XP bonuses.',
+      color: 'bg-[#2d5d9f]',
+      icon: <Crosshair className="h-6 w-6" />,
+    },
+  ];
+
+  return (
+    <OreModalShell title="Select Mode" onClose={onClose} maxWidth="max-w-[680px]">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {modes.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            onClick={() => {
+              soundEngine.playClick();
+              onSelectMode(m.id);
+            }}
+            className="ore-inset group flex cursor-pointer flex-col justify-between p-3.5 text-left transition-colors hover:bg-[#323438] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
+          >
+            <div>
+              <div
+                className={`ore-frame mb-3 flex h-12 w-12 items-center justify-center text-white ${m.color}`}
+              >
+                {m.icon}
+              </div>
+              <h3 className="font-mc-ten text-lg leading-tight tracking-wide text-white [text-shadow:0_2px_0_#141516] sm:text-xl">
+                {m.title}
+              </h3>
+              <p className="font-mc-ten mt-1 text-xs tracking-wide text-[#8fe06a]">
+                {m.subtitle}
+              </p>
+              <p className="font-mc-ten mt-2.5 text-[11px] leading-relaxed text-[#cfd4dc]">
+                {m.detail}
+              </p>
+            </div>
+            <div
+              className={`mt-4 flex min-h-[40px] w-full items-center justify-center px-3 py-1.5 font-mc-ten text-sm tracking-wider uppercase ${
+                m.primary ? 'ore-btn-green' : 'ore-btn-stone'
+              }`}
+            >
+              Play
+            </div>
+          </button>
+        ))}
+      </div>
+    </OreModalShell>
+  );
+}
+
+/* ────────────────────── LOADOUT MODAL ────────────────────── */
+export function LoadoutModal({
+  loadout,
+  onChange,
+  onClose,
+}: {
+  loadout: LoadoutConfig;
+  onChange: (next: LoadoutConfig) => void;
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<'primary' | 'tactical'>('primary');
+  const activePrimary = PRIMARY_WEAPONS.find((w) => w.id === loadout.primary) || PRIMARY_WEAPONS[0];
+  const activeTactical = TACTICAL_KITS.find((t) => t.id === loadout.tactical) || TACTICAL_KITS[0];
+
+  const renderBar = (label: string, val: number, max: number, color: string) => {
+    const pct = Math.max(8, Math.min(100, Math.round((val / max) * 100)));
+    return (
+      <div>
+        <div className="mb-1 flex items-center justify-between text-[11px]">
+          <span className="font-mc-ten text-[#cfd4dc]">{label}</span>
+          <span className="font-mc-ten text-white tabular-nums">{val}</span>
+        </div>
+        <div className="h-3 w-full border-2 border-[#1e1e1f] bg-[#1a1b1d]">
+          <div className="h-full" style={{ width: `${pct}%`, backgroundColor: color }} />
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <OreModalShell title="Loadout" onClose={onClose} maxWidth="max-w-[820px]">
+      {/* Slot tabs */}
+      <div className="mb-4 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playClick();
+            setTab('primary');
+          }}
+          className={`font-mc-ten min-h-[42px] cursor-pointer px-2 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
+            tab === 'primary' ? 'ore-btn-green' : 'ore-btn-stone'
+          }`}
+        >
+          Primary
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playClick();
+            setTab('tactical');
+          }}
+          className={`font-mc-ten min-h-[42px] cursor-pointer px-2 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
+            tab === 'tactical' ? 'ore-btn-green' : 'ore-btn-stone'
+          }`}
+        >
+          Block Kit
+        </button>
+      </div>
+
+      {/* Currently equipped summary */}
+      <div className="ore-inset mb-4 grid grid-cols-2 gap-2 p-2.5 text-center">
+        <div>
+          <div className="font-mc-ten text-[10px] text-[#9ea4ab]">Primary</div>
+          <div className="font-mc-ten truncate text-xs text-white sm:text-sm">{activePrimary.name}</div>
+        </div>
+        <div className="border-l-2 border-[#1e1e1f] px-1">
+          <div className="font-mc-ten text-[10px] text-[#9ea4ab]">Kit</div>
+          <div className="font-mc-ten truncate text-xs text-white sm:text-sm">{activeTactical.name}</div>
+        </div>
+      </div>
+
+      {tab === 'primary' && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {PRIMARY_WEAPONS.map((w) => {
+            const equipped = loadout.primary === w.id;
+            return (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChange({ ...loadout, primary: w.id as LoadoutConfig['primary'] });
+                }}
+                className={`flex cursor-pointer flex-col gap-2.5 p-3.5 text-left ${
+                  equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-mc-ten text-base text-white sm:text-lg">{w.name}</h3>
+                    <p className="font-mc-ten text-[11px] text-[#d4e8ce]">{w.role}</p>
+                  </div>
+                  <div
+                    className="h-6 w-12 shrink-0 border-2 border-[#1e1e1f]"
+                    style={{
+                      background: `linear-gradient(90deg, ${w.color} 0%, ${w.color} 68%, ${w.accent} 68%, ${w.accent} 100%)`,
+                    }}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  {renderBar('Damage', w.damage * w.pellets, 100, '#e55c4c')}
+                  {renderBar('Fire Rate', Math.round(w.fireRate * 10), 115, '#ffd24d')}
+                  {renderBar('Mag Size', w.magSize, 40, '#63b8ff')}
+                </div>
+                <div className="font-mc-ten mt-1 flex items-center justify-end gap-1 text-xs uppercase text-white">
+                  {equipped && <Check className="h-3.5 w-3.5" />}
+                  {equipped ? 'Equipped' : 'Equip'}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'tactical' && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {TACTICAL_KITS.map((kit) => {
+            const equipped = loadout.tactical === kit.id;
+            return (
+              <button
+                key={kit.id}
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChange({ ...loadout, tactical: kit.id });
+                }}
+                className={`flex cursor-pointer items-center gap-3 p-3.5 text-left ${
+                  equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                }`}
+              >
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center">
+                  <BlockKitIcon3D
+                    kitId={kit.id}
+                    alt={kit.name}
+                    className="h-14 w-14 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-mc-ten text-base text-white sm:text-lg">{kit.name}</h3>
+                  <p className="font-mc-ten text-[11px] text-[#d4e8ce]">
+                    {kit.role} · {kit.charges} charges
+                  </p>
+                  <p className="font-mc-ten mt-1 text-[11px] text-[#cfd4dc]">
+                    {kit.explosive ? 'Throws an explosive TNT charge' : `Block Durability: ${kit.hp} HP`}
+                  </p>
+                </div>
+                <div className="font-mc-ten shrink-0 text-xs uppercase text-white">
+                  {equipped ? <Check className="h-5 w-5" /> : <Shield className="h-4 w-4 text-[#9ea4ab]" />}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </OreModalShell>
+  );
+}
+
+/* ────────────────────── WARDROBE MODAL ────────────────────── */
+export function WardrobeModal({
+  wardrobe,
+  onChange,
+  onClose,
+}: {
+  wardrobe: WardrobeConfig;
+  onChange: (next: WardrobeConfig) => void;
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<'skin' | 'headgear' | 'finish'>('skin');
+
+  return (
+    <OreModalShell title="Wardrobe" onClose={onClose} maxWidth="max-w-[780px]">
+      <div className="mb-4 grid grid-cols-3 gap-2">
+        {[
+          { id: 'skin', label: 'Skin' },
+          { id: 'headgear', label: 'Helm' },
+          { id: 'finish', label: 'Camo' },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => {
+              soundEngine.playClick();
+              setTab(t.id as typeof tab);
+            }}
+            className={`font-mc-ten min-h-[42px] cursor-pointer px-1.5 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
+              tab === t.id ? 'ore-btn-green' : 'ore-btn-stone'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'skin' && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {SKINS.map((s) => {
+            const active = wardrobe.skin === s.id;
+            const thumb = renderSkinThumbnail(s.id);
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChange({ ...wardrobe, skin: s.id });
+                }}
+                className={`flex cursor-pointer flex-col items-center gap-1.5 p-2.5 text-center ${
+                  active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                }`}
+              >
+                <div className="flex h-28 w-24 items-center justify-center">
+                  {thumb ? (
+                    <img
+                      src={thumb}
+                      alt={s.name}
+                      draggable={false}
+                      className="h-full w-full object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
+                    />
+                  ) : (
+                    <div className="h-20 w-14 border-2 border-[#1e1e1f] bg-[#242629]" />
+                  )}
+                </div>
+                <span className="font-mc-ten text-xs leading-tight text-white sm:text-sm">{s.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'headgear' && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {HEADGEAR.map((h) => {
+            const active = wardrobe.headgear === h.id;
+            const thumb = renderHeadgearThumbnail(wardrobe.skin, h.id);
+            return (
+              <button
+                key={h.id}
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChange({ ...wardrobe, headgear: h.id });
+                }}
+                className={`flex cursor-pointer flex-col items-center gap-1.5 p-2.5 text-center ${
+                  active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                }`}
+              >
+                <div className="flex h-20 w-20 items-center justify-center">
+                  {thumb ? (
+                    <img
+                      src={thumb}
+                      alt={h.name}
+                      draggable={false}
+                      className="h-full w-full object-contain drop-shadow-[0_3px_5px_rgba(0,0,0,0.55)]"
+                    />
+                  ) : (
+                    <Shirt className="h-6 w-6 text-[#8f949c]" />
+                  )}
+                </div>
+                <span className="font-mc-ten text-xs text-white sm:text-sm">{h.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'finish' && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {WEAPON_FINISHES.map((f) => {
+            const active = wardrobe.weaponFinish === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChange({ ...wardrobe, weaponFinish: f.id });
+                }}
+                className={`flex cursor-pointer flex-col items-center gap-2.5 p-3.5 text-center ${
+                  active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                }`}
+              >
+                <div
+                  className="h-9 w-20 border-2 border-[#1e1e1f]"
+                  style={{
+                    background: `linear-gradient(180deg, ${f.metal} 0%, ${f.metal} 60%, ${f.trim} 60%, ${f.trim} 100%)`,
+                  }}
+                />
+                <span className="font-mc-ten text-xs text-white sm:text-sm">{f.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </OreModalShell>
+  );
+}
+
+/* ────────────────────── MAIL BOX MODAL ────────────────────── */
+export function MailModal({
+  mails,
+  onMarkRead,
+  onClaim,
+  onClaimAll,
+  onDeleteRead,
+  onClose,
+}: {
+  mails: MailItem[];
+  onMarkRead: (id: string) => void;
+  onClaim: (id: string) => void;
+  onClaimAll: () => void;
+  onDeleteRead: () => void;
+  onClose: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState<string>(mails[0]?.id ?? '');
+  const selected = mails.find((m) => m.id === selectedId) || mails[0];
+  const hasClaimable = mails.some((m) => m.reward && !m.claimed);
+
+  const handleSelect = (mail: MailItem) => {
+    soundEngine.playClick();
+    setSelectedId(mail.id);
+    if (!mail.read) onMarkRead(mail.id);
+  };
+
+  return (
+    <OreModalShell title="System Mail Box" onClose={onClose} maxWidth="max-w-[820px]">
+      <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          disabled={!hasClaimable}
+          onClick={() => {
+            soundEngine.playClaim();
+            onClaimAll();
+          }}
+          className={`font-mc-ten min-h-[38px] px-3 py-1.5 text-xs tracking-wider uppercase ${
+            hasClaimable ? 'ore-btn-green cursor-pointer' : 'ore-btn-locked cursor-not-allowed'
+          }`}
+        >
+          Claim All
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playClick();
+            onDeleteRead();
+          }}
+          className="ore-btn-stone font-mc-ten flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3 py-1.5 text-xs tracking-wider uppercase"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          Clear Read
+        </button>
+      </div>
+
+      {mails.length === 0 ? (
+        <div className="ore-inset flex flex-col items-center justify-center py-12 text-center">
+          <MailOpen className="mb-2 h-8 w-8 text-[#7e848c]" />
+          <p className="font-mc-ten text-base text-[#cfd4dc]">Mail box is empty</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+          <div className="space-y-2 sm:col-span-5">
+            {mails.map((mail) => {
+              const active = selected?.id === mail.id;
+              return (
+                <button
+                  key={mail.id}
+                  type="button"
+                  onClick={() => handleSelect(mail)}
+                  className={`flex w-full cursor-pointer items-start gap-2.5 p-2.5 text-left ${
+                    active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                  }`}
+                >
+                  {mail.read ? (
+                    <MailOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#cfd4dc]" />
+                  ) : (
+                    <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#ffd24d]" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mc-ten truncate text-xs text-white sm:text-sm">
+                      {mail.subject}
+                    </div>
+                    <div className="font-mc-ten mt-0.5 flex items-center justify-between gap-2 text-[10px] text-[#cfd4dc]">
+                      <span className="truncate">{mail.sender}</span>
+                      <span>{mail.date}</span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="ore-inset flex flex-col justify-between p-4 sm:col-span-7">
+            {selected && (
+              <>
+                <div>
+                  <div className="border-b-2 border-[#1e1e1f] pb-2.5">
+                    <h3 className="font-mc-ten text-lg text-white">{selected.subject}</h3>
+                    <p className="font-mc-ten mt-1 text-xs text-[#8fe06a]">
+                      From: {selected.sender} · {selected.date}
+                    </p>
+                  </div>
+                  <p className="font-mc-ten mt-3 text-xs leading-relaxed text-[#e4e6eb] sm:text-sm">
+                    {selected.body}
+                  </p>
+                </div>
+
+                {selected.reward && (
+                  <div className="mt-5 border-t-2 border-[#1e1e1f] pt-3">
+                    <div className="mb-2.5 flex flex-wrap items-center gap-3 text-xs">
+                      <span className="font-mc-ten text-[#9ea4ab]">Reward:</span>
+                      {selected.reward.coins ? (
+                        <span className="font-mc-ten text-[#ffd24d] tabular-nums">
+                          {selected.reward.coins} Coins
+                        </span>
+                      ) : null}
+                      {selected.reward.xp ? (
+                        <span className="font-mc-ten text-[#63c241] tabular-nums">
+                          +{selected.reward.xp} XP
+                        </span>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={selected.claimed}
+                      onClick={() => {
+                        soundEngine.playClaim();
+                        onClaim(selected.id);
+                      }}
+                      className={`font-mc-ten min-h-[42px] w-full px-4 py-2 text-sm tracking-wider uppercase ${
+                        selected.claimed
+                          ? 'ore-btn-locked cursor-not-allowed'
+                          : 'ore-btn-green cursor-pointer'
+                      }`}
+                    >
+                      {selected.claimed ? 'Claimed' : 'Claim Reward'}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </OreModalShell>
+  );
+}
+
+/* ────────────────────── SETTINGS MODAL ────────────────────── */
+export function SettingsModal({
+  settings,
+  onChange,
+  onReplayIntro,
+  onResetAccount,
+  onClose,
+}: {
+  settings: GameSettings;
+  onChange: (next: GameSettings) => void;
+  onReplayIntro: () => void;
+  onResetAccount: () => void;
+  onClose: () => void;
+}) {
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [editingHud, setEditingHud] = useState(false);
+  const isTouchHudDevice = useIsTouchHudDevice();
+  const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement));
+
+  const toggleFullscreen = async () => {
+    soundEngine.playClick();
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        setIsFullscreen(true);
+      } else {
+        await document.exitFullscreen();
+        setIsFullscreen(false);
+      }
+    } catch {
+      // Fullscreen may be restricted inside some iframes
+    }
+  };
+
+  return (
+    <OreModalShell title="Settings" onClose={onClose} maxWidth="max-w-[680px]">
+      <div className="space-y-4">
+        {/* Audio */}
+        <section className="ore-inset space-y-3 p-3.5">
+          <h3 className="font-mc-ten text-sm tracking-wider text-[#8fe06a] uppercase">Audio</h3>
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-mc-ten text-xs text-white sm:text-sm">Sound Effects</span>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !settings.sfxEnabled;
+                onChange({ ...settings, sfxEnabled: next });
+                soundEngine.configure(next, settings.masterVolume);
+                if (next) soundEngine.playClick();
+              }}
+              className={`font-mc-ten flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3 py-1.5 text-xs uppercase ${
+                settings.sfxEnabled ? 'ore-btn-green' : 'ore-btn-stone'
+              }`}
+            >
+              {settings.sfxEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+              {settings.sfxEnabled ? 'On' : 'Off'}
+            </button>
+          </div>
+          <div>
+            <div className="mb-1 flex justify-between text-xs">
+              <span className="font-mc-ten text-[#cfd4dc]">Master Volume</span>
+              <span className="font-mc-ten text-white tabular-nums">
+                {Math.round(settings.masterVolume * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(settings.masterVolume * 100)}
+              onChange={(e) => {
+                const v = Number(e.target.value) / 100;
+                soundEngine.configure(settings.sfxEnabled, v);
+                onChange({ ...settings, masterVolume: v });
+              }}
+              className="h-3 w-full cursor-pointer accent-[#63c241]"
+            />
+          </div>
+        </section>
+
+        {/* Controls */}
+        <section className="ore-inset space-y-3 p-3.5">
+          <h3 className="font-mc-ten text-sm tracking-wider text-[#68b6ff] uppercase">Controls</h3>
+          <div>
+            <div className="mb-1 flex justify-between text-xs">
+              <span className="font-mc-ten text-[#cfd4dc]">Aim Sensitivity</span>
+              <span className="font-mc-ten text-white tabular-nums">
+                {settings.sensitivity.toFixed(1)}x
+              </span>
+            </div>
+            <input
+              type="range"
+              min={4}
+              max={20}
+              value={Math.round(settings.sensitivity * 10)}
+              onChange={(e) => onChange({ ...settings, sensitivity: Number(e.target.value) / 10 })}
+              className="h-3 w-full cursor-pointer accent-[#68b6ff]"
+            />
+          </div>
+          {isTouchHudDevice && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mc-ten text-xs text-white sm:text-sm">Mobile Auto-Fire</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onChange({ ...settings, autoFire: !settings.autoFire });
+                  }}
+                  className={`font-mc-ten min-h-[38px] cursor-pointer px-4 py-1.5 text-xs uppercase ${
+                    settings.autoFire ? 'ore-btn-green' : 'ore-btn-stone'
+                  }`}
+                >
+                  {settings.autoFire ? 'On' : 'Off'}
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mc-ten text-xs text-white sm:text-sm">
+                  Pengaturan HUD (Posisi & Ukuran)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setEditingHud(true);
+                  }}
+                  className="ore-btn-green font-mc-ten flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3.5 py-1.5 text-xs uppercase"
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                  Atur HUD
+                </button>
+              </div>
+            </>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mc-ten text-xs text-white sm:text-sm">Invert Look Y</span>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onChange({ ...settings, invertY: !settings.invertY });
+              }}
+              className={`font-mc-ten min-h-[38px] cursor-pointer px-4 py-1.5 text-xs uppercase ${
+                settings.invertY ? 'ore-btn-green' : 'ore-btn-stone'
+              }`}
+            >
+              {settings.invertY ? 'On' : 'Off'}
+            </button>
+          </div>
+        </section>
+
+        {/* Display */}
+        <section className="ore-inset space-y-3 p-3.5">
+          <h3 className="font-mc-ten text-sm tracking-wider text-[#ffd24d] uppercase">Display</h3>
+          <div>
+            <div className="mb-1.5 font-mc-ten text-xs text-[#cfd4dc]">Graphics Quality</div>
+            <div className="grid grid-cols-3 gap-2">
+              {(['performance', 'balanced', 'fancy'] as GraphicsQuality[]).map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onChange({ ...settings, graphics: q });
+                  }}
+                  className={`font-mc-ten min-h-[38px] cursor-pointer px-2 py-1 text-xs uppercase ${
+                    settings.graphics === q ? 'ore-btn-green' : 'ore-btn-stone'
+                  }`}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="mb-1 flex justify-between text-xs">
+              <span className="font-mc-ten text-[#cfd4dc]">Field of View</span>
+              <span className="font-mc-ten text-white tabular-nums">{settings.fov}</span>
+            </div>
+            <input
+              type="range"
+              min={65}
+              max={95}
+              value={settings.fov}
+              onChange={(e) => onChange({ ...settings, fov: Number(e.target.value) })}
+              className="h-3 w-full cursor-pointer accent-[#ffd24d]"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mc-ten text-xs text-white sm:text-sm">Fullscreen Screen</span>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="ore-btn-stone font-mc-ten flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3 py-1.5 text-xs uppercase"
+            >
+              {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              {isFullscreen ? 'Exit' : 'Enter'}
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mc-ten text-xs text-white sm:text-sm">Show FPS</span>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onChange({ ...settings, showFps: !settings.showFps });
+              }}
+              className={`font-mc-ten min-h-[38px] cursor-pointer px-4 py-1.5 text-xs uppercase ${
+                settings.showFps ? 'ore-btn-green' : 'ore-btn-stone'
+              }`}
+            >
+              {settings.showFps ? 'On' : 'Off'}
+            </button>
+          </div>
+        </section>
+
+        {/* System actions */}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playClick();
+              onReplayIntro();
+            }}
+            className="ore-btn-stone font-mc-ten flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-xs uppercase"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Replay Intro
+          </button>
+          {!confirmReset ? (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setConfirmReset(true);
+              }}
+              className="ore-btn-stone font-mc-ten min-h-[42px] cursor-pointer px-3 py-2 text-xs uppercase text-[#ffb4a2]"
+            >
+              Log Out Guest
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onResetAccount();
+              }}
+              className="font-mc-ten min-h-[42px] cursor-pointer border-[3px] border-[#1e1e1f] bg-[#a82828] px-3 py-2 text-xs uppercase text-white shadow-[inset_0_3px_0_#d94b4b,inset_0_-4px_0_#6b1717]"
+            >
+              Confirm Reset
+            </button>
+          )}
+        </div>
+      </div>
+      {editingHud && (
+        <TouchHudEditor
+          initialLayout={settings.touchHud}
+          onSave={(nextLayout) => {
+            onChange({ ...settings, touchHud: nextLayout });
+            setEditingHud(false);
+          }}
+          onClose={() => setEditingHud(false)}
+        />
+      )}
+    </OreModalShell>
+  );
+}
+
+/* ────────────────────── PROFILE MODAL ────────────────────── */
+export function ProfileModal({
+  account,
+  onRename,
+  onClose,
+}: {
+  account: PlayerAccount;
+  onRename: (newName: string) => void;
+  onClose: () => void;
+}) {
+  const [nameInput, setNameInput] = useState(account.name);
+  const [copied, setCopied] = useState(false);
+  const needed = xpRequiredForLevel(account.level);
+  const pct = Math.min(100, Math.round((account.xp / needed) * 100));
+
+  const handleCopyId = () => {
+    soundEngine.playClick();
+    navigator.clipboard?.writeText(account.idNumber).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
+
+  const handleSaveName = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = sanitizePlayerName(nameInput);
+    if (cleaned.length < 2) return;
+    soundEngine.playClaim();
+    onRename(cleaned);
+    onClose();
+  };
+
+  return (
+    <OreModalShell title="Player Profile" onClose={onClose} maxWidth="max-w-[560px]">
+      <div className="space-y-4">
+        <div className="ore-inset flex flex-wrap items-center justify-between gap-3 p-3.5">
+          <div>
+            <div className="font-mc-ten text-xl text-white">{account.name}</div>
+            <div className="font-mc-ten mt-1 flex items-center gap-2 text-xs text-[#cfd4dc] tabular-nums">
+              <span>ID: {account.idNumber}</span>
+              <button
+                type="button"
+                onClick={handleCopyId}
+                className="ore-btn-stone flex cursor-pointer items-center gap-1 px-2 py-0.5 text-[10px] uppercase"
+              >
+                {copied ? <Check className="h-3 w-3 text-[#63c241]" /> : <Copy className="h-3 w-3" />}
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="font-mc-ten text-lg text-[#ffd24d] tabular-nums">
+              LV. {account.level}
+            </div>
+            <div className="font-mc-ten text-xs text-[#8fe06a] tabular-nums">
+              {account.coins} Coins
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-1 flex justify-between text-xs">
+            <span className="font-mc-ten text-[#cfd4dc]">Account XP</span>
+            <span className="font-mc-ten text-white tabular-nums">
+              {account.xp} / {needed}
+            </span>
+          </div>
+          <div className="h-4 w-full border-2 border-[#1e1e1f] bg-[#1a1b1d]">
+            <div className="h-full bg-[#63c241]" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {[
+            { label: 'Matches', value: account.matches },
+            { label: 'Wins', value: account.wins },
+            { label: 'Elims', value: account.kills },
+            { label: 'Best Range', value: account.bestRangeScore },
+          ].map((stat) => (
+            <div key={stat.label} className="ore-inset p-2.5 text-center">
+              <div className="font-mc-ten text-[10px] text-[#9ea4ab]">{stat.label}</div>
+              <div className="font-mc-ten mt-1 text-lg text-white tabular-nums">{stat.value}</div>
+            </div>
+          ))}
+        </div>
+
+        <form onSubmit={handleSaveName} className="ore-inset space-y-2.5 p-3.5">
+          <label htmlFor="bf-rename-input" className="font-mc-ten block text-xs text-[#cfd4dc]">
+            Change Player Name
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="bf-rename-input"
+              type="text"
+              maxLength={18}
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              className="ore-inset font-mc-ten min-w-0 flex-1 px-3 py-2 text-sm text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
+            />
+            <button
+              type="submit"
+              className="ore-btn-green font-mc-ten min-h-[40px] cursor-pointer px-4 py-1.5 text-xs uppercase"
+            >
+              Save
+            </button>
+          </div>
+        </form>
+      </div>
+    </OreModalShell>
+  );
+}

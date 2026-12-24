@@ -1,0 +1,839 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type {
+  PrimaryWeaponId,
+  WardrobeConfig,
+} from '../types/blockForce';
+import {
+  getHeadgearSpec,
+  getSkinSpec,
+} from './blockForceStore';
+import { type Ak47Rig, loadAk47Rig } from './bedrockModel';
+import {
+  createEnemySkinTexture,
+  createMinecraftHumanoid,
+  createPlayerSkinTexture,
+} from './minecraftHumanoid';
+import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
+
+export function detectSoftwareWebGL(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export function createStudioRenderer(
+  container: HTMLElement,
+  isSoftwareGl: boolean,
+  quality: 'performance' | 'balanced' | 'fancy' = 'balanced',
+): THREE.WebGLRenderer {
+  const renderer = new THREE.WebGLRenderer({
+    antialias: !isSoftwareGl && quality !== 'performance',
+    powerPreference: 'high-performance',
+    alpha: false,
+  });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
+  const maxDpr = quality === 'performance' ? 1.25 : quality === 'balanced' ? 1.75 : 2.0;
+  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr));
+  renderer.shadowMap.enabled = !isSoftwareGl && quality !== 'performance';
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+  renderer.domElement.style.display = 'block';
+  renderer.domElement.style.width = '100%';
+  renderer.domElement.style.height = '100%';
+  container.appendChild(renderer.domElement);
+  return renderer;
+}
+
+export function applyStudioEnvironment(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+): THREE.Texture {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environment = envTex;
+  pmrem.dispose();
+  return envTex;
+}
+
+export function scheduleNextFrame(
+  renderer: THREE.WebGLRenderer,
+  isSoftwareGl: boolean,
+  tick: () => void,
+  setTimerId: (id: number, isTimeout: boolean) => void,
+): void {
+  if (!isSoftwareGl) {
+    setTimerId(requestAnimationFrame(tick), false);
+    return;
+  }
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  if (!gl || typeof gl.fenceSync !== 'function') {
+    setTimerId(window.setTimeout(tick, 90), true);
+    return;
+  }
+  const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  const poll = () => {
+    const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+    if (state === gl.UNSIGNALED) {
+      setTimerId(window.setTimeout(poll, 5), true);
+    } else {
+      if (sync) gl.deleteSync(sync);
+      setTimerId(window.setTimeout(tick, 80), true);
+    }
+  };
+  setTimerId(window.setTimeout(poll, 5), true);
+}
+
+// Deterministic hash for pixel-art block textures
+function hash2(x: number, y: number, seed: number): number {
+  let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+export type BlockTexKind =
+  | 'stone_bricks'
+  | 'mossy_bricks'
+  | 'cobblestone'
+  | 'oak_planks'
+  | 'spruce_log'
+  | 'obsidian'
+  | 'tnt_side'
+  | 'tnt_top'
+  | 'tnt_bottom'
+  | 'target'
+  | 'iron_block'
+  | 'crate'
+  | 'emerald_block'
+  | 'deepslate_tiles'
+  | 'grass_trim'
+  | 'oak_leaves'
+  | 'spruce_log_top'
+  | 'crate_top';
+
+const REAL_BLOCK_TEX_KEY: Record<BlockTexKind, string> = {
+  stone_bricks: 'stone_bricks',
+  mossy_bricks: 'mossy_stone_bricks',
+  cobblestone: 'cobblestone',
+  oak_planks: 'oak_planks',
+  spruce_log: 'spruce_log_side',
+  spruce_log_top: 'spruce_log_top',
+  obsidian: 'obsidian',
+  tnt_side: 'tnt_side',
+  tnt_top: 'tnt_top',
+  tnt_bottom: 'tnt_bottom',
+  target: 'target',
+  iron_block: 'iron_block',
+  crate: 'ex_sp_barrel_side',
+  crate_top: 'ex_sp_barrel_top',
+  emerald_block: 'emerald_block',
+  deepslate_tiles: 'deepslate_tiles',
+  grass_trim: 'grass_side',
+  oak_leaves: 'oak_leaves',
+};
+
+export function createPixelBlockTexture(
+  kind: BlockTexKind,
+  maxAnisotropy = 4,
+): THREE.CanvasTexture {
+  const size = 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const put = (x: number, y: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, 1, 1);
+  };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const h = hash2(x, y, kind.length * 17 + 7);
+      if (kind === 'stone_bricks' || kind === 'mossy_bricks') {
+        const isMortarH = y === 0 || y === 8;
+        const row = Math.floor(y / 8);
+        const offset = row % 2 === 0 ? 0 : 8;
+        const isMortarV = (x + offset) % 16 === 0;
+        const isEdgeHi = y === 1 || y === 9;
+        if (isMortarH || isMortarV) {
+          put(x, y, h > 0.5 ? '#505256' : '#494b4f');
+        } else if (kind === 'mossy_bricks' && h > 0.72 && (y < 4 || y > 11 || x < 3)) {
+          put(x, y, h > 0.86 ? '#4e7d34' : '#3e6629');
+        } else if (isEdgeHi) {
+          put(x, y, h > 0.4 ? '#979a9e' : '#8d9094');
+        } else {
+          const v = Math.round(118 + h * 26);
+          put(x, y, `rgb(${v},${v + 1},${v + 3})`);
+        }
+      } else if (kind === 'cobblestone') {
+        const cell = ((Math.floor(x / 4) * 7 + Math.floor(y / 4) * 13) % 5) / 5;
+        const border = x % 4 === 0 || y % 4 === 0;
+        const base = border ? 78 : Math.round(108 + cell * 28 + h * 22);
+        put(x, y, `rgb(${base},${base},${base + 2})`);
+      } else if (kind === 'oak_planks') {
+        const seam = y % 4 === 0;
+        const joint = (x + Math.floor(y / 4) * 6) % 12 === 0;
+        const tone = seam || joint ? 0.68 : 0.92 + h * 0.16;
+        put(
+          x,
+          y,
+          `rgb(${Math.round(176 * tone)},${Math.round(140 * tone)},${Math.round(86 * tone)})`,
+        );
+      } else if (kind === 'spruce_log') {
+        const stripe = hash2(x, Math.floor(y / 3), 31);
+        const dark = stripe > 0.55 || h > 0.8;
+        put(x, y, dark ? '#4d331d' : '#6b492c');
+      } else if (kind === 'obsidian') {
+        const speck = hash2(x, y, 71);
+        if (speck > 0.84) put(x, y, '#4a3170');
+        else if (speck > 0.65) put(x, y, '#2c1e42');
+        else put(x, y, '#171124');
+      } else if (kind === 'tnt_side') {
+        if (y >= 5 && y <= 10) {
+          put(x, y, h > 0.5 ? '#f5f2eb' : '#e6e0d4');
+          // Simple TNT letters band
+          if (y >= 6 && y <= 9 && ((x >= 1 && x <= 3 && (y === 6 || x === 2)) || (x >= 5 && x <= 9 && (x === 5 || x === 9 || x - 5 === y - 6)) || (x >= 11 && x <= 14 && (y === 6 || x === 12)))) {
+            put(x, y, '#1b1b1e');
+          }
+        } else {
+          const band = x % 2 === 0 ? '#cc3425' : '#b2291c';
+          put(x, y, band);
+        }
+      } else if (kind === 'tnt_top' || kind === 'tnt_bottom') {
+        const border = x === 0 || x === 15 || y === 0 || y === 15;
+        put(x, y, border ? '#7d1e15' : x % 2 === 0 ? '#cc3425' : '#a8271b');
+        if (kind === 'tnt_top' && x >= 6 && x <= 9 && y >= 6 && y <= 9) put(x, y, '#38383d');
+      } else if (kind === 'target') {
+        const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+        if (d < 1.8) put(x, y, '#d9261c');
+        else if (d < 3.6) put(x, y, '#f5f1e6');
+        else if (d < 5.6) put(x, y, '#d9261c');
+        else put(x, y, h > 0.5 ? '#f0e7d8' : '#e2d7c5');
+      } else if (kind === 'iron_block') {
+        const border = x === 0 || x === 15 || y === 0 || y === 15;
+        const inner = x === 1 || x === 14 || y === 1 || y === 14;
+        if (border) put(x, y, '#8f969e');
+        else if (inner) put(x, y, '#e6ebf0');
+        else {
+          const v = Math.round(205 + h * 18);
+          put(x, y, `rgb(${v},${v + 2},${v + 5})`);
+        }
+      } else if (kind === 'crate') {
+        const border = x <= 1 || x >= 14 || y <= 1 || y >= 14;
+        const diag = Math.abs(x - y) <= 1;
+        if (border) put(x, y, '#594225');
+        else if (diag) put(x, y, '#7a5a32');
+        else put(x, y, h > 0.5 ? '#b3894f' : '#a37b45');
+      } else if (kind === 'emerald_block') {
+        const border = x === 0 || x === 15 || y === 0 || y === 15;
+        const bevel = x === 1 || y === 1;
+        if (border) put(x, y, '#146b31');
+        else if (bevel) put(x, y, '#73f28e');
+        else put(x, y, h > 0.55 ? '#2ec45c' : '#24ad4e');
+      } else if (kind === 'deepslate_tiles') {
+        const row = Math.floor(y / 4);
+        const shift = row % 2 === 0 ? 0 : 4;
+        const mortar = y % 4 === 0 || (x + shift) % 8 === 0;
+        if (mortar) put(x, y, '#242529');
+        else {
+          const v = Math.round(52 + h * 16);
+          put(x, y, `rgb(${v},${v + 2},${v + 6})`);
+        }
+      } else if (kind === 'oak_leaves') {
+        if (h > 0.22) {
+          put(x, y, h > 0.72 ? '#5ca331' : h > 0.45 ? '#488725' : '#376b1b');
+        }
+      } else if (kind === 'spruce_log_top') {
+        const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+        if (d > 6.5) put(x, y, '#4a311c');
+        else if (d > 4.5) put(x, y, h > 0.5 ? '#8f6942' : '#7d5b38');
+        else put(x, y, h > 0.5 ? '#a37b50' : '#8a643d');
+      } else if (kind === 'crate_top') {
+        const border = x <= 1 || x >= 14 || y <= 1 || y >= 14;
+        const plank = x % 4 === 0;
+        if (border) put(x, y, '#4e3924');
+        else if (plank) put(x, y, '#59422b');
+        else put(x, y, h > 0.5 ? '#8a6946' : '#785a3b');
+      } else {
+        // grass_trim
+        if (y < 4) put(x, y, h > 0.5 ? '#4da332' : '#3d8726');
+        else if (y === 4 && h > 0.35) put(x, y, '#45942d');
+        else put(x, y, h > 0.5 ? '#7c5737' : '#6b4a2e');
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.anisotropy = maxAnisotropy;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+
+  const realKey = REAL_BLOCK_TEX_KEY[kind];
+  const applyRealTexture = () => {
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, size, size);
+    const drawn = tryDrawRealTex(ctx, realKey);
+    if (drawn) {
+      tex.needsUpdate = true;
+    }
+    return drawn;
+  };
+  if (!applyRealTexture()) {
+    ensureRealTexLoaded(realKey, () => {
+      applyRealTexture();
+    });
+  }
+
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export interface OperatorCharacterRig {
+  root: THREE.Group;
+  head: THREE.Group;
+  rightArm: THREE.Group;
+  leftArm: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  update: (timeSec: number, walkSpeed?: number, recoil?: number) => void;
+  dispose: () => void;
+}
+
+export function attachHeadgearMeshes(
+  head: THREE.Object3D,
+  headgearId: WardrobeConfig['headgear'],
+  geos: THREE.BufferGeometry[],
+  mats: THREE.Material[],
+): void {
+  const headgear = getHeadgearSpec(headgearId);
+  if (headgear.id === 'none') return;
+
+  const mkMat = (color: string, roughness = 0.72, metalness = 0.15, emissive?: string) => {
+    const m = new THREE.MeshStandardMaterial({
+      color,
+      roughness,
+      metalness,
+      emissive: emissive ? new THREE.Color(emissive) : new THREE.Color('#000000'),
+      emissiveIntensity: emissive ? 0.55 : 0,
+    });
+    mats.push(m);
+    return m;
+  };
+
+  const addPxBox = (
+    parent: THREE.Object3D,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+  ) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    geos.push(g);
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  };
+
+  const hMat = mkMat(headgear.color, 0.34, 0.65);
+  const hAcc = mkMat(
+    headgear.accent,
+    0.25,
+    0.5,
+    headgear.id === 'diamond_visor' || headgear.id === 'tactical_goggles'
+      ? headgear.accent
+      : undefined,
+  );
+  if (headgear.id === 'tactical_goggles') {
+    addPxBox(head, 9.2, 2.0, 9.2, 0, 5.2, 0, hMat);
+    addPxBox(head, 2.8, 2.0, 0.9, 1.9, 4.8, -4.65, hAcc);
+    addPxBox(head, 2.8, 2.0, 0.9, -1.9, 4.8, -4.65, hAcc);
+  } else if (headgear.id === 'diamond_visor') {
+    addPxBox(head, 9.5, 3.2, 9.5, 0, 7.2, 0, hMat);
+    addPxBox(head, 8.8, 2.2, 1.1, 0, 4.8, -4.75, hAcc);
+    addPxBox(head, 1.2, 5.0, 4.2, 4.75, 4.4, 1.8, hMat);
+    addPxBox(head, 1.2, 5.0, 4.2, -4.75, 4.4, 1.8, hMat);
+  } else {
+    // iron_helmet / netherite_crown (matches vanilla 9.5px armor layer shell)
+    addPxBox(head, 9.6, 3.2, 9.6, 0, 7.2, 0, hMat);
+    addPxBox(head, 9.6, 5.0, 1.4, 0, 4.1, 4.4, hMat);
+    addPxBox(head, 1.4, 5.0, 8.6, 4.4, 4.1, 0.5, hMat);
+    addPxBox(head, 1.4, 5.0, 8.6, -4.4, 4.1, 0.5, hMat);
+    addPxBox(head, 2.2, 3.4, 1.0, 0, 6.8, -4.7, hAcc);
+  }
+}
+
+export function createOperatorCharacter(
+  wardrobe: WardrobeConfig,
+  _weaponId: PrimaryWeaponId,
+): OperatorCharacterRig {
+  const skin = getSkinSpec(wardrobe.skin);
+
+  const root = new THREE.Group();
+  const mats: THREE.Material[] = [];
+  const geos: THREE.BufferGeometry[] = [];
+
+  const skinTex = createPlayerSkinTexture(skin);
+  const humanoid = createMinecraftHumanoid(skinTex, {
+    castShadow: true,
+    receiveShadow: true,
+  });
+  root.add(humanoid.root);
+
+  // Authentic Minecraft helmet/visor proportions (in humanoid pixel units on 8x8x8 head)
+  attachHeadgearMeshes(humanoid.head, wardrobe.headgear, geos, mats);
+
+  // Mount real AK-47 Bedrock model in epic one-handed upward hero pose
+  // Origin of weaponMount is the exact center of the wooden AK-47 pistol grip (3.0, 19.5, -4.4)
+  const WEAPON_SCALE_MULTIPLIER = 7.6;
+  const WEAPON_SCALE = WEAPON_SCALE_MULTIPLIER / 16;
+  const weaponMount = new THREE.Group();
+  weaponMount.rotation.order = 'YXZ';
+  const baseMountPos = new THREE.Vector3(7.4, 0.6, -7.3);
+  const baseMountRot = new THREE.Vector3(0.96, 0.0, 0.0);
+  weaponMount.position.copy(baseMountPos);
+  weaponMount.rotation.set(baseMountRot.x, baseMountRot.y, baseMountRot.z);
+  humanoid.body.add(weaponMount);
+
+  let disposed = false;
+  let loadedWeapon: Ak47Rig | null = null;
+  void loadAk47Rig({
+    showHands: false,
+    scaleMultiplier: WEAPON_SCALE_MULTIPLIER,
+    castShadow: true,
+    receiveShadow: true,
+  })
+    .then((rig) => {
+      if (disposed) {
+        rig.dispose();
+        return;
+      }
+      // Seat exact wooden pistol grip center (3.0, 19.5, -4.4) straight inside the Minecraft fist
+      rig.root.position.set(
+        -3.0 * WEAPON_SCALE,
+        -19.5 * WEAPON_SCALE,
+        4.4 * WEAPON_SCALE,
+      );
+      loadedWeapon = rig;
+      weaponMount.add(rig.root);
+      rig.update(0);
+    })
+    .catch(() => {
+      // Ignore asset load failure gracefully
+    });
+
+  // Epic tactical poster stance: wide planted boots, weapon shoulder forward, chin slightly raised
+  const stanceDropY = 11.62;
+  humanoid.waist.position.y = stanceDropY;
+  humanoid.waist.rotation.order = 'YXZ';
+  humanoid.waist.rotation.set(0.03, 0.24, 0);
+  humanoid.leftLeg.position.set(-1.9, stanceDropY, -0.15);
+  humanoid.leftLeg.rotation.order = 'YXZ';
+  humanoid.leftLeg.rotation.set(0.20, 0.12, -0.10);
+  humanoid.rightLeg.position.set(1.9, stanceDropY, 0.15);
+  humanoid.rightLeg.rotation.order = 'YXZ';
+  humanoid.rightLeg.rotation.set(-0.24, -0.16, 0.09);
+  humanoid.head.rotation.order = 'YXZ';
+  humanoid.head.rotation.set(-0.05, -0.14, 0);
+
+  // Pre-allocated scratch math for zero-allocation analytic hand-to-grip IK
+  const rightShoulderPos = new THREE.Vector3(5, -2, 0);
+  const leftShoulderPos = new THREE.Vector3(-5, -2, 0);
+  const rightArmPalmDir = new THREE.Vector3(1, -8.5, 0).normalize();
+  const leftArmPalmDir = new THREE.Vector3(-1, -8.5, 0).normalize();
+  const fallbackRightPalm = baseMountPos.clone();
+  const freeLeftHandTarget = new THREE.Vector3(-7.6, -9.8, -1.6);
+  const _leftHandTarget = new THREE.Vector3();
+  const _armDir = new THREE.Vector3();
+  const _ikQuat = new THREE.Quaternion();
+  const _rollQuat = new THREE.Quaternion();
+  const _downAxis = new THREE.Vector3(0, -1, 0);
+  let lastTimeSec = 0;
+
+  const aimArmToPalm = (
+    arm: THREE.Group,
+    shoulder: THREE.Vector3,
+    palmLocalDir: THREE.Vector3,
+    targetPalmInBody: THREE.Vector3,
+    rollRad: number,
+  ) => {
+    _armDir.subVectors(targetPalmInBody, shoulder);
+    const dist = Math.max(4, _armDir.length());
+    _armDir.multiplyScalar(1 / dist);
+    // Rotate arm centerline (palm center at y=-8.5, x=±1) directly onto the target hand point
+    _ikQuat.setFromUnitVectors(palmLocalDir, _armDir);
+    _rollQuat.setFromAxisAngle(_downAxis, rollRad);
+    arm.quaternion.copy(_ikQuat).multiply(_rollQuat);
+    // Keep vanilla Minecraft arm proportions crisp and natural
+    arm.scale.set(1, THREE.MathUtils.clamp(dist / 8.56, 0.88, 1.10), 1);
+  };
+
+  // Apply initial hero grip pose immediately so frame 0 has zero T-pose flash
+  aimArmToPalm(humanoid.rightArm, rightShoulderPos, rightArmPalmDir, fallbackRightPalm, 0.18);
+  aimArmToPalm(humanoid.leftArm, leftShoulderPos, leftArmPalmDir, freeLeftHandTarget, -0.18);
+
+  const update = (timeSec: number, walkSpeed = 0, recoil = 0) => {
+    const dt = lastTimeSec > 0 ? THREE.MathUtils.clamp(timeSec - lastTimeSec, 0, 0.05) : 0;
+    lastTimeSec = timeSec;
+
+    const breath = Math.sin(timeSec * 1.9);
+    const sway = Math.sin(timeSec * 0.95);
+
+    // Disciplined hero breathing & subtle confident gaze
+    humanoid.waist.rotation.set(0.03 + breath * 0.015, 0.24 + sway * 0.022, 0);
+    humanoid.body.position.y = 12 + breath * 0.18;
+    humanoid.head.rotation.set(
+      -0.05 - breath * 0.012,
+      -0.14 - sway * 0.04 + Math.sin(timeSec * 0.5) * 0.05,
+      0,
+    );
+
+    // Epic subtle lift-and-settle idle motion on raised one-handed AK-47
+    weaponMount.position.set(
+      baseMountPos.x + sway * 0.18,
+      baseMountPos.y + breath * 0.26,
+      baseMountPos.z - recoil * 0.35,
+    );
+    weaponMount.rotation.set(
+      baseMountRot.x + breath * 0.028 + recoil * 0.12,
+      baseMountRot.y + sway * 0.022,
+      baseMountRot.z + sway * 0.012,
+    );
+
+    if (walkSpeed > 0.1) {
+      const swing = Math.sin(timeSec * 10.5) * 0.58 * Math.min(1, walkSpeed);
+      humanoid.leftLeg.rotation.set(swing, 0, -0.02);
+      humanoid.rightLeg.rotation.set(-swing, 0, 0.02);
+    } else {
+      humanoid.leftLeg.rotation.set(0.20, 0.12, -0.10);
+      humanoid.rightLeg.rotation.set(-0.24, -0.16, 0.09);
+    }
+
+    // Free left arm sways subtly at combat-ready swagger position
+    _leftHandTarget.set(
+      freeLeftHandTarget.x - breath * 0.12,
+      freeLeftHandTarget.y + breath * 0.14,
+      freeLeftHandTarget.z + sway * 0.22,
+    );
+    aimArmToPalm(humanoid.leftArm, leftShoulderPos, leftArmPalmDir, _leftHandTarget, -0.18);
+
+    // Advance unmodified AK-47 idle clip and lock right fist dead-center on the wooden pistol grip
+    if (loadedWeapon) {
+      loadedWeapon.update(dt);
+    }
+    aimArmToPalm(humanoid.rightArm, rightShoulderPos, rightArmPalmDir, weaponMount.position, 0.08);
+  };
+
+  const dispose = () => {
+    disposed = true;
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    if (loadedWeapon) {
+      weaponMount.remove(loadedWeapon.root);
+      loadedWeapon.dispose();
+      loadedWeapon = null;
+    }
+    humanoid.dispose();
+    skinTex.dispose();
+  };
+
+  return {
+    root,
+    head: humanoid.head,
+    rightArm: humanoid.rightArm,
+    leftArm: humanoid.leftArm,
+    leftLeg: humanoid.leftLeg,
+    rightLeg: humanoid.rightLeg,
+    update,
+    dispose,
+  };
+}
+
+export interface EnemyBotRig {
+  group: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  arm: THREE.Group;
+  bodyMeshes: THREE.Mesh[];
+  dispose: () => void;
+}
+
+export function createEnemyBot(variant: 'raider' | 'heavy' = 'raider'): EnemyBotRig {
+  const group = new THREE.Group();
+  const skinTex = createEnemySkinTexture(variant);
+  const humanoid = createMinecraftHumanoid(skinTex, {
+    castShadow: true,
+    receiveShadow: true,
+    scaleMultiplier: variant === 'heavy' ? 1.12 : 1.0,
+  });
+
+  // Rotate humanoid so its -Z front faces +Z toward the player (matching game yaw atan2)
+  humanoid.root.rotation.y = Math.PI;
+  group.add(humanoid.root);
+
+  // Authentic Minecraft two-handed rifle-aiming pose ('YXZ' so yaw swings inward after forward raise)
+  const enemyRightArmX = Math.PI / 2 - 0.08;
+  const enemyRightArmY = 0.12;
+  humanoid.rightArm.rotation.order = 'YXZ';
+  humanoid.leftArm.rotation.order = 'YXZ';
+  humanoid.rightArm.rotation.set(enemyRightArmX, enemyRightArmY, 0);
+  humanoid.leftArm.rotation.set(Math.PI / 2 - 0.16, -0.58, 0);
+
+  // Mount real AK-47 Bedrock model on enemy rightItem bone, counter-rotated so barrel aims straight ahead
+  const weaponSocket = new THREE.Group();
+  weaponSocket.rotation.order = 'XYZ';
+  weaponSocket.rotation.set(-enemyRightArmX, -enemyRightArmY, 0);
+  weaponSocket.position.set(-0.6, -1.0, -0.5);
+  humanoid.rightItem.add(weaponSocket);
+
+  let disposed = false;
+  let loadedWeapon: Ak47Rig | null = null;
+  void loadAk47Rig({
+    showHands: false,
+    scaleMultiplier: 8.2,
+    castShadow: true,
+    receiveShadow: false,
+  })
+    .then((rig) => {
+      if (disposed) {
+        rig.dispose();
+        return;
+      }
+      rig.root.position.set(-1.54, -11.3, 3.3);
+      loadedWeapon = rig;
+      weaponSocket.add(rig.root);
+    })
+    .catch(() => {
+      // Ignore asset load failure gracefully
+    });
+
+  return {
+    group,
+    leftLeg: humanoid.leftLeg,
+    rightLeg: humanoid.rightLeg,
+    arm: humanoid.rightArm,
+    bodyMeshes: humanoid.bodyMeshes,
+    dispose: () => {
+      disposed = true;
+      if (loadedWeapon) {
+        weaponSocket.remove(loadedWeapon.root);
+        loadedWeapon.dispose();
+        loadedWeapon = null;
+      }
+      humanoid.dispose();
+      skinTex.dispose();
+    },
+  };
+}
+
+export interface ArenaCollider {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  mesh?: THREE.Mesh;
+}
+
+export interface ArenaBuild {
+  group: THREE.Group;
+  colliders: ArenaCollider[];
+  dispose: () => void;
+}
+
+export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
+  const group = new THREE.Group();
+  const colliders: ArenaCollider[] = [];
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const texs: THREE.Texture[] = [];
+
+  const loadMat = (kind: BlockTexKind, rough = 0.85, metal = 0.06) => {
+    const tex = createPixelBlockTexture(kind, maxAnisotropy);
+    texs.push(tex);
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: rough, metalness: metal });
+    mats.push(mat);
+    return mat;
+  };
+
+  const stoneMat = loadMat('stone_bricks', 0.88, 0.04);
+  const mossyMat = loadMat('mossy_bricks', 0.9, 0.04);
+  const cobbleMat = loadMat('cobblestone', 0.92, 0.04);
+  const oakMat = loadMat('oak_planks', 0.84, 0.02);
+  const spruceSideMat = loadMat('spruce_log', 0.92, 0.02);
+  const spruceTopMat = loadMat('spruce_log_top', 0.9, 0.02);
+  const spruceMats: THREE.Material[] = [
+    spruceSideMat,
+    spruceSideMat,
+    spruceTopMat,
+    spruceTopMat,
+    spruceSideMat,
+    spruceSideMat,
+  ];
+  const crateSideMat = loadMat('crate', 0.86, 0.04);
+  const crateTopMat = loadMat('crate_top', 0.86, 0.04);
+  const crateMats: THREE.Material[] = [
+    crateSideMat,
+    crateSideMat,
+    crateTopMat,
+    crateTopMat,
+    crateSideMat,
+    crateSideMat,
+  ];
+  const deepslateMat = loadMat('deepslate_tiles', 0.72, 0.14);
+  const emeraldMat = loadMat('emerald_block', 0.35, 0.35);
+
+  const placeBlock = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material | THREE.Material[],
+    collide = true,
+    uvMode: 'tile' | 'single' = 'tile',
+  ) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    // Use exact integer tiling counts so real Minecraft bricks/planks/tiles never slice mid-texture,
+    // or crisp [0..1] single block mapping on framed blocks (emerald, barrel crates).
+    if (uvMode === 'tile') {
+      const rw = Math.max(1, Math.round(w));
+      const rh = Math.max(1, Math.round(h));
+      const rd = Math.max(1, Math.round(d));
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        const faceIdx = Math.floor(i / 4);
+        const u = uv.getX(i);
+        const v = uv.getY(i);
+        if (faceIdx === 0 || faceIdx === 1) {
+          uv.setXY(i, u * rd, v * rh);
+        } else if (faceIdx === 2 || faceIdx === 3) {
+          uv.setXY(i, u * rw, v * rd);
+        } else {
+          uv.setXY(i, u * rw, v * rh);
+        }
+      }
+    }
+    geos.push(g);
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.position.set(x, y + h / 2, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+
+    if (collide) {
+      colliders.push({
+        minX: x - w / 2,
+        maxX: x + w / 2,
+        minY: Math.max(0, y),
+        maxY: y + h,
+        minZ: z - d / 2,
+        maxZ: z + d / 2,
+        mesh,
+      });
+    }
+    return mesh;
+  };
+
+  // Perimeter low battlements snapped to crisp 1x1 Minecraft voxel dimensions
+  placeBlock(0, 0, -24, 48, 2, 2, stoneMat);
+  placeBlock(0, 0, 24, 48, 2, 2, stoneMat);
+  placeBlock(-24, 0, 0, 2, 2, 48, stoneMat);
+  placeBlock(24, 0, 0, 2, 2, 48, stoneMat);
+
+  // Corner watchtowers with true spruce log rings and integer deepslate tile roofs
+  const corners = [
+    [-21, -21],
+    [21, -21],
+    [-21, 21],
+    [21, 21],
+  ];
+  for (const [cx, cz] of corners) {
+    placeBlock(cx, 0, cz, 5, 4, 5, mossyMat);
+    placeBlock(cx, 4, cz, 6, 1, 6, oakMat);
+    placeBlock(cx - 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats);
+    placeBlock(cx + 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats);
+    placeBlock(cx - 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats);
+    placeBlock(cx + 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats);
+    placeBlock(cx, 8, cz, 6, 1, 6, deepslateMat);
+  }
+
+  // Center tactical citadel dais — sunken integer blocks keeping top surface flush at y = 0.95 with zero UV squash
+  placeBlock(0, -0.4, 0, 6, 1, 6, deepslateMat);
+  placeBlock(0, -0.05, 0, 2, 1, 2, emeraldMat, false, 'single');
+
+  // Symmetric tactical cover walls and barrel crates (exact integer sizes, single-face barrel UVs)
+  placeBlock(-8, 0, -8, 4, 2, 1, cobbleMat);
+  placeBlock(8, 0, -8, 4, 2, 1, cobbleMat);
+  placeBlock(-8, 0, 8, 4, 2, 1, cobbleMat);
+  placeBlock(8, 0, 8, 4, 2, 1, cobbleMat);
+
+  placeBlock(-12, 0, 0, 2, 2, 6, stoneMat);
+  placeBlock(12, 0, 0, 2, 2, 6, stoneMat);
+
+  placeBlock(-4.5, 0, -14, 2, 2, 2, crateMats, true, 'single');
+  placeBlock(4.5, 0, -14, 2, 2, 2, crateMats, true, 'single');
+  placeBlock(-4.5, 0, 14, 2, 2, 2, crateMats, true, 'single');
+  placeBlock(4.5, 0, 14, 2, 2, 2, crateMats, true, 'single');
+
+  placeBlock(15, 0, -11, 2, 2, 2, crateMats, true, 'single');
+  placeBlock(-15, 0, -11, 2, 2, 2, crateMats, true, 'single');
+  placeBlock(15, 0, 11, 2, 2, 2, crateMats, true, 'single');
+  placeBlock(-15, 0, 11, 2, 2, 2, crateMats, true, 'single');
+
+  // Decorative voxel trees using authentic Minecraft oak leaves & spruce log caps
+  const leafTex = createPixelBlockTexture('oak_leaves', maxAnisotropy);
+  texs.push(leafTex);
+  const leafMat = new THREE.MeshStandardMaterial({
+    map: leafTex,
+    alphaTest: 0.45,
+    side: THREE.DoubleSide,
+    roughness: 0.9,
+    metalness: 0,
+  });
+  mats.push(leafMat);
+  const trees = [
+    [-16.5, -16.5],
+    [16.5, -16.5],
+    [-16.5, 16.5],
+    [16.5, 16.5],
+  ];
+  for (const [tx, tz] of trees) {
+    placeBlock(tx, 0, tz, 1, 4, 1, spruceMats);
+    placeBlock(tx, 4, tz, 4, 2, 4, leafMat, false);
+    placeBlock(tx, 6, tz, 2, 1, 2, leafMat, false);
+  }
+
+  return {
+    group,
+    colliders,
+    dispose: () => {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+      texs.forEach((t) => t.dispose());
+    },
+  };
+}
