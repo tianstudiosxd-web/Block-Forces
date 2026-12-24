@@ -1224,40 +1224,42 @@ function buildSkinHandCubeGeometry(
     }
   };
 
-  // Side strip V flipped so y0=shoulder (v+4) and y1=bare fist/wrist (v+16)
+  // Side strip V flipped so y0=shoulder (v+4) and y1=bare fist/wrist (v+16).
+  // FPS arm bones are rolled ~180deg around Z (y1 forward, -Z thumb up), so +X is RightArm-palm / LeftArm-outer
+  // and -X is RightArm-outer / LeftArm-palm — mirror X UV wrap so both palms & fingers face inward toward the gun.
   const [vShoulder, vHand] = vRect(v + 4, 12);
 
-  // North (-Z)
+  // North (-Z, thumb/top side)
   {
     const [u0, u1] = uRect(u + 4, 4);
-    addQuad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, -1], [u1, vShoulder], [u0, vShoulder], [u0, vHand], [u1, vHand]);
+    addQuad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, -1], [u0, vShoulder], [u1, vShoulder], [u1, vHand], [u0, vHand]);
   }
-  // South (+Z)
+  // South (+Z, pinky/bottom side)
   {
     const [u0, u1] = uRect(u + 12, 4);
-    addQuad([x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [0, 0, 1], [u1, vShoulder], [u0, vShoulder], [u0, vHand], [u1, vHand]);
+    addQuad([x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [0, 0, 1], [u0, vShoulder], [u1, vShoulder], [u1, vHand], [u0, vHand]);
   }
-  // Right (+X mirrored)
-  {
-    const [u0, u1] = uRect(u, 4);
-    addQuad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [1, 0, 0], [u0, vShoulder], [u1, vShoulder], [u1, vHand], [u0, vHand]);
-  }
-  // Left (-X mirrored)
+  // Right (+X = RightArm inner palm [u+8..12] facing gun / LeftArm outer back [u+8..12] facing away)
   {
     const [u0, u1] = uRect(u + 8, 4);
+    addQuad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [1, 0, 0], [u0, vShoulder], [u1, vShoulder], [u1, vHand], [u0, vHand]);
+  }
+  // Left (-X = RightArm outer back [u+0..4] facing away / LeftArm inner palm [u+0..4] facing gun)
+  {
+    const [u0, u1] = uRect(u, 4);
     addQuad([x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [-1, 0, 0], [u0, vShoulder], [u1, vShoulder], [u1, vHand], [u0, vHand]);
   }
   // Up (+Y = fist/hand end cap) uses Minecraft bottom hand cap [u+8, v, 4, 4]
   {
     const [u0, u1] = uRect(u + 8, 4);
     const [vTop, vBot] = vRect(v, 4);
-    addQuad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0], [u1, vTop], [u0, vTop], [u0, vBot], [u1, vBot]);
+    addQuad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0], [u0, vTop], [u1, vTop], [u1, vBot], [u0, vBot]);
   }
   // Down (-Y = shoulder end cap) uses Minecraft top shoulder cap [u+4, v, 4, 4]
   {
     const [u0, u1] = uRect(u + 4, 4);
     const [vTop, vBot] = vRect(v, 4);
-    addQuad([x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], [0, -1, 0], [u1, vBot], [u0, vBot], [u0, vTop], [u1, vTop]);
+    addQuad([x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], [0, -1, 0], [u0, vBot], [u1, vBot], [u1, vTop], [u0, vTop]);
   }
 
   const geometry = new THREE.BufferGeometry();
