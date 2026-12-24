@@ -84,6 +84,7 @@ export interface GameSettings {
 }
 
 export interface PlayerAccount {
+  username?: string;
   name: string;
   idNumber: string; // 8-digit string e.g. "48291034"
   createdAt: number;
@@ -182,7 +183,6 @@ export interface GameResult {
 
 export interface PublicPlayerSummary {
   idNumber: string;
-  uid?: string | null;
   name: string;
   level: number;
   wardrobe: WardrobeConfig;
@@ -195,13 +195,11 @@ export interface PublicPlayerSummary {
 export interface FriendRequestItem {
   id: string;
   fromIdNumber: string;
-  fromUid?: string | null;
   fromName: string;
   fromLevel: number;
   fromWardrobe: WardrobeConfig;
   fromPrimaryWeapon: PrimaryWeaponId;
   toIdNumber: string;
-  toUid?: string | null;
   toName: string;
   createdAt: number;
 }

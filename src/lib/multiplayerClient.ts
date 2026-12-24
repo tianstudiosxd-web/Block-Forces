@@ -16,17 +16,17 @@ class MultiplayerClient {
   private listeners = new Set<WsMessageHandler>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private currentAccount: PlayerAccount | null = null;
-  private currentUid: string | null = null;
+  private currentSessionToken: string | null = null;
   private intentionalClose = false;
   public connected = false;
 
-  public connect(account: PlayerAccount, uid?: string | null) {
+  public connect(account: PlayerAccount, sessionToken?: string | null) {
     this.currentAccount = account;
-    if (uid !== undefined) this.currentUid = uid;
+    if (sessionToken !== undefined) this.currentSessionToken = sessionToken;
     this.intentionalClose = false;
 
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.send('player:register', this.buildProfilePayload(account, this.currentUid));
+      this.send('player:register', this.buildProfilePayload(account, this.currentSessionToken));
       return;
     }
     if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
@@ -42,7 +42,7 @@ class MultiplayerClient {
       this.connected = true;
       this.emit('ws:status', { connected: true });
       if (this.currentAccount) {
-        this.send('player:register', this.buildProfilePayload(this.currentAccount, this.currentUid));
+        this.send('player:register', this.buildProfilePayload(this.currentAccount, this.currentSessionToken));
       }
     };
 
@@ -65,7 +65,7 @@ class MultiplayerClient {
         if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
         this.reconnectTimer = setTimeout(() => {
           if (this.currentAccount) {
-            this.connect(this.currentAccount, this.currentUid);
+            this.connect(this.currentAccount, this.currentSessionToken);
           }
         }, 1500);
       }
@@ -90,10 +90,10 @@ class MultiplayerClient {
     this.connected = false;
   }
 
-  public updateProfile(account: PlayerAccount, uid?: string | null) {
+  public updateProfile(account: PlayerAccount, sessionToken?: string | null) {
     this.currentAccount = account;
-    if (uid !== undefined) this.currentUid = uid;
-    this.send('player:update', this.buildProfilePayload(account, this.currentUid));
+    if (sessionToken !== undefined) this.currentSessionToken = sessionToken;
+    this.send('player:update', this.buildProfilePayload(account, this.currentSessionToken));
   }
 
   public subscribe(handler: WsMessageHandler): () => void {
@@ -183,10 +183,10 @@ class MultiplayerClient {
     this.send('duel:leave', {});
   }
 
-  private buildProfilePayload(account: PlayerAccount, uid: string | null) {
+  private buildProfilePayload(account: PlayerAccount, sessionToken: string | null) {
     return {
       idNumber: account.idNumber,
-      uid,
+      sessionToken,
       name: account.name,
       level: account.level,
       wardrobe: account.wardrobe,

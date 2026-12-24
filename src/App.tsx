@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
 import { Swords, X } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BlockForceIntro } from './components/BlockForceIntro';
@@ -24,90 +23,35 @@ import {
   addXpAndCoins,
   applyMatchResult,
   clearAccount,
-  createDefaultWardrobe,
-  createGuestAccount,
   loadAccount,
-  sanitizePlayerName,
   saveAccount,
 } from './lib/blockForceStore';
 import {
-  auth,
-  formatAuthError,
-  registerWithEmail,
-  resendVerificationEmail,
-  respondCloudFriendRequest,
-  searchCloudPlayers,
-  sendCloudFriendRequest,
-  sendResetPassword,
-  signInWithEmail,
-  signOutFirebase,
-  subscribeCloudFriends,
-  subscribeIncomingCloudRequests,
-  syncCloudAccount,
-  type CloudFriendLink,
-  type CloudFriendRequest,
-  type CloudPlayerProfile,
-} from './lib/firebase';
+  fetchActiveSession,
+  getSessionToken,
+  loginGameAccount,
+  logoutGameAccount,
+  registerGameAccount,
+  syncGameAccount,
+} from './lib/gameAuth';
 import { multiplayerClient, type SocialStatePayload } from './lib/multiplayerClient';
 import { soundEngine } from './lib/soundEngine';
 
 type Screen = 'intro' | 'login' | 'menu' | 'skirmish' | 'target_range' | 'duel';
 
-function toSummaryFromCloud(p: CloudPlayerProfile): PublicPlayerSummary {
-  const base = createDefaultWardrobe();
-  return {
-    idNumber: p.idNumber,
-    uid: p.uid,
-    name: p.name,
-    level: p.level,
-    wardrobe: {
-      skin: p.skin as WardrobeConfig['skin'],
-      headgear: p.headgear as WardrobeConfig['headgear'],
-      weaponFinish: (p.weaponFinish || base.weaponFinish) as WardrobeConfig['weaponFinish'],
-    },
-    primaryWeapon: p.primaryWeapon,
-    teamCode: p.teamCode,
-    online: p.online,
-  };
-}
-
-function toFriendReqFromCloud(r: CloudFriendRequest): FriendRequestItem {
-  return {
-    id: r.id,
-    fromIdNumber: r.fromIdNumber,
-    fromUid: r.fromUid,
-    fromName: r.fromName,
-    fromLevel: r.fromLevel,
-    fromWardrobe: {
-      skin: r.fromSkin as WardrobeConfig['skin'],
-      headgear: r.fromHeadgear as WardrobeConfig['headgear'],
-      weaponFinish: 'classic',
-    },
-    fromPrimaryWeapon: r.fromPrimaryWeapon,
-    toIdNumber: r.toIdNumber,
-    toUid: r.toUid,
-    toName: r.toName,
-    createdAt: Date.now(),
-  };
-}
-
 export default function App() {
   const [screen, setScreen] = useState<Screen>('intro');
   const [account, setAccount] = useState<PlayerAccount | null>(() => loadAccount());
+  const [loginNotice, setLoginNotice] = useState('');
+  const [loginMode, setLoginMode] = useState<'register' | 'login'>('register');
 
-  // Hybrid Realtime (WebSocket) + Cloud (Firebase Auth/Firestore) social state
-  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
-  const [authEmail, setAuthEmail] = useState<string | null>(null);
-  const [emailVerified, setEmailVerified] = useState(false);
+  // Realtime WebSocket multiplayer & social state (zero Firebase)
   const [wsConnected, setWsConnected] = useState(false);
   const [team, setTeam] = useState<TeamLobbyState | null>(null);
-  const [wsFriends, setWsFriends] = useState<PublicPlayerSummary[]>([]);
-  const [cloudFriends, setCloudFriends] = useState<CloudFriendLink[]>([]);
-  const [wsIncoming, setWsIncoming] = useState<FriendRequestItem[]>([]);
-  const [cloudIncoming, setCloudIncoming] = useState<CloudFriendRequest[]>([]);
+  const [friends, setFriends] = useState<PublicPlayerSummary[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendRequestItem[]>([]);
   const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestItem[]>([]);
-  const [wsSearchResults, setWsSearchResults] = useState<PublicPlayerSummary[]>([]);
-  const [cloudSearchResults, setCloudSearchResults] = useState<PublicPlayerSummary[]>([]);
+  const [searchResults, setSearchResults] = useState<PublicPlayerSummary[]>([]);
   const [socialNotice, setSocialNotice] = useState('');
   const [popupQueue, setPopupQueue] = useState<PopupAlert[]>([]);
 
@@ -115,7 +59,6 @@ export default function App() {
   const [duelRoom, setDuelRoom] = useState<DuelRoomSnapshot | null>(null);
   const [duelSearching, setDuelSearching] = useState(false);
 
-  const cloudProfileRef = useRef<CloudPlayerProfile | null>(null);
   const seenPopupIdsRef = useRef<Set<string>>(new Set());
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const accountRef = useRef<PlayerAccount | null>(account);
@@ -147,82 +90,32 @@ export default function App() {
     }
   }, [account]);
 
-  // Keep Firebase Auth state synced
+  // Hydrate server session on boot (via HttpOnly cookie) if present
   useEffect(() => {
-    if (!auth) return;
-    let unsubFriends: (() => void) | null = null;
-    let unsubReqs: (() => void) | null = null;
-
-    const unsubAuth = onAuthStateChanged(auth, (user) => {
-      unsubFriends?.();
-      unsubReqs?.();
-      unsubFriends = null;
-      unsubReqs = null;
-
-      if (!user) {
-        setFirebaseUid(null);
-        setAuthEmail(null);
-        setEmailVerified(false);
-        setCloudFriends([]);
-        setCloudIncoming([]);
-        cloudProfileRef.current = null;
-        return;
-      }
-
-      setFirebaseUid(user.uid);
-      setAuthEmail(user.email ?? user.displayName ?? 'Email Account');
-      setEmailVerified(Boolean(user.emailVerified));
-
-      if (user.emailVerified) {
-        unsubFriends = subscribeCloudFriends(user.uid, (list) => {
-          setCloudFriends(list);
-        });
-        unsubReqs = subscribeIncomingCloudRequests(user.uid, (list) => {
-          setCloudIncoming(list);
-          for (const req of list) {
-            enqueuePopup({ kind: 'friend_request', data: toFriendReqFromCloud(req) });
-          }
-        });
-
-        const currentAcc = accountRef.current;
-        if (currentAcc) {
-          void syncCloudAccount(currentAcc, teamRef.current?.teamCode ?? 'BF-0000')
-            .then((prof) => {
-              if (prof) cloudProfileRef.current = prof;
-            })
-            .catch(() => {
-              // Logged cleanly inside handleFirestoreError
-            });
-        }
+    let active = true;
+    void fetchActiveSession(accountRef.current).then((serverAccount) => {
+      if (!active || !serverAccount) return;
+      setAccount(serverAccount);
+      if (multiplayerClient.connected) {
+        multiplayerClient.connect(serverAccount, getSessionToken());
       }
     });
-
     return () => {
-      unsubAuth();
-      unsubFriends?.();
-      unsubReqs?.();
+      active = false;
     };
-  }, [enqueuePopup]);
+  }, []);
 
-  // Sync updated profile to Firestore & WebSocket server
+  // Sync updated profile to server account store & WebSocket
   useEffect(() => {
     if (!account) return;
     if (multiplayerClient.connected) {
-      multiplayerClient.updateProfile(account, firebaseUid);
+      multiplayerClient.updateProfile(account, getSessionToken());
     }
-    if (firebaseUid && auth?.currentUser?.emailVerified) {
-      const t = setTimeout(() => {
-        void syncCloudAccount(account, teamRef.current?.teamCode ?? 'BF-0000')
-          .then((prof) => {
-            if (prof) cloudProfileRef.current = prof;
-          })
-          .catch(() => {
-            // Handled inside firebase helper
-          });
-      }, 600);
-      return () => clearTimeout(t);
-    }
-  }, [account, firebaseUid]);
+    const timer = setTimeout(() => {
+      void syncGameAccount(account);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [account]);
 
   // Connect WebSocket multiplayer client whenever player account is active
   useEffect(() => {
@@ -239,20 +132,29 @@ export default function App() {
         setWsConnected(Boolean(s.connected));
         return;
       }
+      if (type === 'auth:required') {
+        const s = payload as { message?: string };
+        setLoginMode('login');
+        setLoginNotice(
+          s.message || 'Silakan masuk ulang dengan username & password akunmu.',
+        );
+        setScreen('login');
+        return;
+      }
       if (type === 'team:state') {
         setTeam(payload as TeamLobbyState);
         return;
       }
       if (type === 'social:state') {
         const s = payload as SocialStatePayload;
-        setWsFriends(s.friends ?? []);
-        setWsIncoming(s.incomingRequests ?? []);
+        setFriends(s.friends ?? []);
+        setIncomingRequests(s.incomingRequests ?? []);
         setOutgoingRequests(s.outgoingRequests ?? []);
         return;
       }
       if (type === 'social:search_results') {
         const s = payload as { results?: PublicPlayerSummary[] };
-        setWsSearchResults(s.results ?? []);
+        setSearchResults(s.results ?? []);
         return;
       }
       if (type === 'social:notice') {
@@ -288,13 +190,13 @@ export default function App() {
       }
     });
 
-    multiplayerClient.connect(account, firebaseUid);
+    multiplayerClient.connect(account, getSessionToken());
 
     return () => {
       unsub();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account?.idNumber, firebaseUid, enqueuePopup, showNotice]);
+  }, [account?.idNumber, enqueuePopup, showNotice]);
 
   // Clean up on unmount
   useEffect(() => {
@@ -304,128 +206,41 @@ export default function App() {
     };
   }, []);
 
-  // Merge WebSocket & Firestore friends deduplicated by ID number
-  const mergedFriends: PublicPlayerSummary[] = (() => {
-    const map = new Map<string, PublicPlayerSummary>();
-    for (const f of wsFriends) {
-      map.set(f.idNumber, f);
-    }
-    for (const cf of cloudFriends) {
-      if (!map.has(cf.friendIdNumber)) {
-        map.set(cf.friendIdNumber, {
-          idNumber: cf.friendIdNumber,
-          uid: cf.friendUid,
-          name: cf.friendName,
-          level: cf.level,
-          wardrobe: {
-            skin: cf.skin as WardrobeConfig['skin'],
-            headgear: cf.headgear as WardrobeConfig['headgear'],
-            weaponFinish: 'classic',
-          },
-          primaryWeapon: cf.primaryWeapon,
-          teamCode: '',
-          online: false,
-        });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => Number(b.online) - Number(a.online));
-  })();
-
-  const mergedIncoming: FriendRequestItem[] = (() => {
-    const map = new Map<string, FriendRequestItem>();
-    for (const r of wsIncoming) map.set(r.fromIdNumber, r);
-    for (const cr of cloudIncoming) {
-      if (!map.has(cr.fromIdNumber)) {
-        map.set(cr.fromIdNumber, toFriendReqFromCloud(cr));
-      }
-    }
-    return Array.from(map.values());
-  })();
-
-  const mergedSearchResults: PublicPlayerSummary[] = (() => {
-    const map = new Map<string, PublicPlayerSummary>();
-    for (const p of wsSearchResults) map.set(p.idNumber, p);
-    for (const cp of cloudSearchResults) {
-      if (!map.has(cp.idNumber)) map.set(cp.idNumber, cp);
-    }
-    return Array.from(map.values()).sort((a, b) => Number(b.online) - Number(a.online));
-  })();
-
   const handleIntroComplete = useCallback(() => {
     const existing = loadAccount();
     if (existing) {
       setAccount(existing);
       setScreen('menu');
     } else {
+      setLoginMode('register');
+      setLoginNotice('');
       setScreen('login');
     }
   }, []);
 
-  const handleCreateGuest = useCallback((name: string) => {
-    const created = createGuestAccount(name);
-    setAccount(created);
-    setScreen('menu');
-  }, []);
-
-  const finishEmailAuth = useCallback(
-    async (
-      user: { uid: string; email: string | null; displayName: string | null; emailVerified: boolean },
-      preferredName?: string,
-      isRegister = false,
-    ) => {
-      let acc = accountRef.current ?? loadAccount();
-      if (!acc) {
-        const displayName = sanitizePlayerName(
-          preferredName || user.displayName || user.email?.split('@')[0] || 'Operator',
-        );
-        acc = createGuestAccount(displayName);
-        setAccount(acc);
-      }
-      setFirebaseUid(user.uid);
-      setAuthEmail(user.email ?? user.displayName ?? 'Email Account');
-      setEmailVerified(Boolean(user.emailVerified));
-      if (user.emailVerified) {
-        try {
-          const prof = await syncCloudAccount(acc, teamRef.current?.teamCode ?? 'BF-0000');
-          if (prof) cloudProfileRef.current = prof;
-          showNotice('Cloud Sync email aktif.');
-        } catch {
-          showNotice('Terhubung email, namun gagal menyinkronkan profil cloud.');
-        }
-      } else if (isRegister) {
-        showNotice('Akun dibuat! Cek inbox email untuk verifikasi agar Cloud Sync aktif.');
-      } else {
-        showNotice('Masuk berhasil. Verifikasi email untuk mengaktifkan Cloud Sync.');
-      }
+  const handleRegister = useCallback(
+    async (username: string, password: string) => {
+      const created = await registerGameAccount(username, password);
+      setLoginNotice('');
+      setAccount(created);
+      multiplayerClient.connect(created, getSessionToken());
       setScreen('menu');
+      showNotice(`Akun ${created.name} berhasil dibuat! Siap mabar & Duel 1v1.`);
     },
     [showNotice],
   );
 
-  const handleEmailLogin = useCallback(
-    async (email: string, password: string) => {
-      const cred = await signInWithEmail(email, password);
-      await finishEmailAuth(cred.user);
+  const handleLogin = useCallback(
+    async (username: string, password: string) => {
+      const loggedIn = await loginGameAccount(username, password, accountRef.current);
+      setLoginNotice('');
+      setAccount(loggedIn);
+      multiplayerClient.connect(loggedIn, getSessionToken());
+      setScreen('menu');
+      showNotice(`Selamat datang kembali, ${loggedIn.name}!`);
     },
-    [finishEmailAuth],
+    [showNotice],
   );
-
-  const handleEmailRegister = useCallback(
-    async (email: string, password: string, name: string) => {
-      const cred = await registerWithEmail(email, password, name);
-      await finishEmailAuth(cred.user, name, true);
-    },
-    [finishEmailAuth],
-  );
-
-  const handlePasswordReset = useCallback(async (email: string) => {
-    await sendResetPassword(email);
-  }, []);
-
-  const handleResendVerification = useCallback(async () => {
-    await resendVerificationEmail();
-    showNotice('Link verifikasi telah dikirim ulang ke email Anda.');
-  }, [showNotice]);
 
   const updateAccount = useCallback((updater: (prev: PlayerAccount) => PlayerAccount) => {
     setAccount((prev) => {
@@ -525,77 +340,26 @@ export default function App() {
     [account],
   );
 
-  const handleSearchPlayers = useCallback(
-    (query: string) => {
-      const trimmed = query.trim();
-      if (!trimmed) {
-        setWsSearchResults([]);
-        setCloudSearchResults([]);
-        return;
-      }
-      multiplayerClient.searchPlayers(trimmed);
-      if (auth?.currentUser) {
-        void searchCloudPlayers(trimmed)
-          .then((list) => {
-            setCloudSearchResults(list.map(toSummaryFromCloud));
-          })
-          .catch(() => {
-            setCloudSearchResults([]);
-          });
-      }
-    },
-    [],
-  );
+  const handleSearchPlayers = useCallback((query: string) => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setSearchResults([]);
+      return;
+    }
+    multiplayerClient.searchPlayers(trimmed);
+  }, []);
 
-  const handleSendFriendRequest = useCallback(
-    (target: PublicPlayerSummary) => {
-      multiplayerClient.sendFriendRequest(target.idNumber);
-      if (target.uid && cloudProfileRef.current && auth?.currentUser?.emailVerified) {
-        const toCloud: CloudPlayerProfile = {
-          uid: target.uid,
-          idNumber: target.idNumber,
-          name: target.name,
-          nameLower: target.name.toLowerCase(),
-          level: target.level,
-          xp: 0,
-          coins: 0,
-          kills: 0,
-          wins: 0,
-          matches: 0,
-          skin: target.wardrobe.skin,
-          headgear: target.wardrobe.headgear,
-          weaponFinish: target.wardrobe.weaponFinish,
-          primaryWeapon: target.primaryWeapon,
-          tacticalKit: 'cobblestone',
-          teamCode: target.teamCode || 'BF-0000',
-          online: target.online,
-        };
-        void sendCloudFriendRequest(cloudProfileRef.current, toCloud).catch(() => {
-          // Handled inside firebase helper
-        });
-      }
-    },
-    [],
-  );
+  const handleSendFriendRequest = useCallback((target: PublicPlayerSummary) => {
+    multiplayerClient.sendFriendRequest(target.idNumber);
+  }, []);
 
   const handleRespondRequest = useCallback(
     (req: FriendRequestItem, accept: boolean) => {
-      if (wsIncoming.some((r) => r.id === req.id)) {
-        multiplayerClient.respondFriendRequest(req.id, accept);
-      }
-      const cloudMatch = cloudIncoming.find(
-        (cr) => cr.id === req.id || cr.fromIdNumber === req.fromIdNumber,
-      );
-      if (cloudMatch && cloudProfileRef.current && auth?.currentUser?.emailVerified) {
-        void respondCloudFriendRequest(cloudMatch, cloudProfileRef.current, accept).catch(() => {
-          // Handled inside firebase helper
-        });
-      }
-      setWsIncoming((prev) => prev.filter((r) => r.id !== req.id));
-      setCloudIncoming((prev) => prev.filter((r) => r.id !== req.id && r.fromIdNumber !== req.fromIdNumber));
+      multiplayerClient.respondFriendRequest(req.id, accept);
+      setIncomingRequests((prev) => prev.filter((r) => r.id !== req.id));
       showNotice(accept ? `${req.fromName} ditambahkan ke daftar teman.` : 'Permintaan ditolak.');
     },
-    [cloudIncoming, showNotice, wsIncoming],
+    [showNotice],
   );
 
   const handleRemoveFriend = useCallback((friendIdNumber: string) => {
@@ -668,22 +432,21 @@ export default function App() {
   }, []);
 
   const handleResetAccount = useCallback(() => {
-    void signOutFirebase().catch(() => {});
+    void logoutGameAccount();
     multiplayerClient.disconnect();
     clearAccount();
     setAccount(null);
     setTeam(null);
-    setWsFriends([]);
-    setCloudFriends([]);
-    setWsIncoming([]);
-    setCloudIncoming([]);
+    setFriends([]);
+    setIncomingRequests([]);
     setOutgoingRequests([]);
-    setWsSearchResults([]);
-    setCloudSearchResults([]);
+    setSearchResults([]);
     setPopupQueue([]);
     seenPopupIdsRef.current.clear();
     setDuelRoom(null);
     setDuelSearching(false);
+    setLoginMode('login');
+    setLoginNotice('');
     setScreen('login');
   }, []);
 
@@ -695,10 +458,11 @@ export default function App() {
         <BlockForceIntro onComplete={handleIntroComplete} />
       ) : screen === 'login' || !account ? (
         <BlockForceLogin
-          onCreateGuest={handleCreateGuest}
-          onEmailLogin={handleEmailLogin}
-          onEmailRegister={handleEmailRegister}
-          onPasswordReset={handlePasswordReset}
+          initialUsername={account?.username || account?.name || ''}
+          initialMode={loginMode}
+          initialNotice={loginNotice}
+          onRegister={handleRegister}
+          onLogin={handleLogin}
         />
       ) : screen === 'menu' ? (
         <>
@@ -716,28 +480,11 @@ export default function App() {
             onReplayIntro={() => setScreen('intro')}
             onResetAccount={handleResetAccount}
             wsConnected={wsConnected}
-            authEmail={authEmail}
-            emailVerified={emailVerified}
-            onEmailLogin={async (email, password) => {
-              try {
-                await handleEmailLogin(email, password);
-              } catch (err) {
-                throw new Error(formatAuthError(err));
-              }
-            }}
-            onEmailRegister={async (email, password, name) => {
-              try {
-                await handleEmailRegister(email, password, name);
-              } catch (err) {
-                throw new Error(formatAuthError(err));
-              }
-            }}
-            onResendVerification={handleResendVerification}
             team={team}
-            friends={mergedFriends}
-            incomingRequests={mergedIncoming}
+            friends={friends}
+            incomingRequests={incomingRequests}
             outgoingRequests={outgoingRequests}
-            searchResults={mergedSearchResults}
+            searchResults={searchResults}
             socialNotice={socialNotice}
             onSearchPlayers={handleSearchPlayers}
             onSendFriendRequest={handleSendFriendRequest}

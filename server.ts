@@ -1,5 +1,6 @@
-import express from 'express';
-import http from 'http';
+import express, { type Request, type Response } from 'express';
+import http, { type IncomingMessage } from 'http';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -12,9 +13,45 @@ interface WardrobeConfig {
   weaponFinish: string;
 }
 
+interface StoredLoadout {
+  primary: PrimaryWeaponId;
+  tactical: string;
+}
+
+interface StoredAccountSnapshot {
+  name: string;
+  idNumber: string;
+  createdAt: number;
+  level: number;
+  xp: number;
+  coins: number;
+  kills: number;
+  wins: number;
+  matches: number;
+  bestRangeScore: number;
+  loadout: StoredLoadout;
+  wardrobe: WardrobeConfig;
+  mails?: unknown[];
+}
+
+interface StoredAccount {
+  idNumber: string;
+  username: string;
+  usernameLower: string;
+  passwordSalt: string;
+  passwordHash: string;
+  createdAt: number;
+  updatedAt: number;
+  accountData: StoredAccountSnapshot;
+}
+
+interface StoredSession {
+  idNumber: string;
+  expiresAt: number;
+}
+
 interface StoredPlayer {
   idNumber: string;
-  uid: string | null;
   name: string;
   level: number;
   wardrobe: WardrobeConfig;
@@ -27,19 +64,19 @@ interface StoredPlayer {
 interface StoredFriendRequest {
   id: string;
   fromIdNumber: string;
-  fromUid: string | null;
   fromName: string;
   fromLevel: number;
   fromWardrobe: WardrobeConfig;
   fromPrimaryWeapon: PrimaryWeaponId;
   toIdNumber: string;
-  toUid: string | null;
   toName: string;
   createdAt: number;
 }
 
 interface PersistedSocialData {
   players: Record<string, StoredPlayer>;
+  accounts?: Record<string, StoredAccount>;
+  sessions?: Record<string, StoredSession>;
   friends: Record<string, string[]>;
   requests: StoredFriendRequest[];
 }
@@ -80,10 +117,20 @@ interface DuelRoom {
   countdownInterval: ReturnType<typeof setInterval> | null;
 }
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const SOCIAL_STORE_PATH = path.resolve(process.cwd(), '.blockforce_social.json');
+const SESSION_COOKIE_NAME = 'bf_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const AUTH_RATE_WINDOW_MS = 60 * 1000;
+const AUTH_RATE_MAX = 25;
+const DUMMY_SALT = crypto.randomBytes(16).toString('hex');
 
 const players = new Map<string, StoredPlayer>();
+const accountsById = new Map<string, StoredAccount>();
+const accountsByUsername = new Map<string, StoredAccount>();
+const sessions = new Map<string, StoredSession>();
+const authRateMap = new Map<string, { count: number; resetAt: number }>();
+
 const friendsMap = new Map<string, Set<string>>();
 const pendingRequests = new Map<string, StoredFriendRequest>();
 const socketsById = new Map<string, Set<WebSocket>>();
@@ -99,10 +146,36 @@ function sanitizeName(raw: unknown): string {
   return cleaned.length >= 2 ? cleaned : 'Operator';
 }
 
+function validateUsername(raw: unknown): { ok: true; username: string; lower: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Username wajib diisi.' };
+  }
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (cleaned.length < 3 || cleaned.length > 18) {
+    return { ok: false, error: 'Username harus 3 sampai 18 karakter.' };
+  }
+  if (!/^[a-zA-Z0-9 _.-]+$/.test(cleaned)) {
+    return { ok: false, error: 'Username hanya boleh berisi huruf, angka, spasi, titik, strip, atau garis bawah.' };
+  }
+  return { ok: true, username: cleaned, lower: cleaned.toLowerCase() };
+}
+
+function validatePassword(raw: unknown): { ok: true; password: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Password wajib diisi.' };
+  }
+  if (raw.length < 6) {
+    return { ok: false, error: 'Password minimal 6 karakter.' };
+  }
+  if (raw.length > 72) {
+    return { ok: false, error: 'Password maksimal 72 karakter.' };
+  }
+  return { ok: true, password: raw };
+}
+
 function sanitizeId(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
-  return cleaned;
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
 }
 
 function sanitizeWardrobe(raw: unknown): WardrobeConfig {
@@ -112,6 +185,30 @@ function sanitizeWardrobe(raw: unknown): WardrobeConfig {
     headgear: typeof w.headgear === 'string' ? w.headgear.slice(0, 32) : 'tactical_goggles',
     weaponFinish: typeof w.weaponFinish === 'string' ? w.weaponFinish.slice(0, 32) : 'classic',
   };
+}
+
+function sanitizeLoadout(raw: unknown): StoredLoadout {
+  const l = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const primary: PrimaryWeaponId = l.primary === 'awp' ? 'awp' : 'ak47';
+  const tactical = typeof l.tactical === 'string' ? l.tactical.slice(0, 32) : 'cobblestone';
+  return { primary, tactical };
+}
+
+function clampInt(val: unknown, fallback: number, min = 0, max = 999999999): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+function generateUniquePlayerId(): string {
+  for (let i = 0; i < 40; i++) {
+    const first = Math.floor(1 + Math.random() * 8);
+    const rest = Math.floor(Math.random() * 10000000)
+      .toString()
+      .padStart(7, '0');
+    const id = `${first}${rest}`;
+    if (!accountsById.has(id) && !players.has(id)) return id;
+  }
+  return `${Math.floor(10000000 + Math.random() * 89999999)}`;
 }
 
 function generateTeamCode(): string {
@@ -126,6 +223,169 @@ function generateTeamCode(): string {
   return 'BF-' + Math.floor(1000 + Math.random() * 8999).toString();
 }
 
+function scryptAsync(password: string, salt: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
+async function hashPassword(password: string): Promise<{ salt: string; hash: string }> {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const key = await scryptAsync(password, salt);
+  return { salt, hash: key.toString('hex') };
+}
+
+async function verifyPassword(password: string, salt: string, expectedHex: string): Promise<boolean> {
+  const derived = await scryptAsync(password, salt);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+function pruneExpiredSessions() {
+  const now = Date.now();
+  for (const [token, sess] of sessions.entries()) {
+    if (sess.expiresAt <= now) {
+      sessions.delete(token);
+    }
+  }
+}
+
+function createSession(idNumber: string): string {
+  pruneExpiredSessions();
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions.set(token, {
+    idNumber,
+    expiresAt: Date.now() + SESSION_TTL_MS,
+  });
+  schedulePersistSocial();
+  return token;
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) out[key] = decodeURIComponent(val);
+  }
+  return out;
+}
+
+function extractBearerToken(req: IncomingMessage): string | null {
+  const header = req.headers.authorization;
+  if (typeof header === 'string' && header.startsWith('Bearer ')) {
+    const token = header.slice(7).trim();
+    return token.length >= 16 ? token : null;
+  }
+  return null;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string') {
+    return proto.split(',')[0].trim().toLowerCase() === 'https';
+  }
+  return Boolean(req.secure);
+}
+
+function setSessionCookie(req: Request, res: Response, token: string) {
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAgeSec}`,
+  ];
+  if (isHttpsRequest(req)) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response) {
+  const parts = [`${SESSION_COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'Max-Age=0'];
+  if (isHttpsRequest(req)) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function resolveSessionToken(req: IncomingMessage, overrideToken?: unknown): string | null {
+  if (typeof overrideToken === 'string' && overrideToken.trim().length >= 16) {
+    return overrideToken.trim();
+  }
+  const bearer = extractBearerToken(req);
+  if (bearer) return bearer;
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  return cookieToken && cookieToken.length >= 16 ? cookieToken : null;
+}
+
+function getAuthenticatedAccount(req: IncomingMessage, overrideToken?: unknown): { token: string; account: StoredAccount } | null {
+  const token = resolveSessionToken(req, overrideToken);
+  if (!token) return null;
+  const sess = sessions.get(token);
+  if (!sess) return null;
+  if (sess.expiresAt <= Date.now()) {
+    sessions.delete(token);
+    return null;
+  }
+  const account = accountsById.get(sess.idNumber);
+  if (!account) {
+    sessions.delete(token);
+    return null;
+  }
+  return { token, account };
+}
+
+function isSameOriginAllowed(req: Request): boolean {
+  if (extractBearerToken(req)) return true;
+  if (req.headers['x-requested-with'] === 'BlockForce') return true;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(expectedHost && originHost === expectedHost);
+  } catch {
+    return false;
+  }
+}
+
+function checkAuthRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = authRateMap.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    authRateMap.set(ip, { count: 1, resetAt: now + AUTH_RATE_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= AUTH_RATE_MAX) return false;
+  entry.count += 1;
+  return true;
+}
+
+function buildPublicAccountResponse(acc: StoredAccount) {
+  return {
+    ...acc.accountData,
+    username: acc.username,
+    idNumber: acc.idNumber,
+  };
+}
+
 function loadPersistedSocial() {
   try {
     if (!fs.existsSync(SOCIAL_STORE_PATH)) return;
@@ -135,10 +395,45 @@ function loadPersistedSocial() {
       for (const [id, p] of Object.entries(data.players)) {
         if (p && typeof p.idNumber === 'string' && typeof p.name === 'string') {
           players.set(id, {
-            ...p,
+            idNumber: p.idNumber,
+            name: sanitizeName(p.name),
+            level: clampInt(p.level, 1, 1, 9999),
+            wardrobe: sanitizeWardrobe(p.wardrobe),
+            primaryWeapon: p.primaryWeapon === 'awp' ? 'awp' : 'ak47',
             teamCode: p.teamCode || generateTeamCode(),
             inMatch: false,
+            updatedAt: typeof p.updatedAt === 'number' ? p.updatedAt : Date.now(),
           });
+        }
+      }
+    }
+    if (data.accounts && typeof data.accounts === 'object') {
+      for (const acc of Object.values(data.accounts)) {
+        if (
+          acc &&
+          typeof acc.idNumber === 'string' &&
+          typeof acc.username === 'string' &&
+          typeof acc.usernameLower === 'string' &&
+          typeof acc.passwordSalt === 'string' &&
+          typeof acc.passwordHash === 'string' &&
+          acc.accountData
+        ) {
+          accountsById.set(acc.idNumber, acc);
+          accountsByUsername.set(acc.usernameLower, acc);
+        }
+      }
+    }
+    if (data.sessions && typeof data.sessions === 'object') {
+      const now = Date.now();
+      for (const [token, sess] of Object.entries(data.sessions)) {
+        if (
+          sess &&
+          typeof sess.idNumber === 'string' &&
+          typeof sess.expiresAt === 'number' &&
+          sess.expiresAt > now &&
+          accountsById.has(sess.idNumber)
+        ) {
+          sessions.set(token, sess);
         }
       }
     }
@@ -152,7 +447,17 @@ function loadPersistedSocial() {
     if (Array.isArray(data.requests)) {
       for (const req of data.requests) {
         if (req && typeof req.id === 'string') {
-          pendingRequests.set(req.id, req);
+          pendingRequests.set(req.id, {
+            id: req.id,
+            fromIdNumber: req.fromIdNumber,
+            fromName: sanitizeName(req.fromName),
+            fromLevel: clampInt(req.fromLevel, 1, 1, 9999),
+            fromWardrobe: sanitizeWardrobe(req.fromWardrobe),
+            fromPrimaryWeapon: req.fromPrimaryWeapon === 'awp' ? 'awp' : 'ak47',
+            toIdNumber: req.toIdNumber,
+            toName: sanitizeName(req.toName),
+            createdAt: typeof req.createdAt === 'number' ? req.createdAt : Date.now(),
+          });
         }
       }
     }
@@ -166,18 +471,23 @@ function schedulePersistSocial() {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
+      pruneExpiredSessions();
       const payload: PersistedSocialData = {
         players: Object.fromEntries(players.entries()),
+        accounts: Object.fromEntries(accountsById.entries()),
+        sessions: Object.fromEntries(sessions.entries()),
         friends: Object.fromEntries(
           Array.from(friendsMap.entries()).map(([k, v]) => [k, Array.from(v)]),
         ),
         requests: Array.from(pendingRequests.values()),
       };
-      fs.writeFileSync(SOCIAL_STORE_PATH, JSON.stringify(payload), 'utf8');
+      const tmpPath = `${SOCIAL_STORE_PATH}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+      fs.renameSync(tmpPath, SOCIAL_STORE_PATH);
     } catch {
       // Ignore write failure gracefully
     }
-  }, 350);
+  }, 250);
 }
 
 loadPersistedSocial();
@@ -190,7 +500,6 @@ function isOnline(idNumber: string): boolean {
 function toPublicSummary(p: StoredPlayer) {
   return {
     idNumber: p.idNumber,
-    uid: p.uid,
     name: p.name,
     level: p.level,
     wardrobe: p.wardrobe,
@@ -392,7 +701,6 @@ function createDuelMatch(p1Id: string, p2Id: string) {
   const p2 = players.get(p2Id);
   if (!p1 || !p2) return;
 
-  // Clean up any stale duel room links
   for (const pid of [p1Id, p2Id]) {
     const oldRoomId = playerDuelRoom.get(pid);
     if (oldRoomId) {
@@ -490,10 +798,216 @@ function finishDuelForfeit(leavingPlayerId: string) {
 
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '128kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, onlinePlayers: socketsById.size });
+  });
+
+  // ── Username + Password Account Auth (Zero Firebase) ──
+  app.post('/api/auth/register', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkAuthRateLimit(ip)) {
+      res.status(429).json({ error: 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.' });
+      return;
+    }
+
+    const userCheck = validateUsername(req.body?.username);
+    if (!userCheck.ok) {
+      res.status(400).json({ error: userCheck.error });
+      return;
+    }
+    const passCheck = validatePassword(req.body?.password);
+    if (!passCheck.ok) {
+      res.status(400).json({ error: passCheck.error });
+      return;
+    }
+    if (accountsByUsername.has(userCheck.lower)) {
+      res.status(409).json({
+        error: 'Username sudah dipakai. Silakan pilih username lain atau pindah ke tab Masuk.',
+      });
+      return;
+    }
+
+    try {
+      const { salt, hash } = await hashPassword(passCheck.password);
+      const idNumber = generateUniquePlayerId();
+      const now = Date.now();
+      const snapshot: StoredAccountSnapshot = {
+        name: userCheck.username,
+        idNumber,
+        createdAt: now,
+        level: 1,
+        xp: 0,
+        coins: 300,
+        kills: 0,
+        wins: 0,
+        matches: 0,
+        bestRangeScore: 0,
+        loadout: { primary: 'ak47', tactical: 'cobblestone' },
+        wardrobe: {
+          skin: 'steve_forge',
+          headgear: 'tactical_goggles',
+          weaponFinish: 'classic',
+        },
+      };
+
+      const storedAccount: StoredAccount = {
+        idNumber,
+        username: userCheck.username,
+        usernameLower: userCheck.lower,
+        passwordSalt: salt,
+        passwordHash: hash,
+        createdAt: now,
+        updatedAt: now,
+        accountData: snapshot,
+      };
+      accountsById.set(idNumber, storedAccount);
+      accountsByUsername.set(userCheck.lower, storedAccount);
+
+      const storedPlayer: StoredPlayer = {
+        idNumber,
+        name: userCheck.username,
+        level: 1,
+        wardrobe: snapshot.wardrobe,
+        primaryWeapon: snapshot.loadout.primary,
+        teamCode: generateTeamCode(),
+        inMatch: false,
+        updatedAt: now,
+      };
+      players.set(idNumber, storedPlayer);
+
+      const token = createSession(idNumber);
+      setSessionCookie(req, res, token);
+      schedulePersistSocial();
+
+      res.status(201).json({
+        ok: true,
+        sessionToken: token,
+        account: buildPublicAccountResponse(storedAccount),
+      });
+    } catch {
+      res.status(500).json({ error: 'Gagal membuat akun. Silakan coba lagi.' });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkAuthRateLimit(ip)) {
+      res.status(429).json({ error: 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.' });
+      return;
+    }
+
+    const rawUser = typeof req.body?.username === 'string' ? req.body.username.replace(/\s+/g, ' ').trim().toLowerCase() : '';
+    const rawPass = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!rawUser || !rawPass) {
+      res.status(400).json({ error: 'Masukkan username dan password.' });
+      return;
+    }
+
+    try {
+      const account = accountsByUsername.get(rawUser);
+      if (!account) {
+        await scryptAsync(rawPass.slice(0, 72), DUMMY_SALT);
+        res.status(401).json({ error: 'Username atau password salah.' });
+        return;
+      }
+
+      const valid = await verifyPassword(rawPass, account.passwordSalt, account.passwordHash);
+      if (!valid) {
+        res.status(401).json({ error: 'Username atau password salah.' });
+        return;
+      }
+
+      const token = createSession(account.idNumber);
+      setSessionCookie(req, res, token);
+      res.json({
+        ok: true,
+        sessionToken: token,
+        account: buildPublicAccountResponse(account),
+      });
+    } catch {
+      res.status(500).json({ error: 'Gagal masuk ke akun. Silakan coba lagi.' });
+    }
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const authCtx = getAuthenticatedAccount(req);
+    if (!authCtx) {
+      res.status(401).json({ error: 'Sesi tidak aktif.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      sessionToken: authCtx.token,
+      account: buildPublicAccountResponse(authCtx.account),
+    });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    if (!isSameOriginAllowed(req)) {
+      res.status(403).json({ error: 'Permintaan lintas domain ditolak.' });
+      return;
+    }
+    const token = resolveSessionToken(req);
+    if (token) {
+      sessions.delete(token);
+      schedulePersistSocial();
+    }
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  app.put('/api/account/sync', (req, res) => {
+    if (!isSameOriginAllowed(req)) {
+      res.status(403).json({ error: 'Permintaan lintas domain ditolak.' });
+      return;
+    }
+    const authCtx = getAuthenticatedAccount(req);
+    if (!authCtx) {
+      res.status(401).json({ error: 'Sesi tidak aktif.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const acc = authCtx.account;
+    const prev = acc.accountData;
+
+    const nextSnapshot: StoredAccountSnapshot = {
+      name: typeof body.name === 'string' ? sanitizeName(body.name) : prev.name,
+      idNumber: acc.idNumber,
+      createdAt: prev.createdAt,
+      level: clampInt(body.level, prev.level, 1, 9999),
+      xp: clampInt(body.xp, prev.xp, 0, 100000000),
+      coins: clampInt(body.coins, prev.coins, 0, 100000000),
+      kills: clampInt(body.kills, prev.kills, 0, 10000000),
+      wins: clampInt(body.wins, prev.wins, 0, 10000000),
+      matches: clampInt(body.matches, prev.matches, 0, 10000000),
+      bestRangeScore: clampInt(body.bestRangeScore, prev.bestRangeScore, 0, 10000000),
+      loadout: body.loadout ? sanitizeLoadout(body.loadout) : prev.loadout,
+      wardrobe: body.wardrobe ? sanitizeWardrobe(body.wardrobe) : prev.wardrobe,
+      mails: Array.isArray(body.mails) ? body.mails.slice(0, 25) : prev.mails,
+    };
+
+    acc.accountData = nextSnapshot;
+    acc.updatedAt = Date.now();
+
+    const p = players.get(acc.idNumber);
+    if (p) {
+      p.name = nextSnapshot.name;
+      p.level = nextSnapshot.level;
+      p.wardrobe = nextSnapshot.wardrobe;
+      p.primaryWeapon = nextSnapshot.loadout.primary;
+      p.updatedAt = acc.updatedAt;
+      const team = teams.get(p.teamCode);
+      if (team) broadcastTeam(team);
+      notifyFriendsPresence(acc.idNumber);
+    }
+
+    schedulePersistSocial();
+    res.json({ ok: true, account: buildPublicAccountResponse(acc) });
   });
 
   app.get('/api/players/search', (req, res) => {
@@ -521,7 +1035,7 @@ async function startServer() {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     ws.on('message', (rawData) => {
       let msg: { type?: string; payload?: Record<string, unknown> };
       try {
@@ -536,12 +1050,24 @@ async function startServer() {
       if (type === 'player:register') {
         const idNumber = sanitizeId(payload.idNumber);
         if (!idNumber) return;
+
+        // Protect registered password accounts from WebSocket impersonation
+        const protectedAccount = accountsById.get(idNumber);
+        if (protectedAccount) {
+          const authCtx = getAuthenticatedAccount(req, payload.sessionToken);
+          if (!authCtx || authCtx.account.idNumber !== idNumber) {
+            sendJson(ws, 'auth:required', {
+              message: 'Silakan masuk ulang dengan username & password untuk terhubung ke server mabar.',
+            });
+            return;
+          }
+        }
+
         const existing = players.get(idNumber);
         const primaryWeapon: PrimaryWeaponId =
           payload.primaryWeapon === 'awp' ? 'awp' : 'ak47';
         const profile: StoredPlayer = {
           idNumber,
-          uid: typeof payload.uid === 'string' ? payload.uid.slice(0, 128) : existing?.uid ?? null,
           name: sanitizeName(payload.name),
           level:
             typeof payload.level === 'number' && Number.isFinite(payload.level)
@@ -583,7 +1109,6 @@ async function startServer() {
         if (payload.primaryWeapon === 'awp' || payload.primaryWeapon === 'ak47') {
           me.primaryWeapon = payload.primaryWeapon;
         }
-        if (typeof payload.uid === 'string') me.uid = payload.uid.slice(0, 128);
         me.updatedAt = Date.now();
         schedulePersistSocial();
         const team = ensurePlayerTeam(myId);
@@ -627,7 +1152,6 @@ async function startServer() {
           return;
         }
 
-        // If target already sent us a request, auto-accept!
         const reverseId = `${targetId}_${myId}`;
         if (pendingRequests.has(reverseId)) {
           pendingRequests.delete(reverseId);
@@ -646,13 +1170,11 @@ async function startServer() {
         const reqItem: StoredFriendRequest = {
           id: reqId,
           fromIdNumber: me.idNumber,
-          fromUid: me.uid,
           fromName: me.name,
           fromLevel: me.level,
           fromWardrobe: me.wardrobe,
           fromPrimaryWeapon: me.primaryWeapon,
           toIdNumber: target.idNumber,
-          toUid: target.uid,
           toName: target.name,
           createdAt: Date.now(),
         };
@@ -961,11 +1483,6 @@ async function startServer() {
         }
       }
     });
-  });
-
-  app.use((_req, res, next) => {
-    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-    next();
   });
 
   if (process.env.NODE_ENV !== 'production') {

@@ -283,7 +283,7 @@ export function createInitialMails(playerName: string, idNumber: string): MailIt
       id: 'mail_welcome',
       sender: 'Block Force',
       subject: 'Welcome to Block Force!',
-      body: `Hello ${playerName}! Your early-access Guest account has been created with ID #${idNumber}. Claim this welcome supply crate to gear up for Skirmish matches.`,
+      body: `Halo ${playerName}! Akun Block Force kamu sudah siap dengan ID #${idNumber}. Klaim supply crate selamat datang ini untuk bersiap mabar & Duel 1v1!`,
       date: today,
       read: false,
       claimed: false,
@@ -292,8 +292,8 @@ export function createInitialMails(playerName: string, idNumber: string): MailIt
     {
       id: 'mail_dev_note',
       sender: 'System',
-      subject: 'Guest Account Notice',
-      body: 'Block Force is currently in active development. Only Guest login is active right now, and your name, ID number, loadout, and wardrobe are stored locally in this browser.',
+      subject: 'Info Akun & Mabar',
+      body: 'Gunakan username & password yang kamu buat untuk masuk kembali di perangkat mana saja. Fitur Teman, Kode Tim (maks 4 orang), dan Duel 1v1 langsung aktif tanpa perlu login email.',
       date: today,
       read: false,
       claimed: true,
@@ -347,6 +347,7 @@ export function loadAccount(): PlayerAccount | null {
       return null;
     }
     return {
+      username: typeof parsed.username === 'string' ? sanitizePlayerName(parsed.username) : sanitizePlayerName(parsed.name) || 'Player',
       name: sanitizePlayerName(parsed.name) || 'Player',
       idNumber: parsed.idNumber,
       createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : Date.now(),

@@ -118,11 +118,6 @@ interface BlockForceMenuProps {
   onReplayIntro: () => void;
   onResetAccount: () => void;
   wsConnected: boolean;
-  authEmail: string | null;
-  emailVerified: boolean;
-  onEmailLogin: (email: string, password: string) => Promise<void>;
-  onEmailRegister: (email: string, password: string, name: string) => Promise<void>;
-  onResendVerification: () => Promise<void>;
   team: TeamLobbyState | null;
   friends: PublicPlayerSummary[];
   incomingRequests: FriendRequestItem[];
@@ -152,11 +147,6 @@ export function BlockForceMenu({
   onReplayIntro,
   onResetAccount,
   wsConnected,
-  authEmail,
-  emailVerified,
-  onEmailLogin,
-  onEmailRegister,
-  onResendVerification,
   team,
   friends,
   incomingRequests,
@@ -652,11 +642,6 @@ export function BlockForceMenu({
         onToggleOpen={() => setFriendsOpen((prev) => !prev)}
         account={account}
         wsConnected={wsConnected}
-        authEmail={authEmail}
-        emailVerified={emailVerified}
-        onEmailLogin={onEmailLogin}
-        onEmailRegister={onEmailRegister}
-        onResendVerification={onResendVerification}
         team={team}
         friends={friends}
         incomingRequests={incomingRequests}

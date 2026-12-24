@@ -917,7 +917,7 @@ export function SettingsModal({
               }}
               className="ore-btn-stone font-mc-ten min-h-[42px] cursor-pointer px-3 py-2 text-xs uppercase text-[#ffb4a2]"
             >
-              Log Out Guest
+              Keluar Akun
             </button>
           ) : (
             <button
@@ -928,7 +928,7 @@ export function SettingsModal({
               }}
               className="font-mc-ten min-h-[42px] cursor-pointer border-[3px] border-[#1e1e1f] bg-[#a82828] px-3 py-2 text-xs uppercase text-white shadow-[inset_0_3px_0_#d94b4b,inset_0_-4px_0_#6b1717]"
             >
-              Confirm Reset
+              Yakin Keluar
             </button>
           )}
         </div>
