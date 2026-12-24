@@ -29,7 +29,12 @@ import {
   detectSoftwareWebGL,
   scheduleNextFrame,
 } from '../lib/blockForceScene';
-import { xpRequiredForLevel } from '../lib/blockForceStore';
+import { preloadWeaponAssets } from '../lib/bedrockModel';
+import {
+  renderHeadgearThumbnail,
+  renderSkinThumbnail,
+} from '../lib/characterThumbnail';
+import { HEADGEAR, SKINS, xpRequiredForLevel } from '../lib/blockForceStore';
 import { soundEngine } from '../lib/soundEngine';
 import {
   LoadoutModal,
@@ -189,8 +194,11 @@ export function BlockForceMenu({
   const [selectedMode, setSelectedMode] = useState<GameModeId | null>(null);
   const [isQueueing, setIsQueueing] = useState(false);
   const [queueSeconds, setQueueSeconds] = useState(0);
+  const skipInitialHeroSwapRef = useRef(true);
+  const pauseLobbyLoopRef = useRef(false);
 
   const isSearching = Boolean(duelSearching || isQueueing);
+  pauseLobbyLoopRef.current = activeModal !== null || matchFound;
 
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -259,8 +267,12 @@ export function BlockForceMenu({
     const bunkerBackdrop = new THREE.Color('#0d1016');
     scene.background = bunkerBackdrop;
     scene.fog = new THREE.Fog(bunkerBackdrop, 11, 32);
-    const envTex = applyStudioEnvironment(renderer, scene);
-    scene.environmentIntensity = 0.45;
+    const envTex = applyStudioEnvironment(
+      renderer,
+      scene,
+      isSoftwareGl || account.settings.graphics === 'performance',
+    );
+    scene.environmentIntensity = envTex ? 0.45 : 0.72;
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -340,6 +352,14 @@ export function BlockForceMenu({
     const tick = () => {
       if (disposed) return;
       const dt = Math.min(clock.getDelta(), 0.05);
+
+      // Pause expensive 3D bunker rendering while a modal or MATCH FOUND overlay covers the screen
+      // so menu interactions and entering the game run with 100% CPU/GPU headroom
+      if (pauseLobbyLoopRef.current) {
+        timerId = window.setTimeout(tick, 120);
+        isTimeout = true;
+        return;
+      }
       elapsed += dt;
 
       // Low-angle framing inside the bunker warehouse showcasing grounded operator(s) and back-slung weapons
@@ -439,7 +459,7 @@ export function BlockForceMenu({
       }
       teammateRigsRef.current = [];
       bunkerLobby.dispose();
-      envTex.dispose();
+      envTex?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -448,8 +468,12 @@ export function BlockForceMenu({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Swap live 3D operator instantly when Wardrobe or Loadout changes
+  // Swap live 3D operator instantly when Wardrobe or Loadout changes (skip duplicate build on first mount)
   useEffect(() => {
+    if (skipInitialHeroSwapRef.current) {
+      skipInitialHeroSwapRef.current = false;
+      return;
+    }
     const scene = sceneRef.current;
     if (!scene) return;
     if (heroRigRef.current) {
@@ -462,6 +486,45 @@ export function BlockForceMenu({
     scene.add(nextHero.root);
     heroRigRef.current = nextHero;
   }, [account.wardrobe, account.loadout.primary]);
+
+  // Preload equipped weapon rig + audio silently while in lobby so entering a match is instant
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      preloadWeaponAssets(account.loadout.primary);
+      soundEngine.preloadWeaponSounds(account.loadout.primary);
+    }, 180);
+    return () => clearTimeout(id);
+  }, [account.loadout.primary]);
+
+  // Warm up Wardrobe skin & headgear thumbnails one-by-one during idle time so opening Wardrobe never stalls
+  useEffect(() => {
+    let cancelled = false;
+    let step = 0;
+    const tasks: Array<() => void> = [];
+    for (const skin of SKINS) {
+      tasks.push(() => {
+        renderSkinThumbnail(skin.id);
+      });
+    }
+    for (const hg of HEADGEAR) {
+      tasks.push(() => {
+        renderHeadgearThumbnail(account.wardrobe.skin, hg.id);
+      });
+    }
+    let timer = 0;
+    const runNext = () => {
+      if (cancelled || step >= tasks.length) return;
+      if (!pauseLobbyLoopRef.current) {
+        tasks[step++]();
+      }
+      timer = window.setTimeout(runNext, 40);
+    };
+    timer = window.setTimeout(runNext, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [account.wardrobe.skin]);
 
   // Spawn teammates standing side-by-side in the bunker lobby (1.58m spacing ensures zero player contact)
   useEffect(() => {
@@ -629,7 +692,11 @@ export function BlockForceMenu({
       {/* ────────── BOTTOM-RIGHT EDGE-DOCKED CLUSTER: LOADOUT + PLAY ────────── */}
       <div className="fixed right-0 bottom-0 z-20 flex flex-col items-end">
         {/* Mode name, team info & timer bar with authentic Ore UI background spanning from backpack to play button */}
-        <div className="ore-dock-panel flex min-h-[28px] w-full items-center justify-between gap-2 border-r-0 border-b-0 px-2.5 py-1 text-white shadow-[0_-2px_0_rgba(0,0,0,0.35)] sm:min-h-[38px] sm:px-3 sm:py-1.5 md:min-h-[44px] md:px-4">
+        <div
+          className={`ore-dock-panel flex min-h-[28px] w-full items-center gap-2 border-r-0 border-b-0 px-2.5 py-1 text-white shadow-[0_-2px_0_rgba(0,0,0,0.35)] sm:min-h-[38px] sm:px-3 sm:py-1.5 md:min-h-[44px] md:px-4 ${
+            selectedMode || isSearching ? 'justify-between' : 'justify-center'
+          }`}
+        >
           {/* Mode name on the left (clickable to select mode) */}
           <button
             type="button"
@@ -652,17 +719,21 @@ export function BlockForceMenu({
             </span>
           </button>
 
-          {/* Team info & large white timer on the right */}
-          <div className="flex shrink-0 items-center gap-1.5 text-right sm:gap-3">
-            <span className="font-mc-ten text-[10px] tracking-wide text-[#8fe06a] uppercase [text-shadow:0_1px_0_#141516] tabular-nums sm:text-xs md:text-sm">
-              {team && team.members.length > 1 ? `Squad 1/${team.members.length}` : 'Solo 1/1'}
-            </span>
-            {isSearching && (
-              <span className="font-mc-ten text-xs font-bold tracking-widest text-white [text-shadow:0_2px_0_#141516,0_2px_4px_rgba(0,0,0,0.85)] tabular-nums sm:text-base md:text-lg">
-                00:{queueSeconds < 10 ? '0' : ''}{queueSeconds}
-              </span>
-            )}
-          </div>
+          {/* Team info & large white timer on the right (hidden until a mode is selected) */}
+          {(selectedMode || isSearching) && (
+            <div className="flex shrink-0 items-center gap-1.5 text-right sm:gap-3">
+              {selectedMode && (
+                <span className="font-mc-ten text-[10px] tracking-wide text-[#8fe06a] uppercase [text-shadow:0_1px_0_#141516] tabular-nums sm:text-xs md:text-sm">
+                  {team && team.members.length > 1 ? `Squad 1/${team.members.length}` : 'Solo 1/1'}
+                </span>
+              )}
+              {isSearching && (
+                <span className="font-mc-ten text-xs font-bold tracking-widest text-white [text-shadow:0_2px_0_#141516,0_2px_4px_rgba(0,0,0,0.85)] tabular-nums sm:text-base md:text-lg">
+                  00:{queueSeconds < 10 ? '0' : ''}{queueSeconds}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Bottom row: Backpack button + Play button sitting flush side-by-side with identical height */}

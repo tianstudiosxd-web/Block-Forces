@@ -1,12 +1,16 @@
 import type { PrimaryWeaponId } from '../types/blockForce';
 
 const AK47_SOUND_FILES: Record<string, string> = {
+  'minecraft.explode1': '/sounds/explode1.ogg',
+  'minecraft.random_pop': '/sounds/pop.ogg',
+  'minecraft.stone1': '/sounds/stone1.ogg',
+  'minecraft.stone2': '/sounds/stone2.ogg',
+  'minecraft.stone3': '/sounds/stone3.ogg',
+  'minecraft.stone4': '/sounds/stone4.ogg',
   'ak47.draw': '/assets/aistudio/ak47_draw_35b2b4f7.ogg',
   'ak47.put_away': '/assets/aistudio/ak47_put_away_3c85688f.ogg',
   'ak47.shoot': '/assets/aistudio/ak47_shoot_898aabdd.ogg',
   'ak47.shoot_3p': '/assets/aistudio/ak47_shoot_3p_9ee735a4.ogg',
-  'ak47.silence': '/assets/aistudio/ak47_silence_18beec54.ogg',
-  'ak47.silence_3p': '/assets/aistudio/ak47_silence_3p_e770e748.ogg',
   // Empty reload
   'ak47.reload_empty_up': '/assets/aistudio/ak47_reload_empty_up_eaf680df.ogg',
   'ak47.reload_empty_maghit': '/assets/aistudio/ak47_reload_empty_maghit_d41db5fb.ogg',
@@ -38,19 +42,13 @@ const AK47_SOUND_FILES: Record<string, string> = {
   'ak47.inspect_over': '/assets/aistudio/ak47_inspect_over_2aaac3d4.ogg',
   'ak47.inspect_empty_chamber': '/assets/aistudio/ak47_inspect_empty_chamber_f5b3f954.ogg',
   'ak47.inspect_empty_release': '/assets/aistudio/ak47_inspect_empty_release_38d2a38a.ogg',
-  // AI AWP Sniper Rifle (all 50 exact uploaded cues)
-  'ai_awp.01': '/assets/aistudio/ai_awp_01_bbd2c18d.ogg',
-  'ai_awp.02': '/assets/aistudio/ai_awp_02_52a443d0.ogg',
-  'ai_awp.03': '/assets/aistudio/ai_awp_03_bb90ed60.ogg',
+  // AI AWP Sniper Rifle
   'ai_awp.draw': '/assets/aistudio/ai_awp_draw_8406f87a.ogg',
-  'ai_awp.put_away': '/assets/aistudio/ai_awp_put_away_e65c8e54.ogg',
   'ai_awp.shoot': '/assets/aistudio/ai_awp_shoot_812070a1.ogg',
   'ai_awp.shoot_3p': '/assets/aistudio/ai_awp_shoot_3p_38960db1.ogg',
-  'ai_awp.silence': '/assets/aistudio/ai_awp_silence_c06edea7.ogg',
-  'ai_awp.silence_3p': '/assets/aistudio/ai_awp_silence_3p_c8c122cd.ogg',
   'ai_awp.raise_first_rattle': '/assets/aistudio/ai_awp_raise_first_rattle_4f7207d8.ogg',
   'ai_awp.rechamber_out': '/assets/aistudio/ai_awp_rechamber_out_12738ca0.ogg',
-  'ai_awp.rechember_ejectclick': '/assets/aistudio/ai_awp_rechember_ejectclick_e9b65d00.ogg',
+  'ai_awp.rechember_ejectclick': '/assets/aistudio/ai_awp_reload_ejectclick_e9b65d00.ogg',
   'ai_awp.rechamber_in': '/assets/aistudio/ai_awp_rechamber_in_38bcefd8.ogg',
   'ai_awp.rechamber_end': '/assets/aistudio/ai_awp_rechamber_end_782f16d4.ogg',
   'ai_awp.reload_raise': '/assets/aistudio/ai_awp_reload_raise_9aad1a2a.ogg',
@@ -62,7 +60,6 @@ const AK47_SOUND_FILES: Record<string, string> = {
   'ai_awp.reload_magin': '/assets/aistudio/ai_awp_reload_magin_8c1f272f.ogg',
   'ai_awp.reload_fast_mvmnt': '/assets/aistudio/ai_awp_reload_fast_mvmnt_93431557.ogg',
   'ai_awp.reload_end': '/assets/aistudio/ai_awp_reload_end_c0a2dbd7.ogg',
-  'ai_awp.reload_empty_raise': '/assets/aistudio/ai_awp_reload_empty_raise_4816763b.ogg',
   'ai_awp.reload_empty_rattle': '/assets/aistudio/ai_awp_reload_empty_rattle_fc037423.ogg',
   'ai_awp.reload_empty_fast_01_rattle': '/assets/aistudio/ai_awp_reload_empty_fast_01_rattle_df17ca69.ogg',
   'ai_awp.reload_empty_magout': '/assets/aistudio/ai_awp_reload_empty_magout_3c486f75.ogg',
@@ -74,21 +71,18 @@ const AK47_SOUND_FILES: Record<string, string> = {
   'ai_awp.reload_empty_end': '/assets/aistudio/ai_awp_reload_empty_end_7de93c65.ogg',
   'ai_awp.inspect_raise': '/assets/aistudio/ai_awp_inspect_raise_7655da6c.ogg',
   'ai_awp.inspect_boltback': '/assets/aistudio/ai_awp_inspect_boltback_35716e9f.ogg',
-  'ai_awp.inspect_drop': '/assets/aistudio/ai_awp_inspect_drop_a507372d.ogg',
   'ai_awp.inspect_empty_magpalmhit': '/assets/aistudio/ai_awp_inspect_empty_magpalmhit_c0936502.ogg',
   'ai_awp.inspect_end': '/assets/aistudio/ai_awp_inspect_end_8f925a11.ogg',
-  'ai_awp.inspect_fast_mvmnt': '/assets/aistudio/ai_awp_inspect_fast_mvmnt_93431557.ogg',
+  'ai_awp.inspect_fast_mvmnt': '/assets/aistudio/ai_awp_reload_fast_mvmnt_93431557.ogg',
   'ai_awp.inspect_fast_tilt': '/assets/aistudio/ai_awp_inspect_fast_tilt_e2efcfc0.ogg',
   'ai_awp.inspect_load_mvmnt': '/assets/aistudio/ai_awp_inspect_load_mvmnt_7d7e7167.ogg',
   'ai_awp.inspect_loadround': '/assets/aistudio/ai_awp_inspect_loadround_0326313f.ogg',
   'ai_awp.inspect_mag_tilt': '/assets/aistudio/ai_awp_inspect_mag_tilt_c515b3c8.ogg',
   'ai_awp.inspect_maghit': '/assets/aistudio/ai_awp_inspect_maghit_85aaf944.ogg',
-  'ai_awp.inspect_maghit_01': '/assets/aistudio/ai_awp_inspect_maghit_01_49d7381b.ogg',
   'ai_awp.inspect_magin_01': '/assets/aistudio/ai_awp_inspect_magin_01_119f6458.ogg',
   'ai_awp.inspect_magin_02': '/assets/aistudio/ai_awp_inspect_magin_02_7c190555.ogg',
   'ai_awp.inspect_rattle': '/assets/aistudio/ai_awp_inspect_rattle_6b8d46eb.ogg',
   'ai_awp.inspect_rattle_catchbullet': '/assets/aistudio/ai_awp_inspect_rattle_catchbullet_7836b15c.ogg',
-  'ai_awp.inspect_rechamber': '/assets/aistudio/ai_awp_inspect_rechamber_61208213.ogg',
 };
 
 class BlockForceSoundEngine {
@@ -203,7 +197,22 @@ class BlockForceSoundEngine {
 
   unlock(): void {
     this.preloadWeaponSounds('ak47');
-    this.ensureContext();
+    const ctx = this.ensureContext();
+    const mcKeys = [
+      'minecraft.explode1',
+      'minecraft.random_pop',
+      'minecraft.stone1',
+      'minecraft.stone2',
+      'minecraft.stone3',
+      'minecraft.stone4',
+    ];
+    for (const key of mcKeys) {
+      if (ctx) {
+        void this.ensureDecodedBuffer(key, ctx);
+      } else {
+        void this.fetchSoundRaw(key);
+      }
+    }
   }
 
   stopWeaponFoley(): void {
@@ -254,59 +263,47 @@ class BlockForceSoundEngine {
     return true;
   }
 
-  playClick(): void {
+  private playMcBuffer(key: string, volumeMult = 0.9, playbackRate = 1): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.exponentialRampToValueAtTime(240, now + 0.045);
-    gain.gain.setValueAtTime(0.08 * this.volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.06);
+
+    const playNow = (buffer: AudioBuffer) => {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.playbackRate.value = playbackRate;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(Math.max(0, Math.min(1.2, volumeMult * this.volume)), ctx.currentTime);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(ctx.currentTime);
+      } catch {
+        // Ignore playback errors on closed/interrupted contexts
+      }
+    };
+
+    const cached = this.decodedBuffers.get(key);
+    if (cached) {
+      playNow(cached);
+      return;
+    }
+
+    void this.ensureDecodedBuffer(key, ctx).then((buffer) => {
+      if (buffer && this.enabled && this.volume > 0.001) {
+        playNow(buffer);
+      }
+    });
+  }
+
+  playClick(): void {
+    const rate = 0.94 + Math.random() * 0.14;
+    this.playMcBuffer('minecraft.random_pop', 0.58, rate);
   }
 
   playBlockDrop(pitchOffset = 0): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    const base = 140 + pitchOffset * 10;
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 0.14);
-    gain.gain.setValueAtTime(0.24 * this.volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.17);
-
-    // Crisp stone snap noise burst
-    const len = Math.floor(ctx.sampleRate * 0.05);
-    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.3));
-    }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-    const nFilter = ctx.createBiquadFilter();
-    nFilter.type = 'bandpass';
-    nFilter.frequency.value = 950;
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.11 * this.volume, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
-    noise.connect(nFilter);
-    nFilter.connect(nGain);
-    nGain.connect(ctx.destination);
-    noise.start(now);
+    const idx = 1 + Math.floor(Math.random() * 4);
+    const rate = Math.max(0.75, Math.min(1.22, 0.8 + pitchOffset * 0.032 + (Math.random() - 0.5) * 0.06));
+    this.playMcBuffer(`minecraft.stone${idx}`, 0.88, rate);
   }
 
   playShimmer(): void {
@@ -555,58 +552,35 @@ class BlockForceSoundEngine {
     });
   }
 
-  playAnvil(): void {
+  playMatchFoundExplosion(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    // Heavy metallic impact transient + high resonant ring
-    const osc = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc2.type = 'square';
-    osc.frequency.setValueAtTime(420, now);
-    osc.frequency.exponentialRampToValueAtTime(85, now + 0.18);
-    osc2.frequency.setValueAtTime(1150, now);
-    osc2.frequency.exponentialRampToValueAtTime(320, now + 0.22);
 
-    gain.gain.setValueAtTime(0.35 * this.volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.28);
+    const playBuffer = (buffer: AudioBuffer) => {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(Math.max(0, Math.min(1, 0.95 * this.volume)), ctx.currentTime);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(ctx.currentTime);
+      } catch {
+        // Ignore playback errors on closed/interrupted contexts
+      }
+    };
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 880;
-    filter.Q.value = 1.4;
-
-    osc.connect(filter);
-    osc2.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start(now);
-    osc2.start(now);
-    osc.stop(now + 0.3);
-    osc2.stop(now + 0.3);
-
-    // Metallic impact noise
-    const len = Math.floor(ctx.sampleRate * 0.15);
-    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
+    const cached = this.decodedBuffers.get('minecraft.explode1');
+    if (cached) {
+      playBuffer(cached);
+      return;
     }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-    const nFilter = ctx.createBiquadFilter();
-    nFilter.type = 'highpass';
-    nFilter.frequency.value = 1800;
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.25 * this.volume, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    noise.connect(nFilter);
-    nFilter.connect(nGain);
-    nGain.connect(ctx.destination);
-    noise.start(now);
+
+    void this.ensureDecodedBuffer('minecraft.explode1', ctx).then((buffer) => {
+      if (buffer && this.enabled && this.volume > 0.001) {
+        playBuffer(buffer);
+      }
+    });
   }
 }
 

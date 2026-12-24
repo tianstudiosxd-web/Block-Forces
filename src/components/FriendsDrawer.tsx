@@ -129,9 +129,9 @@ export function FriendsDrawer({
         />
       )}
 
-      {/* Docked right-edge Show / Hide Tab Button (scaled down on mobile to avoid overlapping action buttons) */}
+      {/* Docked right-edge Show / Hide Tab Button (compact on all devices and bounded above Select Mode) */}
       <div
-        className={`fixed top-[38%] md:top-1/2 right-0 z-30 -translate-y-1/2 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`pointer-events-none fixed top-9 right-0 bottom-[74px] z-30 flex items-center transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:top-11 sm:bottom-[98px] md:top-12 md:bottom-[116px] ${
           open ? '-translate-x-[min(86vw,340px)]' : 'translate-x-0'
         }`}
       >
@@ -145,23 +145,23 @@ export function FriendsDrawer({
           aria-expanded={open}
           className={`ore-dock-btn ${
             open ? 'ore-dock-stone' : 'ore-dock-blue'
-          } flex cursor-pointer flex-col items-center gap-0.5 border-r-0 px-1 py-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:gap-1 sm:px-2 sm:py-3.5`}
+          } ore-friends-tab pointer-events-auto flex max-h-full cursor-pointer flex-col items-center gap-0.5 border-r-0 px-1 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:px-1.5 sm:py-1.5 md:py-2`}
         >
           <span className="relative flex items-center justify-center">
-            <Users className="h-3 w-3 sm:h-5 sm:w-5" />
+            <Users className="h-3 w-3 sm:h-3.5 sm:w-3.5 md:h-4 md:w-4" />
             {incomingRequests.length > 0 && (
-              <span className="font-mc-ten absolute -top-1.5 -right-1.5 flex h-3.5 min-w-[14px] items-center justify-center bg-[#d9462d] px-0.5 text-[8px] leading-none text-white tabular-nums sm:h-4 sm:min-w-[16px] sm:text-[9px]">
+              <span className="font-mc-ten absolute -top-1 -right-1.5 flex h-3 min-w-[12px] items-center justify-center bg-[#d9462d] px-0.5 text-[7px] leading-none text-white tabular-nums sm:h-3.5 sm:min-w-[14px] sm:text-[8px]">
                 {incomingRequests.length}
               </span>
             )}
           </span>
-          <span className="font-mc-ten text-[8px] leading-none tracking-tight uppercase [writing-mode:vertical-rl] sm:text-[10px] sm:tracking-wider">
+          <span className="font-mc-ten text-[7px] leading-none tracking-tight uppercase [writing-mode:vertical-rl] sm:text-[8px] sm:tracking-wider md:text-[9px]">
             Friends
           </span>
           {open ? (
-            <ChevronRight className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+            <ChevronRight className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
           ) : (
-            <ChevronLeft className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+            <ChevronLeft className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
           )}
         </button>
       </div>
@@ -169,11 +169,11 @@ export function FriendsDrawer({
       {/* Collapsible Right-Side Friends Drawer */}
       <aside
         aria-label="Friends Menu"
-        className={`fixed top-10 right-0 bottom-14 z-30 flex w-[min(86vw,340px)] flex-col transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:top-12 sm:bottom-16 ${
+        className={`fixed top-9 right-0 bottom-[74px] z-30 flex w-[min(86vw,340px)] flex-col transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:top-11 sm:bottom-[98px] md:top-12 md:bottom-[116px] ${
           open ? 'translate-x-0' : 'pointer-events-none translate-x-full'
         }`}
       >
-        <div className="ore-panel flex h-full w-full flex-col overflow-hidden border-r-0 text-white">
+        <div className="ore-panel ore-friends-panel flex h-full w-full flex-col overflow-hidden border-r-0 text-white">
           {/* Drawer Header */}
           <div className="ore-header flex shrink-0 items-center justify-between gap-2 px-3 py-2">
             <div className="min-w-0">

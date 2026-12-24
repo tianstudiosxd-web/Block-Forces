@@ -33,7 +33,7 @@ export function BlockForceIntro({ onComplete }: BlockForceIntroProps) {
     setFadingOut(true);
     window.setTimeout(() => {
       onCompleteRef.current();
-    }, 320);
+    }, 180);
   };
 
   useEffect(() => {

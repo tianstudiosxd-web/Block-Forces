@@ -45,7 +45,7 @@ export function BlockForceLogin({
     const scene = new THREE.Scene();
     const horizon = new THREE.Color('#9ec9f2');
     scene.fog = new THREE.Fog(horizon, 58, 185);
-    const envTex = applyStudioEnvironment(renderer, scene);
+    const envTex = applyStudioEnvironment(renderer, scene, isSoftwareGl);
 
     const camera = new THREE.PerspectiveCamera(
       52,
@@ -108,6 +108,7 @@ export function BlockForceLogin({
       camera.lookAt(0, 2.2, 0);
 
       env.update(elapsed, camera, false);
+      arena.update?.(elapsed);
       renderer.render(scene, camera);
 
       scheduleNextFrame(renderer, isSoftwareGl, tick, (id, t) => {
@@ -128,7 +129,7 @@ export function BlockForceLogin({
       window.removeEventListener('resize', onResize);
       env.dispose();
       arena.dispose();
-      envTex.dispose();
+      envTex?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

@@ -575,6 +575,12 @@ async function fetchWeaponAssets(weaponId: PrimaryWeaponId): Promise<CachedAk47A
   return promise;
 }
 
+export function preloadWeaponAssets(weaponId: PrimaryWeaponId): void {
+  void fetchWeaponAssets(weaponId).catch(() => {
+    // Background preload only; game entry retries cleanly if needed
+  });
+}
+
 function buildPolyMeshGeometry(
   pm: BedrockPolyMesh,
   pivot: Vec3Tuple,
@@ -1263,6 +1269,7 @@ interface BoneNode {
 
 export interface ClonedWeaponProp {
   mesh: THREE.Object3D;
+  halfExtents: THREE.Vector3;
   restY: number;
   restRotX: number;
   restRotZ: number;
@@ -1293,6 +1300,10 @@ export interface WeaponRig {
   getShellWorldPosition: (target: THREE.Vector3) => boolean;
   /** Get current world position of primary magazine bone */
   getMagWorldPosition: (target: THREE.Vector3) => boolean;
+  /** Get exact world center & quaternion of the animated dropped magazine bone (additional_magazine / mag_standard2) */
+  getDroppedMagWorldTransform: (posOut: THREE.Vector3, quatOut: THREE.Quaternion) => boolean;
+  /** Hide/show the viewmodel's animated dropped magazine (used during seamless handoff to world physics) */
+  setAdditionalMagHidden: (hidden: boolean) => void;
   /** Clone the weapon's exact real Bedrock spent bullet casing bone for Layer-0 world physics */
   cloneShellObject: () => ClonedWeaponProp | null;
   /** Clone the weapon's exact real Bedrock magazine bone for Layer-0 world physics (AK-47 only) */
@@ -1530,6 +1541,38 @@ export async function loadWeaponRig(
     boneMap.get('magazine')?.group ??
     boneMap.get('magzine')?.group ??
     null;
+  const droppedMagBoneName = boneMap.has('mag_standard2')
+    ? 'mag_standard2'
+    : cfg.magCloneBoneName;
+  const droppedMagBone =
+    (droppedMagBoneName ? boneMap.get(droppedMagBoneName)?.group : null) ?? magBone;
+
+  // Measure unscaled bone-local center of the magazine mesh so world handoff matches pixel-for-pixel
+  const droppedMagLocalCenter = new THREE.Vector3();
+  if (droppedMagBone) {
+    const tmpBox = new THREE.Box3();
+    const childBox = new THREE.Box3();
+    let hasChild = false;
+    for (const child of droppedMagBone.children) {
+      if (child instanceof THREE.Mesh) {
+        if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
+        if (child.geometry.boundingBox) {
+          childBox.copy(child.geometry.boundingBox);
+          child.updateMatrix();
+          childBox.applyMatrix4(child.matrix);
+          if (!hasChild) {
+            tmpBox.copy(childBox);
+            hasChild = true;
+          } else {
+            tmpBox.union(childBox);
+          }
+        }
+      }
+    }
+    if (hasChild) {
+      tmpBox.getCenter(droppedMagLocalCenter);
+    }
+  }
 
   const extractPalmAnchor = (boneName: string): { bone: THREE.Object3D; local: THREE.Vector3 } | null => {
     const node = boneMap.get(boneName);
@@ -1576,8 +1619,13 @@ export async function loadWeaponRig(
   const _rotBuf: Vec3Tuple = [0, 0, 0];
   const _scaleBuf: Vec3Tuple = [1, 1, 1];
 
+  let additionalMagForceHidden = false;
+
   const applyPose = () => {
-    const showAdditionalMag = activeClip !== null && cfg.additionalMagClips.has(activeClip.name);
+    const showAdditionalMag =
+      !additionalMagForceHidden &&
+      activeClip !== null &&
+      cfg.additionalMagClips.has(activeClip.name);
     if (additionalMagBone) {
       additionalMagBone.visible = showAdditionalMag;
     }
@@ -1738,6 +1786,7 @@ export async function loadWeaponRig(
     activeSpeed = opts.speed ?? 1;
     activeLoop = opts.loop ?? clip.loop === true;
     nextCueIdx = 0;
+    additionalMagForceHidden = false;
     applyPose();
     emitCuesUpTo(clip, 0);
   };
@@ -1841,6 +1890,25 @@ export async function loadWeaponRig(
     return true;
   };
 
+  const getDroppedMagWorldTransform = (
+    posOut: THREE.Vector3,
+    quatOut: THREE.Quaternion,
+  ): boolean => {
+    if (!droppedMagBone) return false;
+    posOut.copy(droppedMagLocalCenter);
+    droppedMagBone.localToWorld(posOut);
+    droppedMagBone.getWorldQuaternion(quatOut);
+    return true;
+  };
+
+  const setAdditionalMagHidden = (hidden: boolean): void => {
+    additionalMagForceHidden = hidden;
+    if (additionalMagBone) {
+      additionalMagBone.visible =
+        !hidden && activeClip !== null && cfg.additionalMagClips.has(activeClip.name);
+    }
+  };
+
   const stripFrontTriangles = (
     src: THREE.BufferGeometry,
     minZ: number,
@@ -1881,6 +1949,7 @@ export async function loadWeaponRig(
     boneName: string | null,
     layOnBroadSide: boolean,
     stripBeforeZ: number | null = null,
+    preserveBoneFrame = false,
   ): ClonedWeaponProp | null => {
     if (!boneName) return null;
     const node = boneMap.get(boneName);
@@ -1888,14 +1957,16 @@ export async function loadWeaponRig(
 
     // Gather ONLY the meshes directly owned by this exact Bedrock bone (no bullets inside mag, no head_g projectile)
     const inner = new THREE.Group();
-    inner.rotation.order = 'ZYX';
-    // Bake the bone's own rest rotation (e.g., AI AWP 86x5 has [90, 0, 0] so the casing lies along Z)
-    inner.rotation.set(
-      -node.restRotDeg[0] * DEG2RAD,
-      -node.restRotDeg[1] * DEG2RAD,
-      node.restRotDeg[2] * DEG2RAD,
-      'ZYX',
-    );
+    if (!preserveBoneFrame) {
+      inner.rotation.order = 'ZYX';
+      // Bake the bone's own rest rotation (e.g., AI AWP 86x5 has [90, 0, 0] so the casing lies along Z)
+      inner.rotation.set(
+        -node.restRotDeg[0] * DEG2RAD,
+        -node.restRotDeg[1] * DEG2RAD,
+        node.restRotDeg[2] * DEG2RAD,
+        'ZYX',
+      );
+    }
     let meshCount = 0;
     for (const child of node.group.children) {
       if (child instanceof THREE.Mesh) {
@@ -1940,16 +2011,22 @@ export async function loadWeaponRig(
     out.layers.set(0);
     out.add(pivotWrap);
 
+    const halfExtents = new THREE.Vector3(
+      Math.max(0.006, size.x * 0.5),
+      Math.max(0.006, size.y * 0.5),
+      Math.max(0.006, size.z * 0.5),
+    );
+
     if (layOnBroadSide) {
       // For AK-47 magazine: thin axis is X, so roll ±90° onto Z to lie flat on its broad curved side
       const restRotZ = size.x <= size.z ? Math.PI * 0.5 : 0;
       const restRotX = size.x <= size.z ? 0 : Math.PI * 0.5;
       const restY = Math.max(0.006, Math.min(size.x, size.z) * 0.5);
-      return { mesh: out, restY, restRotX, restRotZ };
+      return { mesh: out, halfExtents, restY, restRotX, restRotZ };
     }
     // For blocky spent casings (762x2 & 86x5): long axis is Z, so resting flat keeps X/Z horizontal
     const restY = Math.max(0.005, Math.min(size.x, size.y) * 0.5);
-    return { mesh: out, restY, restRotX: 0, restRotZ: 0 };
+    return { mesh: out, halfExtents, restY, restRotX: 0, restRotZ: 0 };
   };
 
   // Pre-measure exact cloned bone metadata without allocating during combat
@@ -1957,7 +2034,7 @@ export async function loadWeaponRig(
     buildClonedBoneProp(cfg.shellBoneName, false, cfg.shellStripBeforeZ);
 
   const cloneMagObject = (): ClonedWeaponProp | null =>
-    buildClonedBoneProp(cfg.magCloneBoneName, true, null);
+    buildClonedBoneProp(droppedMagBoneName, true, null, true);
 
   const getCameraRotationOffset = (target: THREE.Vector3): THREE.Vector3 => {
     target.set(smoothCamRx, smoothCamRy, smoothCamRz);
@@ -1995,6 +2072,8 @@ export async function loadWeaponRig(
     getMuzzleWorldPosition,
     getShellWorldPosition,
     getMagWorldPosition,
+    getDroppedMagWorldTransform,
+    setAdditionalMagHidden,
     cloneShellObject,
     cloneMagObject,
     getHandGripWorldPositions,

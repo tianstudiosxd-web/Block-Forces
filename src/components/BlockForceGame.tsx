@@ -182,7 +182,11 @@ export function BlockForceGame({
   onExitMenu,
 }: BlockForceGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const scopeVignetteRef = useRef<HTMLDivElement | null>(null);
   const damageVignetteRef = useRef<HTMLDivElement | null>(null);
+  const bloodSplatterRef = useRef<HTMLDivElement | null>(null);
+  const bloodMidRef = useRef<HTMLDivElement | null>(null);
+  const bloodHeavyRef = useRef<HTMLDivElement | null>(null);
   const crosshairWrapRef = useRef<HTMLDivElement | null>(null);
   const crosshairInnerRef = useRef<HTMLDivElement | null>(null);
   const crosshairLeftRef = useRef<HTMLSpanElement | null>(null);
@@ -278,7 +282,11 @@ export function BlockForceGame({
     const horizon = new THREE.Color('#a4cef5');
     const fogDensity = 0.0068;
     scene.fog = new THREE.FogExp2(horizon, fogDensity);
-    const envTex = applyStudioEnvironment(renderer, scene);
+    const envTex = applyStudioEnvironment(
+      renderer,
+      scene,
+      isSoftwareGl || account.settings.graphics === 'performance',
+    );
 
     const camera = new THREE.PerspectiveCamera(
       account.settings.fov,
@@ -552,13 +560,15 @@ export function BlockForceGame({
         soundEngine.playAk47Cue(effectName, 0.86, true);
         applyReloadCameraImpulse(effectName);
         // Empty magazine drop: AK-47 ONLY, and ONLY on a truly empty reload (never tactical reload or AWP)
+        // Start seamless animated handoff after camera.updateMatrixWorld() so position, rotation & velocity match 100%
         if (
           effectName === 'ak47.reload_empty_magout' &&
           reloadWasEmpty &&
           !magDroppedThisReload
         ) {
-          magDroppedThisReload = true;
-          spawnDroppedMag();
+          magHandoffActive = true;
+          magHandoffElapsed = 0;
+          magHandoffHasSample = false;
         }
         // AI AWP bolt-action: eject exact blocky .338 Lapua casing right as the bolt pulls back
         if (effectName === 'ai_awp.rechamber_out' && pendingAwpShell) {
@@ -648,11 +658,11 @@ export function BlockForceGame({
       (map) =>
         new THREE.MeshStandardMaterial({
           map,
-          transparent: true,
-          alphaTest: 0.5,
+          alphaTest: 0.45,
           side: THREE.DoubleSide,
-          roughness: 0.76,
-          metalness: 0.04,
+          roughness: 0.94,
+          metalness: 0.0,
+          envMapIntensity: 0.12,
         }),
     );
     const particleGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
@@ -687,14 +697,25 @@ export function BlockForceGame({
     const bulletHoles: BulletHole[] = [];
     interface GroundProp {
       mesh: THREE.Object3D;
+      halfExtents: THREE.Vector3;
+      invInertia: THREE.Vector3;
+      mass: number;
+      minHalf: number;
       vel: THREE.Vector3;
-      rotVel: THREE.Vector3;
-      restY: number;
-      restYaw: number;
-      restRotX: number;
-      restRotZ: number;
+      angVel: THREE.Vector3;
+      bx: THREE.Vector3;
+      by: THREE.Vector3;
+      bz: THREE.Vector3;
+      extX: number;
+      extY: number;
+      extZ: number;
       bounce: number;
+      friction: number;
       bounces: number;
+      sleepTimer: number;
+      supportedTime: number;
+      touchingProp: boolean;
+      stackedOnSettled: boolean;
       settled: boolean;
       life: number;
       maxLife: number;
@@ -703,10 +724,76 @@ export function BlockForceGame({
     }
     const spentShells: GroundProp[] = [];
     const droppedMags: GroundProp[] = [];
+    const _allGroundProps: GroundProp[] = [];
     const _propPos = new THREE.Vector3();
+    const _propPrevPos = new THREE.Vector3();
     const _propFwd = new THREE.Vector3();
     const _propRight = new THREE.Vector3();
-    const _propDown = new THREE.Vector3(0, -1, 0);
+    const _propDir = new THREE.Vector3();
+    const _propInvQ = new THREE.Quaternion();
+    const _propBasisX = new THREE.Vector3();
+    const _propBasisY = new THREE.Vector3();
+    const _propBasisZ = new THREE.Vector3();
+    const _propVp = new THREE.Vector3();
+    const _propVt = new THREE.Vector3();
+    const _propT = new THREE.Vector3();
+    const _propCross = new THREE.Vector3();
+    const _propRCrossN = new THREE.Vector3();
+    const _propInvIRN = new THREE.Vector3();
+    const _propPush = new THREE.Vector3();
+    const _propTmp = new THREE.Vector3();
+    const _propRList: THREE.Vector3[] = Array.from({ length: 8 }, () => new THREE.Vector3());
+    const _propContactOffsets = Array.from({ length: 32 }, () => new THREE.Vector3());
+    const _propContactNormals = Array.from({ length: 32 }, () => new THREE.Vector3());
+    const _propContactDepths = new Float32Array(32);
+    const _propContactLeaves = new Uint8Array(32);
+    const _satDiff = new THREE.Vector3();
+    const _satAxis = new THREE.Vector3();
+    const _satBestAxis = new THREE.Vector3();
+    const _satRa = new THREE.Vector3();
+    const _satRb = new THREE.Vector3();
+    const _satInvIRa = new THREE.Vector3();
+    const _satInvIRb = new THREE.Vector3();
+    const _satCrossA = new THREE.Vector3();
+    const _satCrossB = new THREE.Vector3();
+    const _satVa = new THREE.Vector3();
+    const _satVb = new THREE.Vector3();
+    const _satRelV = new THREE.Vector3();
+    const _satCornerA = new THREE.Vector3();
+    const _satCornerB = new THREE.Vector3();
+    const _bulletPropHit = new THREE.Vector3();
+    const _bulletPropLocalO = new THREE.Vector3();
+    const _bulletPropLocalD = new THREE.Vector3();
+    const _bulletPropR = new THREE.Vector3();
+    const _bulletPropImpulse = new THREE.Vector3();
+    const _bulletPropTorque = new THREE.Vector3();
+    const _bulletPropDeltaW = new THREE.Vector3();
+    const _propStepAxis = new THREE.Vector3();
+    const _propStepQ = new THREE.Quaternion();
+    let propFixedAccum = 0;
+    let lastPropHitSoundAt = -1;
+    let lastPropSplashAt = -1;
+    const PROP_FIXED_DT = 1 / 120;
+    const _cornerSigns: ReadonlyArray<[number, number, number]> = [
+      [-1, -1, -1],
+      [1, -1, -1],
+      [-1, 1, -1],
+      [1, 1, -1],
+      [-1, -1, 1],
+      [1, -1, 1],
+      [-1, 1, 1],
+      [1, 1, 1],
+    ];
+    let magHandoffActive = false;
+    let magHandoffElapsed = 0;
+    let magHandoffHasSample = false;
+    const _prevMagPos = new THREE.Vector3();
+    const _prevMagQuat = new THREE.Quaternion();
+    const _currMagPos = new THREE.Vector3();
+    const _currMagQuat = new THREE.Quaternion();
+    const _deltaMagQuat = new THREE.Quaternion();
+    const _magHandoffVel = new THREE.Vector3();
+    const _magHandoffAngVel = new THREE.Vector3();
     const particleMatCache = new Map<string, THREE.MeshBasicMaterial>();
 
     // Game mutable state
@@ -749,6 +836,13 @@ export function BlockForceGame({
     let hitTimer = 0;
     let killTimer = 0;
     let damageFlash = 0;
+    let persistentBlood = 0;
+    const triggerBloodHit = (dmgAmount: number) => {
+      const dmgSeverity = THREE.MathUtils.clamp(dmgAmount / 45, 0.24, 1.0);
+      const lowHpBoost = THREE.MathUtils.clamp((100 - hp) / 100, 0, 1) * 0.45;
+      damageFlash = THREE.MathUtils.clamp(Math.max(damageFlash * 0.5, 0) + dmgSeverity + lowHpBoost * 0.65, 0, 1);
+      persistentBlood = Math.max(persistentBlood, THREE.MathUtils.clamp((100 - hp) / 100, 0, 1));
+    };
     let banner =
       mode === 'duel'
         ? `Duel Round ${duelRoom?.round ?? 1}`
@@ -1370,6 +1464,294 @@ export function BlockForceGame({
       placedMeshes.length = 0;
       colliders.length = 0;
       colliders.push(...arena.colliders);
+      magHandoffActive = false;
+      magHandoffElapsed = 0;
+      magHandoffHasSample = false;
+      propFixedAccum = 0;
+    };
+
+    const syncPropBasis = (prop: GroundProp) => {
+      const q = prop.mesh.quaternion;
+      const h = prop.halfExtents;
+      prop.bx.set(1, 0, 0).applyQuaternion(q);
+      prop.by.set(0, 1, 0).applyQuaternion(q);
+      prop.bz.set(0, 0, 1).applyQuaternion(q);
+      prop.extX = Math.abs(prop.bx.x) * h.x + Math.abs(prop.by.x) * h.y + Math.abs(prop.bz.x) * h.z;
+      prop.extY = Math.abs(prop.bx.y) * h.x + Math.abs(prop.by.y) * h.y + Math.abs(prop.bz.y) * h.z;
+      prop.extZ = Math.abs(prop.bx.z) * h.x + Math.abs(prop.by.z) * h.y + Math.abs(prop.bz.z) * h.z;
+    };
+
+    const makeBoxInvInertia = (h: THREE.Vector3, mass = 1): THREE.Vector3 => {
+      // Exact inverse inertia tensor diagonal for a uniform box: I_x = mass * (h_y^2 + h_z^2) / 3
+      const ix = Math.max(1e-5, (mass * (h.y * h.y + h.z * h.z)) / 3);
+      const iy = Math.max(1e-5, (mass * (h.x * h.x + h.z * h.z)) / 3);
+      const iz = Math.max(1e-5, (mass * (h.x * h.x + h.y * h.y)) / 3);
+      return new THREE.Vector3(1 / ix, 1 / iy, 1 / iz);
+    };
+
+    const applyInvInertiaWorld = (
+      q: THREE.Quaternion,
+      invI: THREE.Vector3,
+      v: THREE.Vector3,
+      out: THREE.Vector3,
+    ) => {
+      _propInvQ.copy(q).conjugate();
+      out.copy(v).applyQuaternion(_propInvQ);
+      out.x *= invI.x;
+      out.y *= invI.y;
+      out.z *= invI.z;
+      out.applyQuaternion(q);
+    };
+
+    const isPropFlatOnBroadSide = (prop: GroundProp, minAlign = 0.94): boolean => {
+      const h = prop.halfExtents;
+      const maxH = Math.max(h.x, h.y, h.z);
+      const minH = Math.min(h.x, h.y, h.z);
+      if (maxH <= minH * 1.35) return true;
+      if (h.y <= h.x && h.y <= h.z) return Math.abs(prop.by.y) >= minAlign;
+      if (h.z <= h.x && h.z <= h.y) return Math.abs(prop.bz.y) >= minAlign;
+      return Math.abs(prop.bx.y) >= minAlign;
+    };
+
+    const wakeProp = (prop: GroundProp, lift = 0) => {
+      prop.settled = false;
+      prop.sleepTimer = 0;
+      prop.supportedTime = 0;
+      prop.touchingProp = false;
+      prop.stackedOnSettled = false;
+      if (lift > 0 && prop.mesh.position.y <= prop.extY + 0.05) {
+        prop.mesh.position.y += lift;
+      }
+    };
+
+    const wakePropsAbove = (base: GroundProp) => {
+      const bp = base.mesh.position;
+      const wakeList = (list: GroundProp[]) => {
+        for (let wi = 0; wi < list.length; wi++) {
+          const other = list[wi];
+          if (other === base || !other.settled) continue;
+          const op = other.mesh.position;
+          const dy = op.y - bp.y;
+          if (
+            dy > 0 &&
+            dy < base.extY + other.extY + 0.08 &&
+            Math.abs(op.x - bp.x) < base.extX + other.extX + 0.05 &&
+            Math.abs(op.z - bp.z) < base.extZ + other.extZ + 0.05
+          ) {
+            wakeProp(other, 0);
+          }
+        }
+      };
+      wakeList(droppedMags);
+      wakeList(spentShells);
+    };
+
+    const clampPropAngVel = (prop: GroundProp) => {
+      const maxW = prop.kind === 'shell' ? 32 : 20;
+      const wSq = prop.angVel.lengthSq();
+      if (wSq > maxW * maxW) {
+        prop.angVel.multiplyScalar(maxW / Math.sqrt(wSq));
+      }
+    };
+
+    const applyPropBulletHit = (
+      prop: GroundProp,
+      hitPoint: THREE.Vector3,
+      dir: THREE.Vector3,
+      powerScale: number,
+      nowTime: number,
+    ) => {
+      const isMag = prop.kind === 'mag';
+      wakeProp(prop, isMag ? 0.028 : 0.02);
+      wakePropsAbove(prop);
+      prop.bounces = 0;
+
+      // Snappy directional launch + slight upward pop so resting props lift off the floor cleanly
+      const fwdSpeed = (isMag ? 4.4 : 6.2) * powerScale;
+      const upSpeed = (isMag ? 2.5 : 3.4) * powerScale;
+      _bulletPropImpulse
+        .copy(dir)
+        .multiplyScalar(fwdSpeed * prop.mass);
+      _bulletPropImpulse.y += upSpeed * prop.mass;
+
+      prop.vel.addScaledVector(_bulletPropImpulse, 1 / prop.mass);
+
+      // Exact off-center torque impulse so shooting the edge/tip flips & spins realistically
+      _bulletPropR.subVectors(hitPoint, prop.mesh.position);
+      _bulletPropTorque.crossVectors(_bulletPropR, _bulletPropImpulse);
+      applyInvInertiaWorld(prop.mesh.quaternion, prop.invInertia, _bulletPropTorque, _bulletPropDeltaW);
+      prop.angVel.addScaledVector(_bulletPropDeltaW, isMag ? 0.48 : 0.65);
+
+      // Subtle random micro-tumble so dead-center hits still look lively & organic
+      prop.angVel.x += (Math.random() - 0.5) * (isMag ? 3.5 : 9.0);
+      prop.angVel.y += (Math.random() - 0.5) * (isMag ? 2.8 : 7.0);
+      prop.angVel.z += (Math.random() - 0.5) * (isMag ? 3.5 : 9.0);
+      clampPropAngVel(prop);
+
+      spawnParticles(hitPoint, '#ffe394', isMag ? 6 : 4, isMag ? 4.6 : 3.8);
+      if (nowTime - lastPropHitSoundAt >= 0.045) {
+        lastPropHitSoundAt = nowTime;
+        if (isMag) soundEngine.playMagDrop(powerScale > 1.2);
+        else soundEngine.playShellClink(powerScale > 1.2);
+      }
+
+      // Gently jostle nearby resting shells/mags so hitting one feels tactile across a pile
+      const rippleR = isMag ? 0.4 : 0.3;
+      const rippleRSq = rippleR * rippleR;
+      const checkRipple = (list: GroundProp[]) => {
+        for (let ri = 0; ri < list.length; ri++) {
+          const other = list[ri];
+          if (other === prop) continue;
+          _bulletPropR.subVectors(other.mesh.position, hitPoint);
+          const dSq = _bulletPropR.lengthSq();
+          if (dSq > 1e-6 && dSq < rippleRSq) {
+            const dist = Math.sqrt(dSq);
+            const falloff = (1 - dist / rippleR) * powerScale;
+            wakeProp(other, 0.015 * falloff);
+            const invD = 1 / dist;
+            other.vel.x += _bulletPropR.x * invD * falloff * 1.45;
+            other.vel.z += _bulletPropR.z * invD * falloff * 1.45;
+            other.vel.y += falloff * 1.25;
+            other.angVel.x += (Math.random() - 0.5) * 6 * falloff;
+            other.angVel.z += (Math.random() - 0.5) * 6 * falloff;
+            clampPropAngVel(other);
+          }
+        }
+      };
+      checkRipple(droppedMags);
+      checkRipple(spentShells);
+    };
+
+    const hitGroundPropsWithSegment = (
+      origin: THREE.Vector3,
+      dir: THREE.Vector3,
+      maxDist: number,
+      powerScale: number,
+      nowTime: number,
+    ) => {
+      if (maxDist <= 1e-4) return;
+      const testList = (list: GroundProp[], pad: number) => {
+        for (let gi = 0; gi < list.length; gi++) {
+          const prop = list[gi];
+          const p = prop.mesh.position;
+          const relX = origin.x - p.x;
+          const relY = origin.y - p.y;
+          const relZ = origin.z - p.z;
+
+          // Transform ray origin & dir into prop's local OBB space
+          _bulletPropLocalO.set(
+            relX * prop.bx.x + relY * prop.bx.y + relZ * prop.bx.z,
+            relX * prop.by.x + relY * prop.by.y + relZ * prop.by.z,
+            relX * prop.bz.x + relY * prop.bz.y + relZ * prop.bz.z,
+          );
+          _bulletPropLocalD.set(
+            dir.x * prop.bx.x + dir.y * prop.bx.y + dir.z * prop.bx.z,
+            dir.x * prop.by.x + dir.y * prop.by.y + dir.z * prop.by.z,
+            dir.x * prop.bz.x + dir.y * prop.bz.y + dir.z * prop.bz.z,
+          );
+
+          const hx = prop.halfExtents.x + pad;
+          const hy = prop.halfExtents.y + pad;
+          const hz = prop.halfExtents.z + pad;
+
+          let tMin = 0;
+          let tMax = maxDist;
+          const oArr = [_bulletPropLocalO.x, _bulletPropLocalO.y, _bulletPropLocalO.z];
+          const dArr = [_bulletPropLocalD.x, _bulletPropLocalD.y, _bulletPropLocalD.z];
+          const hArr = [hx, hy, hz];
+          let missed = false;
+
+          for (let axis = 0; axis < 3; axis++) {
+            const oa = oArr[axis];
+            const da = dArr[axis];
+            const ha = hArr[axis];
+            if (Math.abs(da) < 1e-6) {
+              if (oa < -ha || oa > ha) {
+                missed = true;
+                break;
+              }
+            } else {
+              const invD = 1 / da;
+              let t1 = (-ha - oa) * invD;
+              let t2 = (ha - oa) * invD;
+              if (t1 > t2) {
+                const tmp = t1;
+                t1 = t2;
+                t2 = tmp;
+              }
+              if (t1 > tMin) tMin = t1;
+              if (t2 < tMax) tMax = t2;
+              if (tMin > tMax) {
+                missed = true;
+                break;
+              }
+            }
+          }
+          if (missed) continue;
+
+          _bulletPropHit.copy(origin).addScaledVector(dir, tMin);
+          applyPropBulletHit(prop, _bulletPropHit, dir, powerScale, nowTime);
+        }
+      };
+
+      testList(droppedMags, 0.05);
+      testList(spentShells, 0.065);
+    };
+
+    const splashGroundProps = (impactPoint: THREE.Vector3, powerScale: number, nowTime: number) => {
+      const radius = 0.52 * Math.min(1.35, Math.max(0.9, powerScale));
+      const radiusSq = radius * radius;
+      let playedSound = false;
+
+      const nudgeList = (list: GroundProp[]) => {
+        for (let gi = 0; gi < list.length; gi++) {
+          const prop = list[gi];
+          _bulletPropR.subVectors(prop.mesh.position, impactPoint);
+          const dSq = _bulletPropR.lengthSq();
+          if (dSq >= radiusSq) continue;
+          const dist = Math.sqrt(Math.max(1e-6, dSq));
+          const falloff = (1 - dist / radius) * powerScale;
+          if (falloff <= 0.08) continue;
+
+          const isMag = prop.kind === 'mag';
+          wakeProp(prop, isMag ? 0.022 * falloff : 0.018 * falloff);
+          wakePropsAbove(prop);
+          const invD = 1 / dist;
+          const horiz = (isMag ? 2.4 : 3.6) * falloff;
+          prop.vel.x += _bulletPropR.x * invD * horiz;
+          prop.vel.z += _bulletPropR.z * invD * horiz;
+          prop.vel.y += (isMag ? 1.9 : 2.9) * falloff;
+
+          // Tilt away from the bullet splash point
+          const spin = (isMag ? 7.5 : 14.0) * falloff;
+          prop.angVel.x += _bulletPropR.z * invD * spin + (Math.random() - 0.5) * 3.0 * falloff;
+          prop.angVel.z += -_bulletPropR.x * invD * spin + (Math.random() - 0.5) * 3.0 * falloff;
+          clampPropAngVel(prop);
+
+          if (!playedSound && nowTime - lastPropSplashAt >= 0.07) {
+            playedSound = true;
+            lastPropSplashAt = nowTime;
+            if (isMag) soundEngine.playMagDrop(powerScale > 1.2);
+            else soundEngine.playShellClink(powerScale > 1.2);
+          }
+        }
+      };
+
+      nudgeList(droppedMags);
+      nudgeList(spentShells);
+    };
+
+    const ensurePropSpawnClear = (camPos: THREE.Vector3, target: THREE.Vector3, pad: number) => {
+      _propDir.subVectors(target, camPos);
+      const dist = _propDir.length();
+      if (dist <= 1e-4) return;
+      _propDir.multiplyScalar(1 / dist);
+      const hit = raycastColliders(camPos, _propDir, dist + pad, true);
+      if (hit) {
+        const safeDist = Math.max(0.08, hit.dist - pad);
+        target.copy(camPos).addScaledVector(_propDir, safeDist);
+      }
+      if (target.y < pad) target.y = pad;
     };
 
     const spawnSpentShell = () => {
@@ -1386,12 +1768,17 @@ export function BlockForceGame({
           .addScaledVector(_propRight, 0.16);
         _propPos.y -= 0.1;
       }
-      const { mesh, restY, restRotX, restRotZ } = cloned;
+      const { mesh, halfExtents } = cloned;
+      const minHalf = Math.min(halfExtents.x, halfExtents.y, halfExtents.z);
+      ensurePropSpawnClear(camera.position, _propPos, minHalf + 0.02);
       mesh.position.copy(_propPos);
-      mesh.rotation.set(
-        Math.random() * Math.PI,
-        Math.random() * Math.PI * 2,
-        Math.random() * Math.PI,
+      mesh.quaternion.setFromEuler(
+        new THREE.Euler(
+          Math.random() * Math.PI,
+          Math.random() * Math.PI * 2,
+          Math.random() * Math.PI,
+          'YXZ',
+        ),
       );
       dynamicGroup.add(mesh);
 
@@ -1409,83 +1796,131 @@ export function BlockForceGame({
         const oldest = spentShells.shift();
         if (oldest) dynamicGroup.remove(oldest.mesh);
       }
-      spentShells.push({
+      const shellProp: GroundProp = {
         mesh,
+        halfExtents: halfExtents.clone(),
+        invInertia: makeBoxInvInertia(halfExtents, 1.0),
+        mass: 1.0,
+        minHalf,
         vel,
-        rotVel: new THREE.Vector3(
+        angVel: new THREE.Vector3(
           (Math.random() - 0.5) * 28,
           (Math.random() - 0.5) * 20,
           (Math.random() > 0.5 ? 1 : -1) * (16 + Math.random() * 14),
         ),
-        restY,
-        restYaw: Math.random() * Math.PI * 2,
-        restRotX,
-        restRotZ,
-        bounce: 0.42,
+        bx: new THREE.Vector3(1, 0, 0),
+        by: new THREE.Vector3(0, 1, 0),
+        bz: new THREE.Vector3(0, 0, 1),
+        extX: halfExtents.x,
+        extY: halfExtents.y,
+        extZ: halfExtents.z,
+        bounce: 0.44,
+        friction: 0.48,
         bounces: 0,
+        sleepTimer: 0,
+        supportedTime: 0,
+        touchingProp: false,
+        stackedOnSettled: false,
         settled: false,
         life: 0,
         maxLife: 16,
         fadeSec: 2.0,
         kind: 'shell',
-      });
+      };
+      syncPropBasis(shellProp);
+      spentShells.push(shellProp);
     };
 
-    const spawnDroppedMag = () => {
+    const spawnDroppedMag = (
+      exactWorldPos?: THREE.Vector3,
+      exactWorldQuat?: THREE.Quaternion,
+      exactVel?: THREE.Vector3,
+      exactAngVel?: THREE.Vector3,
+    ) => {
       // Dropped empty magazine is AK-47 only (never AI AWP)
       if (primaryWeapon.id !== 'ak47' || !ak47Rig) return;
       const cloned = ak47Rig.cloneMagObject();
       if (!cloned) return;
       camera.getWorldDirection(_propFwd);
       _propRight.crossVectors(_propFwd, _up).normalize();
-      if (!ak47Rig.getMagWorldPosition(_propPos)) {
+
+      const { mesh, halfExtents } = cloned;
+      const minHalf = Math.min(halfExtents.x, halfExtents.y, halfExtents.z);
+
+      if (exactWorldPos && exactWorldQuat) {
+        _propPos.copy(exactWorldPos);
+        mesh.quaternion.copy(exactWorldQuat);
+      } else if (ak47Rig.getDroppedMagWorldTransform(_propPos, mesh.quaternion)) {
+        // Matched directly to the animated additional_magazine / mag_standard2 bone
+      } else {
         _propPos
           .copy(camera.position)
           .addScaledVector(_propFwd, 0.42)
           .addScaledVector(_propRight, 0.04);
         _propPos.y -= 0.28;
+        mesh.quaternion.setFromEuler(new THREE.Euler(0, yaw, 0, 'YXZ'));
       }
-      // Pull slightly away from near clip and bias downward cleanly so it tumbles in full view
-      _propPos.y -= 0.08;
-      const { mesh, restY, restRotX, restRotZ } = cloned;
+
+      ensurePropSpawnClear(camera.position, _propPos, minHalf + 0.03);
       mesh.position.copy(_propPos);
-      mesh.rotation.set(
-        (Math.random() - 0.5) * 0.3,
-        yaw + (Math.random() - 0.5) * 0.25,
-        (Math.random() - 0.5) * 0.35,
-      );
       dynamicGroup.add(mesh);
 
-      const vel = new THREE.Vector3()
-        .addScaledVector(_propFwd, 0.9 + Math.random() * 0.35)
-        .addScaledVector(_propRight, -0.35 + (Math.random() - 0.5) * 0.35);
-      vel.y = -0.25;
-      vel.addScaledVector(playerVel, 0.55);
+      const vel = new THREE.Vector3();
+      if (exactVel && exactVel.lengthSq() > 0.01) {
+        vel.copy(exactVel);
+        // Clamp extreme frame-spike velocities while preserving exact release trajectory
+        const spd = vel.length();
+        if (spd > 4.2) vel.multiplyScalar(4.2 / spd);
+      } else {
+        vel
+          .addScaledVector(_propFwd, 0.55)
+          .addScaledVector(_propRight, -0.2);
+        vel.y = -1.1;
+        vel.addScaledVector(playerVel, 0.55);
+      }
+
+      const angVel = new THREE.Vector3();
+      if (exactAngVel && exactAngVel.lengthSq() > 0.01) {
+        angVel.copy(exactAngVel);
+        const wLen = angVel.length();
+        if (wLen > 14) angVel.multiplyScalar(14 / wLen);
+      } else {
+        angVel.set(-5.0, 0.8, -2.5);
+      }
 
       if (droppedMags.length >= 10) {
         const oldest = droppedMags.shift();
         if (oldest) dynamicGroup.remove(oldest.mesh);
       }
-      droppedMags.push({
+      const magProp: GroundProp = {
         mesh,
+        halfExtents: halfExtents.clone(),
+        invInertia: makeBoxInvInertia(halfExtents, 4.0),
+        mass: 4.0,
+        minHalf,
         vel,
-        rotVel: new THREE.Vector3(
-          (Math.random() - 0.5) * 7.5 + 3.2,
-          (Math.random() - 0.5) * 5.0,
-          (Math.random() - 0.5) * 6.0,
-        ),
-        restY,
-        restYaw: yaw + (Math.random() - 0.5) * 1.4,
-        restRotX,
-        restRotZ,
-        bounce: 0.28,
+        angVel,
+        bx: new THREE.Vector3(1, 0, 0),
+        by: new THREE.Vector3(0, 1, 0),
+        bz: new THREE.Vector3(0, 0, 1),
+        extX: halfExtents.x,
+        extY: halfExtents.y,
+        extZ: halfExtents.z,
+        bounce: 0.24,
+        friction: 0.62,
         bounces: 0,
+        sleepTimer: 0,
+        supportedTime: 0,
+        touchingProp: false,
+        stackedOnSettled: false,
         settled: false,
         life: 0,
         maxLife: 24,
         fadeSec: 2.5,
         kind: 'mag',
-      });
+      };
+      syncPropBasis(magProp);
+      droppedMags.push(magProp);
     };
 
     const resetDuelSpawn = (roundNum: number) => {
@@ -1718,11 +2153,12 @@ export function BlockForceGame({
               }
               if (meSnap) {
                 duelMyWins = meSnap.roundWins;
-                if (msgType !== 'duel:round_start' && meSnap.hp < hp) {
-                  damageFlash = 0.58;
+                const prevHp = hp;
+                hp = meSnap.hp;
+                if (msgType !== 'duel:round_start' && hp < prevHp) {
+                  triggerBloodHit(Math.max(0, prevHp - hp));
                   soundEngine.playHit(false);
                 }
-                hp = meSnap.hp;
               }
 
               if (msgType === 'duel:round_start') {
@@ -2000,6 +2436,9 @@ export function BlockForceGame({
       const isEmpty = ammo <= 0;
       reloadWasEmpty = isEmpty;
       magDroppedThisReload = false;
+      magHandoffActive = false;
+      magHandoffElapsed = 0;
+      magHandoffHasSample = false;
       reloading = true;
       reloadTimer = isEmpty ? w.emptyReloadSec : w.reloadSec;
       const clipName = isEmpty
@@ -2299,6 +2738,8 @@ export function BlockForceGame({
       inputRef.current.aiming = false;
       inputRef.current.wantJump = false;
       inputRef.current.crouching = false;
+      inputRef.current.sprinting = false;
+      inputRef.current.lastWPressTime = 0;
       setCrouchActive(false);
       inputRef.current.lookId = -1;
       inputRef.current.fireId = -1;
@@ -2331,6 +2772,7 @@ export function BlockForceGame({
       }
       if (pausedRef.current) return;
       soundEngine.unlock();
+      const wasKeyDown = inputRef.current.keys.has(e.code);
       inputRef.current.keys.add(e.code);
       if (e.code === 'Space') inputRef.current.wantJump = true;
       if (e.code === 'KeyR') inputRef.current.wantReload = true;
@@ -2339,9 +2781,9 @@ export function BlockForceGame({
       if (e.code === 'KeyF') {
         if (!inputRef.current.firing) inputRef.current.wantInspect = true;
       }
-      if (e.code === 'KeyW') {
+      if (e.code === 'KeyW' && !e.repeat && !wasKeyDown) {
         const now = performance.now();
-        if (now - inputRef.current.lastWPressTime < 350) {
+        if (inputRef.current.lastWPressTime > 0 && now - inputRef.current.lastWPressTime < 350) {
           inputRef.current.sprinting = true;
         }
         inputRef.current.lastWPressTime = now;
@@ -2632,11 +3074,18 @@ export function BlockForceGame({
 
         const prevPosX = playerPos.x;
         const prevPosZ = playerPos.z;
-        const isSprinting = inputRef.current.sprinting || (inputRef.current.joyActive && inputRef.current.moveZ < -0.82);
-        const baseWalkSpeed = 8.4;
-        const sprintSpeedMult = 1.42;
+        const isSprinting =
+          (inputRef.current.sprinting || (inputRef.current.joyActive && inputRef.current.moveZ < -0.82)) &&
+          !wantCrouch &&
+          adsBlend < 0.25;
+        const baseWalkSpeed = 5.4;
+        const sprintSpeedMult = 1.34;
         const currentWalkSpeed = isSprinting ? baseWalkSpeed * sprintSpeedMult : baseWalkSpeed;
-        const speed = THREE.MathUtils.lerp(currentWalkSpeed, 4.7, crouchBlend);
+        const crouchSpeed = 2.6;
+        const baseSpeed = THREE.MathUtils.lerp(currentWalkSpeed, crouchSpeed, crouchBlend);
+        const adsMinMult = primaryWeapon.id === 'awp' ? 0.36 : 0.48;
+        const adsSpeedMult = THREE.MathUtils.lerp(1, adsMinMult, adsBlend);
+        const speed = Math.max(1.6, baseSpeed * adsSpeedMult);
         playerPos.x += _moveVec.x * speed * dt;
         playerPos.z += _moveVec.z * speed * dt;
 
@@ -2873,6 +3322,60 @@ export function BlockForceGame({
 
         camera.updateMatrixWorld();
         camera.getWorldDirection(_aimDir);
+
+        // Seamless viewmodel -> world physics handoff for AK-47 empty magazine drop
+        if (magHandoffActive && ak47Rig) {
+          if (!reloadWasEmpty || !reloading || primaryWeapon.id !== 'ak47') {
+            magHandoffActive = false;
+            magHandoffHasSample = false;
+          } else if (ak47Rig.getDroppedMagWorldTransform(_currMagPos, _currMagQuat)) {
+            if (!magHandoffHasSample) {
+              _prevMagPos.copy(_currMagPos);
+              _prevMagQuat.copy(_currMagQuat);
+              magHandoffHasSample = true;
+              magHandoffElapsed = 0;
+            } else {
+              magHandoffElapsed += dt;
+              if (magHandoffElapsed >= 0.055) {
+                const invDt = 1 / Math.max(0.008, dt);
+                _magHandoffVel.subVectors(_currMagPos, _prevMagPos).multiplyScalar(invDt);
+                // Extract exact shortest-arc angular velocity from animated bone quaternion delta
+                _deltaMagQuat.copy(_prevMagQuat).conjugate();
+                _deltaMagQuat.premultiply(_currMagQuat);
+                if (_deltaMagQuat.w < 0) {
+                  _deltaMagQuat.x = -_deltaMagQuat.x;
+                  _deltaMagQuat.y = -_deltaMagQuat.y;
+                  _deltaMagQuat.z = -_deltaMagQuat.z;
+                  _deltaMagQuat.w = -_deltaMagQuat.w;
+                }
+                const sinHalf = Math.sqrt(
+                  _deltaMagQuat.x * _deltaMagQuat.x +
+                    _deltaMagQuat.y * _deltaMagQuat.y +
+                    _deltaMagQuat.z * _deltaMagQuat.z,
+                );
+                if (sinHalf > 1e-4) {
+                  const angle = 2 * Math.atan2(sinHalf, _deltaMagQuat.w);
+                  const wScale = (angle * invDt) / sinHalf;
+                  _magHandoffAngVel.set(
+                    _deltaMagQuat.x * wScale,
+                    _deltaMagQuat.y * wScale,
+                    _deltaMagQuat.z * wScale,
+                  );
+                } else {
+                  _magHandoffAngVel.set(0, 0, 0);
+                }
+                ak47Rig.setAdditionalMagHidden(true);
+                magDroppedThisReload = true;
+                magHandoffActive = false;
+                magHandoffHasSample = false;
+                spawnDroppedMag(_currMagPos, _currMagQuat, _magHandoffVel, _magHandoffAngVel);
+              } else {
+                _prevMagPos.copy(_currMagPos);
+                _prevMagQuat.copy(_currMagQuat);
+              }
+            }
+          }
+        }
 
         let shouldAutoFire = false;
         if (account.settings.autoFire && !reloading && !duelFrozen && !pausedRef.current) {
@@ -3211,34 +3714,6 @@ export function BlockForceGame({
           }
         }
 
-        // Ambient leaves dispersing gently in all 3D directions from the oak canopy (no falling)
-        if (Math.random() < 0.032 && particles.length < 150) {
-          const canopyX = (Math.random() - 0.5) * 28;
-          const canopyZ = -6 - Math.random() * 14;
-          const mat = leafMats[Math.floor(Math.random() * leafMats.length)];
-          const lMesh = new THREE.Mesh(leafFlakeGeo, mat);
-          lMesh.position.set(canopyX, 3.8 + Math.random() * 2.4, canopyZ);
-          lMesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, 0);
-          dynamicGroup.add(lMesh);
-          const u = Math.random() * 2 - 1;
-          const r = Math.sqrt(Math.max(0, 1 - u * u));
-          const phi = Math.random() * Math.PI * 2;
-          const spd = 0.65 + Math.random() * 0.85;
-          particles.push({
-            mesh: lMesh,
-            vel: new THREE.Vector3(Math.cos(phi) * r * spd, u * spd, Math.sin(phi) * r * spd),
-            rotVel: new THREE.Vector3((Math.random() - 0.5) * 2.8, (Math.random() - 0.5) * 3.0, (Math.random() - 0.5) * 2.8),
-            life: 0,
-            maxLife: 2.6 + Math.random() * 1.4,
-            gravity: 0,
-            drag: 0.45,
-            bounce: 0,
-            baseScale: 0.78 + Math.random() * 0.32,
-            kind: 'leaf',
-            swaySeed: Math.random() * Math.PI * 2,
-          });
-        }
-
         // Update projectiles & hits with swept segment checks (zero tunneling, zero cover pass-through)
         for (let i = projectiles.length - 1; i >= 0; i--) {
           const p = projectiles[i];
@@ -3257,27 +3732,73 @@ export function BlockForceGame({
           if (segLen > 1e-4) {
             _tmpSegDir.copy(_tmpV1).multiplyScalar(1 / segLen);
 
-            // Burst fluttering leaf particles when piercing foliage without stopping bullet
+            solidHit = raycastColliders(_tmpPrevPos, _tmpSegDir, segLen, false);
+            if (solidHit) {
+              solidDist = solidHit.dist;
+            }
+
+            // Exact ray-vs-AABB slab intersection so leaf particles ONLY burst when the bullet genuinely passes through leaves
             for (let ci = 0; ci < colliders.length; ci++) {
               const c = colliders[ci];
               if (c.surface !== 'leaves' || p.hitLeaves?.has(c)) continue;
-              if (
-                Math.max(_tmpPrevPos.x, p.pos.x) >= c.minX &&
-                Math.min(_tmpPrevPos.x, p.pos.x) <= c.maxX &&
-                Math.max(_tmpPrevPos.y, p.pos.y) >= c.minY &&
-                Math.min(_tmpPrevPos.y, p.pos.y) <= c.maxY &&
-                Math.max(_tmpPrevPos.z, p.pos.z) >= c.minZ &&
-                Math.min(_tmpPrevPos.z, p.pos.z) <= c.maxZ
-              ) {
+              let tMin = 0;
+              let tMax = solidDist;
+              const ox = _tmpPrevPos.x;
+              const oy = _tmpPrevPos.y;
+              const oz = _tmpPrevPos.z;
+              const dx = _tmpSegDir.x;
+              const dy = _tmpSegDir.y;
+              const dz = _tmpSegDir.z;
+              let hitLeaf = true;
+
+              if (Math.abs(dx) < 1e-6) {
+                if (ox < c.minX || ox > c.maxX) hitLeaf = false;
+              } else {
+                const inv = 1 / dx;
+                let t1 = (c.minX - ox) * inv;
+                let t2 = (c.maxX - ox) * inv;
+                if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+                if (t1 > tMin) tMin = t1;
+                if (t2 < tMax) tMax = t2;
+                if (tMin > tMax) hitLeaf = false;
+              }
+              if (hitLeaf) {
+                if (Math.abs(dy) < 1e-6) {
+                  if (oy < c.minY || oy > c.maxY) hitLeaf = false;
+                } else {
+                  const inv = 1 / dy;
+                  let t1 = (c.minY - oy) * inv;
+                  let t2 = (c.maxY - oy) * inv;
+                  if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+                  if (t1 > tMin) tMin = t1;
+                  if (t2 < tMax) tMax = t2;
+                  if (tMin > tMax) hitLeaf = false;
+                }
+              }
+              if (hitLeaf) {
+                if (Math.abs(dz) < 1e-6) {
+                  if (oz < c.minZ || oz > c.maxZ) hitLeaf = false;
+                } else {
+                  const inv = 1 / dz;
+                  let t1 = (c.minZ - oz) * inv;
+                  let t2 = (c.maxZ - oz) * inv;
+                  if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+                  if (t1 > tMin) tMin = t1;
+                  if (t2 < tMax) tMax = t2;
+                  if (tMin > tMax) hitLeaf = false;
+                }
+              }
+              if (hitLeaf) {
                 p.hitLeaves?.add(c);
-                _tmpV2.copy(_tmpPrevPos).lerp(p.pos, 0.5);
+                _tmpV2.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, tMin);
                 spawnLeafBurst(_tmpV2, _tmpSegDir);
               }
             }
 
-            solidHit = raycastColliders(_tmpPrevPos, _tmpSegDir, segLen, false);
-            if (solidHit) {
-              solidDist = solidHit.dist;
+            // React physically when bullets clip dropped magazines or spent brass casings
+            if (droppedMags.length > 0 || spentShells.length > 0) {
+              const powerScale = p.damage >= 80 ? 1.55 : 1.0;
+              hitGroundPropsWithSegment(_tmpPrevPos, _tmpSegDir, solidDist, powerScale, elapsed);
             }
           }
 
@@ -3429,7 +3950,7 @@ export function BlockForceGame({
             _tmpV3.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, proj);
             if (_tmpV3.distanceToSquared(playerPos) < 0.92 * 0.92) {
               hp = Math.max(0, hp - p.damage);
-              damageFlash = 0.55;
+              triggerBloodHit(p.damage);
               remove = true;
               solidHit = null;
               if (hp <= 0) {
@@ -3448,6 +3969,9 @@ export function BlockForceGame({
 
           if (!remove && solidHit && solidDist <= floorHitDist) {
             spawnBlockImpact(solidHit.point, solidHit.normal, solidHit.collider.surface ?? 'stone', true);
+            if (droppedMags.length > 0 || spentShells.length > 0) {
+              splashGroundProps(solidHit.point, p.damage >= 80 ? 1.55 : 1.0, elapsed);
+            }
             remove = true;
           } else if (!remove && p.pos.y <= 0) {
             if (Number.isFinite(floorHitDist) && segLen > 1e-4) {
@@ -3457,6 +3981,9 @@ export function BlockForceGame({
               _tmpV2.set(p.pos.x, 0.015, p.pos.z);
             }
             spawnBlockImpact(_tmpV2, _up, 'stone', true);
+            if (droppedMags.length > 0 || spentShells.length > 0) {
+              splashGroundProps(_tmpV2, p.damage >= 80 ? 1.55 : 1.0, elapsed);
+            }
             remove = true;
           }
 
@@ -3552,9 +4079,9 @@ export function BlockForceGame({
           bh.mesh.scale.setScalar(remain < 0.12 ? Math.max(0.01, remain / 0.12) : 1);
         }
 
-        // Physics & lifetime step for ejected spent bullet casings & dropped empty magazines (auto-despawn prevents lag)
-        const stepGroundProps = (list: GroundProp[], grav: number) => {
-          const isAwp = primaryWeapon.id === 'awp';
+        // True 8-corner oriented-box rigid-body physics for ejected spent casings & dropped magazines
+        // Fixed 120Hz substeps + exact exponential quaternion integration for silky-smooth motion across all refresh rates
+        const tickGroundPropLifetimes = (list: GroundProp[]) => {
           for (let i = list.length - 1; i >= 0; i--) {
             const prop = list[i];
             prop.life += dt;
@@ -3567,49 +4094,888 @@ export function BlockForceGame({
             if (remain < prop.fadeSec) {
               prop.mesh.scale.setScalar(Math.max(0.01, remain / prop.fadeSec));
             }
-            if (prop.settled) continue;
-            prop.vel.y -= grav * dt;
-            prop.mesh.position.addScaledVector(prop.vel, dt);
-            prop.mesh.rotation.x += prop.rotVel.x * dt;
-            prop.mesh.rotation.y += prop.rotVel.y * dt;
-            prop.mesh.rotation.z += prop.rotVel.z * dt;
+          }
+        };
 
-            // Check floor or top surface of solid blocks directly below prop
-            let floorY = 0;
-            _propPos.set(prop.mesh.position.x, prop.mesh.position.y + 0.35, prop.mesh.position.z);
-            const floorHit = raycastColliders(_propPos, _propDown, 0.8, false);
-            if (floorHit && floorHit.normal.y > 0.65) {
-              floorY = Math.max(floorY, _propPos.y - floorHit.dist);
+        const stepGroundProps = (list: GroundProp[], grav: number, sdt: number) => {
+          const isAwp = primaryWeapon.id === 'awp';
+          const linAirDamp = Math.exp(-0.18 * sdt);
+          const angAirDamp = Math.exp(-0.14 * sdt);
+
+          for (let i = 0; i < list.length; i++) {
+            const prop = list[i];
+            if (prop.settled) continue;
+
+            const pos = prop.mesh.position;
+            const q = prop.mesh.quaternion;
+            const h = prop.halfExtents;
+
+            let anySupported = false;
+            let maxImpactSpeed = 0;
+
+            _propPrevPos.copy(pos);
+
+            // Gravity + smooth exponential air drag
+            prop.vel.y -= grav * sdt;
+            prop.vel.multiplyScalar(linAirDamp);
+            prop.angVel.multiplyScalar(angAirDamp);
+
+            // Linear & exact angle-axis exponential quaternion integration (zero wobble at high spin!)
+            pos.addScaledVector(prop.vel, sdt);
+            const wLen = prop.angVel.length();
+            if (wLen > 1e-5) {
+              const halfAngle = wLen * sdt;
+              _propStepAxis.copy(prop.angVel).multiplyScalar(1 / wLen);
+              _propStepQ.setFromAxisAngle(_propStepAxis, halfAngle);
+              q.premultiply(_propStepQ).normalize();
             }
 
-            const minY = floorY + prop.restY;
-            if (prop.mesh.position.y <= minY) {
-              prop.mesh.position.y = minY;
-              if (prop.vel.y < -0.55 && prop.bounces < 3) {
-                prop.vel.y = Math.abs(prop.vel.y) * prop.bounce;
-                prop.vel.x *= 0.56;
-                prop.vel.z *= 0.56;
-                prop.rotVel.multiplyScalar(0.5);
-                if (prop.bounces === 0) {
-                  if (prop.kind === 'shell') {
-                    soundEngine.playShellClink(isAwp);
-                  } else {
-                    soundEngine.playMagDrop(isAwp);
+            // Oriented box basis vectors & world AABB half-extents for broadphase
+              _propBasisX.set(1, 0, 0).applyQuaternion(q);
+              _propBasisY.set(0, 1, 0).applyQuaternion(q);
+              _propBasisZ.set(0, 0, 1).applyQuaternion(q);
+              const extX =
+                Math.abs(_propBasisX.x) * h.x +
+                Math.abs(_propBasisY.x) * h.y +
+                Math.abs(_propBasisZ.x) * h.z;
+              const extY =
+                Math.abs(_propBasisX.y) * h.x +
+                Math.abs(_propBasisY.y) * h.y +
+                Math.abs(_propBasisZ.y) * h.z;
+              const extZ =
+                Math.abs(_propBasisX.z) * h.x +
+                Math.abs(_propBasisY.z) * h.y +
+                Math.abs(_propBasisZ.z) * h.z;
+
+              // Precompute 8 world-space corner offsets relative to center
+              for (let k = 0; k < 8; k++) {
+                const s = _cornerSigns[k];
+                _propRList[k]
+                  .set(0, 0, 0)
+                  .addScaledVector(_propBasisX, s[0] * h.x)
+                  .addScaledVector(_propBasisY, s[1] * h.y)
+                  .addScaledVector(_propBasisZ, s[2] * h.z);
+              }
+
+              // Gather all active contacts across floor y=0 and EVERY collider (including leaves!)
+              let contactCount = 0;
+              _propPush.set(0, 0, 0);
+
+              const pushContact = (
+                rx: number,
+                ry: number,
+                rz: number,
+                nx: number,
+                ny: number,
+                nz: number,
+                depth: number,
+                isLeaves: number,
+              ) => {
+                if (contactCount >= 32) return;
+                _propContactOffsets[contactCount].set(rx, ry, rz);
+                _propContactNormals[contactCount].set(nx, ny, nz);
+                _propContactDepths[contactCount] = depth;
+                _propContactLeaves[contactCount] = isLeaves;
+                contactCount += 1;
+              };
+
+              // Ground plane y = 0
+              if (pos.y - extY < 0) {
+                for (let k = 0; k < 8; k++) {
+                  const r = _propRList[k];
+                  const wyCorner = pos.y + r.y;
+                  if (wyCorner < 0) {
+                    pushContact(r.x, r.y, r.z, 0, 1, 0, -wyCorner, 0);
                   }
                 }
-                prop.bounces += 1;
+              }
+
+              // Every arena block & player-placed block (solid blocks AND oak leaves!)
+              for (let ci = 0; ci < colliders.length; ci++) {
+                const c = colliders[ci];
+                if (
+                  pos.x + extX <= c.minX ||
+                  pos.x - extX >= c.maxX ||
+                  pos.y + extY <= c.minY ||
+                  pos.y - extY >= c.maxY ||
+                  pos.z + extZ <= c.minZ ||
+                  pos.z - extZ >= c.maxZ
+                ) {
+                  continue;
+                }
+                const isLeaves = c.surface === 'leaves' ? 1 : 0;
+
+                // Determine if previous center was clearly outside a face to stabilize side bounces on corners
+                let prefAxis = -1;
+                if (_propPrevPos.y >= c.maxY) prefAxis = 3;
+                else if (_propPrevPos.y <= c.minY) prefAxis = 2;
+                else if (_propPrevPos.x <= c.minX) prefAxis = 0;
+                else if (_propPrevPos.x >= c.maxX) prefAxis = 1;
+                else if (_propPrevPos.z <= c.minZ) prefAxis = 4;
+                else if (_propPrevPos.z >= c.maxZ) prefAxis = 5;
+
+                let cornerHit = false;
+                for (let k = 0; k < 8; k++) {
+                  const r = _propRList[k];
+                  const px = pos.x + r.x;
+                  const py = pos.y + r.y;
+                  const pz = pos.z + r.z;
+                  if (
+                    px <= c.minX ||
+                    px >= c.maxX ||
+                    py <= c.minY ||
+                    py >= c.maxY ||
+                    pz <= c.minZ ||
+                    pz >= c.maxZ
+                  ) {
+                    continue;
+                  }
+                  cornerHit = true;
+                  const d0 = px - c.minX;
+                  const d1 = c.maxX - px;
+                  const d2 = py - c.minY;
+                  const d3 = c.maxY - py;
+                  const d4 = pz - c.minZ;
+                  const d5 = c.maxZ - pz;
+
+                  let face = 0;
+                  let depth = d0;
+                  if (d1 < depth) {
+                    depth = d1;
+                    face = 1;
+                  }
+                  if (d2 < depth) {
+                    depth = d2;
+                    face = 2;
+                  }
+                  if (d3 < depth) {
+                    depth = d3;
+                    face = 3;
+                  }
+                  if (d4 < depth) {
+                    depth = d4;
+                    face = 4;
+                  }
+                  if (d5 < depth) {
+                    depth = d5;
+                    face = 5;
+                  }
+                  // Favor entry face if penetration depth is still comparable (clean wall/leaf deflection)
+                  if (prefAxis >= 0) {
+                    const pDepth =
+                      prefAxis === 0
+                        ? d0
+                        : prefAxis === 1
+                          ? d1
+                          : prefAxis === 2
+                            ? d2
+                            : prefAxis === 3
+                              ? d3
+                              : prefAxis === 4
+                                ? d4
+                                : d5;
+                    if (pDepth < depth + 0.08) {
+                      face = prefAxis;
+                      depth = pDepth;
+                    }
+                  }
+
+                  if (face === 0) pushContact(r.x, r.y, r.z, -1, 0, 0, depth, isLeaves);
+                  else if (face === 1) pushContact(r.x, r.y, r.z, 1, 0, 0, depth, isLeaves);
+                  else if (face === 2) pushContact(r.x, r.y, r.z, 0, -1, 0, depth, isLeaves);
+                  else if (face === 3) pushContact(r.x, r.y, r.z, 0, 1, 0, depth, isLeaves);
+                  else if (face === 4) pushContact(r.x, r.y, r.z, 0, 0, -1, depth, isLeaves);
+                  else pushContact(r.x, r.y, r.z, 0, 0, 1, depth, isLeaves);
+                }
+
+                // Fallback center-inside-collider guard so thin blocks/leaves never trap a prop
+                if (
+                  !cornerHit &&
+                  pos.x > c.minX &&
+                  pos.x < c.maxX &&
+                  pos.y > c.minY &&
+                  pos.y < c.maxY &&
+                  pos.z > c.minZ &&
+                  pos.z < c.maxZ
+                ) {
+                  const d0 = pos.x - c.minX;
+                  const d1 = c.maxX - pos.x;
+                  const d2 = pos.y - c.minY;
+                  const d3 = c.maxY - pos.y;
+                  const d4 = pos.z - c.minZ;
+                  const d5 = c.maxZ - pos.z;
+                  let face = 0;
+                  let depth = d0;
+                  if (d1 < depth) {
+                    depth = d1;
+                    face = 1;
+                  }
+                  if (d2 < depth) {
+                    depth = d2;
+                    face = 2;
+                  }
+                  if (d3 < depth) {
+                    depth = d3;
+                    face = 3;
+                  }
+                  if (d4 < depth) {
+                    depth = d4;
+                    face = 4;
+                  }
+                  if (d5 < depth) {
+                    depth = d5;
+                    face = 5;
+                  }
+                  if (face === 0) pushContact(0, 0, 0, -1, 0, 0, depth + extX, isLeaves);
+                  else if (face === 1) pushContact(0, 0, 0, 1, 0, 0, depth + extX, isLeaves);
+                  else if (face === 2) pushContact(0, 0, 0, 0, -1, 0, depth + extY, isLeaves);
+                  else if (face === 3) pushContact(0, 0, 0, 0, 1, 0, depth + extY, isLeaves);
+                  else if (face === 4) pushContact(0, 0, 0, 0, 0, -1, depth + extZ, isLeaves);
+                  else pushContact(0, 0, 0, 0, 0, 1, depth + extZ, isLeaves);
+                }
+              }
+
+            let supCount = 0;
+            let supX = 0;
+            let supZ = 0;
+            let hasSideContact = false;
+            if (contactCount > 0) {
+              // Check upward support, support centroid, side support, and compute depenetration pushout
+              for (let k = 0; k < contactCount; k++) {
+                const n = _propContactNormals[k];
+                const d = _propContactDepths[k];
+                const off = _propContactOffsets[k];
+                if (n.y > 0.5) {
+                  anySupported = true;
+                  supCount += 1;
+                  supX += off.x;
+                  supZ += off.z;
+                } else if (Math.abs(n.x) > 0.5 || Math.abs(n.z) > 0.5) {
+                  hasSideContact = true;
+                }
+                if (n.x < 0 && -d < _propPush.x) _propPush.x = -d;
+                else if (n.x > 0 && d > _propPush.x) _propPush.x = d;
+                if (n.y < 0 && -d < _propPush.y) _propPush.y = -d;
+                else if (n.y > 0 && d > _propPush.y) _propPush.y = d;
+                if (n.z < 0 && -d < _propPush.z) _propPush.z = -d;
+                else if (n.z > 0 && d > _propPush.z) _propPush.z = d;
+              }
+
+              // Sequential rigid-body impulse solver (3 iterations stabilizes multi-corner resting & tipping torque)
+              const iters = contactCount > 1 ? 3 : 1;
+              for (let it = 0; it < iters; it++) {
+                for (let k = 0; k < contactCount; k++) {
+                  const r = _propContactOffsets[k];
+                  const n = _propContactNormals[k];
+                  const isLeaves = _propContactLeaves[k] === 1;
+
+                  // Point velocity: v_p = vel + angVel × r
+                  _propCross.crossVectors(prop.angVel, r);
+                  _propVp.copy(prop.vel).add(_propCross);
+                  const vn = _propVp.dot(n);
+                  if (vn >= 0) continue;
+
+                  const impactSpeed = -vn;
+                  if (impactSpeed > maxImpactSpeed) maxImpactSpeed = impactSpeed;
+
+                  const baseBounce = isLeaves ? prop.bounce * 0.62 : prop.bounce;
+                  const e = impactSpeed > 0.72 ? baseBounce : 0;
+                  const mu = isLeaves ? Math.min(0.88, prop.friction + 0.22) : prop.friction;
+
+                  // Normal impulse with exact mass & rotated inverse inertia tensor
+                  const invM = 1 / prop.mass;
+                  _propRCrossN.crossVectors(r, n);
+                  applyInvInertiaWorld(q, prop.invInertia, _propRCrossN, _propInvIRN);
+                  _propTmp.crossVectors(_propInvIRN, r);
+                  const denomN = invM + _propTmp.dot(n);
+                  const jn = (-(1 + e) * vn) / denomN;
+
+                  prop.vel.addScaledVector(n, jn * invM);
+                  prop.angVel.addScaledVector(_propInvIRN, jn);
+
+                  // Coulomb tangential friction impulse (drives realistic rolling, skidding, and settling)
+                  _propCross.crossVectors(prop.angVel, r);
+                  _propVp.copy(prop.vel).add(_propCross);
+                  _propVt.copy(_propVp).addScaledVector(n, -_propVp.dot(n));
+                  const vtLen = _propVt.length();
+                  if (vtLen > 1e-4) {
+                    _propT.copy(_propVt).multiplyScalar(1 / vtLen);
+                    _propRCrossN.crossVectors(r, _propT);
+                    applyInvInertiaWorld(q, prop.invInertia, _propRCrossN, _propInvIRN);
+                    _propTmp.crossVectors(_propInvIRN, r);
+                    const denomT = invM + _propTmp.dot(_propT);
+                    let jt = -vtLen / denomT;
+                    const maxJt = mu * jn;
+                    if (jt > maxJt) jt = maxJt;
+                    else if (jt < -maxJt) jt = -maxJt;
+
+                    prop.vel.addScaledVector(_propT, jt * invM);
+                    prop.angVel.addScaledVector(_propInvIRN, jt);
+                  }
+                }
+              }
+
+              // Apply exact positional depenetration so nothing ever sinks into floor, blocks, or leaves
+              pos.add(_propPush);
+            }
+
+            syncPropBasis(prop);
+
+            // Evaluate true physical stability for BOTH magazines & shell casings:
+            // - Identify the longest axis (upright tower) and thinnest axis (broad flat resting face)
+            // - Upright/tilted magazines & shells smoothly tip over onto their broad flat side (bounded, mass-independent!)
+            // - Touching a neighbor sideways NEVER suspends gravity or freezes a prop mid-air.
+            // - Only true ground support OR genuine flat vertical stacking onto a settled flat prop can rest/sleep.
+            const alignX = Math.abs(prop.bx.y);
+            const alignY = Math.abs(prop.by.y);
+            const alignZ = Math.abs(prop.bz.y);
+
+            const hx = prop.halfExtents.x;
+            const hy = prop.halfExtents.y;
+            const hz = prop.halfExtents.z;
+            const maxH = Math.max(hx, hy, hz);
+            const minH = Math.min(hx, hy, hz);
+            const isElongated = maxH > minH * 1.35;
+
+            let longAxis = prop.by;
+            let longAlign = alignY;
+            if (hx >= hy && hx >= hz) {
+              longAxis = prop.bx;
+              longAlign = alignX;
+            } else if (hz > hy && hz > hx) {
+              longAxis = prop.bz;
+              longAlign = alignZ;
+            }
+
+            let flatAxis = prop.bx;
+            let flatAlign = alignX;
+            if (hy <= hx && hy <= hz) {
+              flatAxis = prop.by;
+              flatAlign = alignY;
+            } else if (hz <= hx && hz <= hy) {
+              flatAxis = prop.bz;
+              flatAlign = alignZ;
+            }
+
+            const hasVerticalSupport = anySupported || prop.stackedOnSettled;
+            const isFlatOnBroadSide = !isElongated || flatAlign >= 0.96;
+            const isStandingUpright = isElongated && longAlign > 0.6;
+            const isNarrowEdge = isElongated && !isFlatOnBroadSide && maxH > minH * 1.6;
+            const isUnstableTilt =
+              hasVerticalSupport &&
+              !isFlatOnBroadSide &&
+              (isStandingUpright || isNarrowEdge || flatAlign < 0.96);
+
+            if (hasVerticalSupport) {
+              if (isUnstableTilt) {
+                // Smooth, bounded, mass-independent gravity tipping toward the broad flat face
+                // (avoids mass/I explosion on thin magazines that caused violent buzzing & vibration!)
+                let fallX = 0;
+                let fallZ = 0;
+                if (isStandingUpright) {
+                  fallX = longAxis.x;
+                  fallZ = longAxis.z;
+                  if (longAxis.y < 0) {
+                    fallX = -fallX;
+                    fallZ = -fallZ;
+                  }
+                  if (Math.hypot(fallX, fallZ) < 0.08) {
+                    fallX = flatAxis.x;
+                    fallZ = flatAxis.z;
+                  }
+                } else if (isNarrowEdge) {
+                  let fx = flatAxis.x;
+                  let fz = flatAxis.z;
+                  if (flatAxis.y < 0) {
+                    fx = -fx;
+                    fz = -fz;
+                  }
+                  // Tip the top away from the upward-leaning broad face so that face rotates straight up to +Y
+                  fallX = -fx;
+                  fallZ = -fz;
+                } else if (supCount > 0) {
+                  const cx = supX / supCount;
+                  const cz = supZ / supCount;
+                  if (Math.hypot(cx, cz) > 0.008) {
+                    fallX = -cx;
+                    fallZ = -cz;
+                  } else {
+                    fallX = flatAxis.x;
+                    fallZ = flatAxis.z;
+                  }
+                } else {
+                  fallX = flatAxis.x;
+                  fallZ = flatAxis.z;
+                }
+                let fLen = Math.hypot(fallX, fallZ);
+                if (fLen < 1e-4) {
+                  fallX = flatAxis.x;
+                  fallZ = flatAxis.z;
+                  if (flatAxis.y < 0) {
+                    fallX = -fallX;
+                    fallZ = -fallZ;
+                  }
+                  fLen = Math.hypot(fallX, fallZ);
+                }
+                if (fLen < 1e-4) {
+                  fallX = 1;
+                  fallZ = 0;
+                  fLen = 1;
+                }
+                fallX /= fLen;
+                fallZ /= fLen;
+
+                // Tipping axis = up × fallDir = (fallZ, 0, -fallX)
+                _propT.set(fallZ, 0, -fallX);
+                const curTipSpeed = prop.angVel.dot(_propT);
+                const maxTipSpeed = isStandingUpright ? 6.0 : 4.8;
+                const tipAccel = isStandingUpright ? 14.5 : 11.5;
+                if (curTipSpeed < maxTipSpeed) {
+                  const addW = Math.min(tipAccel * sdt, maxTipSpeed - curTipSpeed);
+                  prop.angVel.addScaledVector(_propT, addW);
+                }
+
+                // Damp out non-tipping wobble & sliding so it falls straight & decisively onto its broad side
+                const tipLinDamp = Math.exp(-5.0 * sdt);
+                prop.vel.x *= tipLinDamp;
+                prop.vel.z *= tipLinDamp;
+                const keepX = _propT.x * prop.angVel.dot(_propT);
+                const keepZ = _propT.z * prop.angVel.dot(_propT);
+                const orthoDamp = Math.exp(-8.0 * sdt);
+                prop.angVel.x = keepX + (prop.angVel.x - keepX) * orthoDamp;
+                prop.angVel.y *= orthoDamp;
+                prop.angVel.z = keepZ + (prop.angVel.z - keepZ) * orthoDamp;
               } else {
+                // Already flat on broad side (or round/compact) while truly supported:
+                // Zero tipping torque, strong resting damping, and gentle flush-alignment onto the surface!
+                const horizSpeedSq = prop.vel.x * prop.vel.x + prop.vel.z * prop.vel.z;
+                const linRate = prop.touchingProp ? 18.0 : horizSpeedSq < 0.08 ? 16.0 : 5.5;
+                const contactDamp = Math.exp(-linRate * sdt);
+                prop.vel.x *= contactDamp;
+                prop.vel.z *= contactDamp;
+                if (prop.vel.y > 0 && prop.vel.y < 0.22) prop.vel.y = 0;
+                if (prop.stackedOnSettled && Math.abs(prop.vel.y) < 0.22) {
+                  prop.vel.y = 0;
+                }
+                const angRate = prop.touchingProp ? 20.0 : prop.angVel.lengthSq() < 0.6 ? 18.0 : 6.0;
+                prop.angVel.multiplyScalar(Math.exp(-angRate * sdt));
+
+                // Gently seat the broad face completely flush with the horizontal surface when nearly stopped
+                if (isElongated && flatAlign >= 0.96 && flatAlign < 0.9995 && horizSpeedSq < 0.16) {
+                  _propTmp.copy(flatAxis);
+                  if (_propTmp.y < 0) _propTmp.negate();
+                  _propCross.crossVectors(_propTmp, _up);
+                  const sinAng = _propCross.length();
+                  if (sinAng > 1e-4) {
+                    _propCross.multiplyScalar(1 / sinAng);
+                    const stepAng = Math.min(Math.asin(Math.min(1, sinAng)), 10.0 * sdt);
+                    _propStepQ.setFromAxisAngle(_propCross, stepAng);
+                    q.premultiply(_propStepQ).normalize();
+                    syncPropBasis(prop);
+                  }
+                }
+              }
+            }
+
+            // Trigger crisp clink / magazine drop sound on real physical impacts
+            if (maxImpactSpeed > 0.78 && prop.bounces < 2 && elapsed - lastPropHitSoundAt >= 0.045) {
+              lastPropHitSoundAt = elapsed;
+              if (prop.kind === 'shell') {
+                if (prop.bounces === 0 || maxImpactSpeed > 1.7) {
+                  soundEngine.playShellClink(isAwp);
+                }
+              } else if (prop.bounces === 0) {
+                soundEngine.playMagDrop(isAwp);
+              }
+              prop.bounces += 1;
+            }
+
+            // Sleep cleanly ONLY once genuinely supported (floor/block OR flat stacked on settled prop) AND flat!
+            if (hasVerticalSupport && !isUnstableTilt) {
+              prop.supportedTime += sdt;
+              const vSq = prop.vel.lengthSq();
+              const wSq = prop.angVel.lengthSq();
+              const sleepVSq = prop.touchingProp ? 0.055 : 0.036;
+              const sleepWSq = prop.touchingProp ? 0.42 : 0.28;
+              if (vSq < sleepVSq && wSq < sleepWSq) {
+                prop.sleepTimer += sdt;
+                const needSleep = prop.touchingProp ? 0.12 : hasSideContact ? 0.2 : 0.16;
+                if (prop.sleepTimer >= needSleep) {
+                  // Snap broad face completely flat on sleep so resting magazines never look slightly tilted
+                  if (isElongated) {
+                    const fx = flatAxis.y >= 0 ? flatAxis.x : -flatAxis.x;
+                    const fy = Math.abs(flatAxis.y);
+                    const fz = flatAxis.y >= 0 ? flatAxis.z : -flatAxis.z;
+                    _propTmp.set(fx, fy, fz);
+                    _propCross.crossVectors(_propTmp, _up);
+                    const sinAng = _propCross.length();
+                    if (sinAng > 1e-4 && fy >= 0.96) {
+                      _propCross.multiplyScalar(1 / sinAng);
+                      _propStepQ.setFromAxisAngle(_propCross, Math.asin(Math.min(1, sinAng)));
+                      q.premultiply(_propStepQ).normalize();
+                      syncPropBasis(prop);
+                    }
+                  }
+                  if (anySupported && pos.y < prop.extY + 0.02 && pos.y > -0.05) {
+                    pos.y = prop.extY;
+                  }
+                  prop.settled = true;
+                  prop.vel.set(0, 0, 0);
+                  prop.angVel.set(0, 0, 0);
+                }
+              } else if (isFlatOnBroadSide && prop.supportedTime >= 0.75 && vSq < 0.16 && wSq < 0.7) {
                 prop.settled = true;
                 prop.vel.set(0, 0, 0);
-                prop.rotVel.set(0, 0, 0);
-                // Rest cleanly flat on its broad side (AK-47 mag) or horizontally (blocky casings)
-                prop.mesh.rotation.set(prop.restRotX, prop.restYaw, prop.restRotZ);
+                prop.angVel.set(0, 0, 0);
+              } else {
+                prop.sleepTimer = 0;
+              }
+            } else {
+              prop.sleepTimer = 0;
+              if (!hasVerticalSupport) prop.supportedTime = 0;
+            }
+          }
+        };
+
+        // True OBB-vs-OBB SAT collision physics between all magazines & spent shell casings
+        const projectBox = (p: GroundProp, axis: THREE.Vector3): number =>
+          Math.abs(p.bx.dot(axis)) * p.halfExtents.x +
+          Math.abs(p.by.dot(axis)) * p.halfExtents.y +
+          Math.abs(p.bz.dot(axis)) * p.halfExtents.z;
+
+        const supportCorner = (p: GroundProp, dir: THREE.Vector3, out: THREE.Vector3) => {
+          const sx = p.bx.dot(dir) >= 0 ? p.halfExtents.x : -p.halfExtents.x;
+          const sy = p.by.dot(dir) >= 0 ? p.halfExtents.y : -p.halfExtents.y;
+          const sz = p.bz.dot(dir) >= 0 ? p.halfExtents.z : -p.halfExtents.z;
+          out
+            .copy(p.mesh.position)
+            .addScaledVector(p.bx, sx)
+            .addScaledVector(p.by, sy)
+            .addScaledVector(p.bz, sz);
+        };
+
+        const resolvePropCollisions = () => {
+          _allGroundProps.length = 0;
+          for (let i = 0; i < droppedMags.length; i++) {
+            droppedMags[i].touchingProp = false;
+            droppedMags[i].stackedOnSettled = false;
+            _allGroundProps.push(droppedMags[i]);
+          }
+          for (let i = 0; i < spentShells.length; i++) {
+            spentShells[i].touchingProp = false;
+            spentShells[i].stackedOnSettled = false;
+            _allGroundProps.push(spentShells[i]);
+          }
+
+          const PROP_SLOP = 0.003;
+          const count = _allGroundProps.length;
+          for (let i = 0; i < count; i++) {
+            const a = _allGroundProps[i];
+            const pa = a.mesh.position;
+            for (let j = i + 1; j < count; j++) {
+              const b = _allGroundProps[j];
+              if (a.settled && b.settled) continue;
+              const pb = b.mesh.position;
+
+              // Fast world-AABB broadphase
+              if (
+                Math.abs(pa.x - pb.x) >= a.extX + b.extX ||
+                Math.abs(pa.y - pb.y) >= a.extY + b.extY ||
+                Math.abs(pa.z - pb.z) >= a.extZ + b.extZ
+              ) {
+                continue;
+              }
+
+              _satDiff.subVectors(pb, pa);
+              let minOverlap = Infinity;
+              let separated = false;
+
+              const testAxis = (ax: number, ay: number, az: number): boolean => {
+                const lenSq = ax * ax + ay * ay + az * az;
+                if (lenSq < 1e-6) return true;
+                const invLen = 1 / Math.sqrt(lenSq);
+                _satAxis.set(ax * invLen, ay * invLen, az * invLen);
+                const ra = projectBox(a, _satAxis);
+                const rb = projectBox(b, _satAxis);
+                const dist = Math.abs(_satDiff.dot(_satAxis));
+                const overlap = ra + rb - dist;
+                if (overlap <= 0) {
+                  separated = true;
+                  return false;
+                }
+                if (overlap < minOverlap) {
+                  minOverlap = overlap;
+                  _satBestAxis.copy(_satAxis);
+                }
+                return true;
+              };
+
+              // Test 6 face axes (3 of A + 3 of B) and 9 edge-edge cross axes for exact OBB-vs-OBB SAT
+              if (
+                !testAxis(a.bx.x, a.bx.y, a.bx.z) ||
+                !testAxis(a.by.x, a.by.y, a.by.z) ||
+                !testAxis(a.bz.x, a.bz.y, a.bz.z) ||
+                !testAxis(b.bx.x, b.bx.y, b.bx.z) ||
+                !testAxis(b.by.x, b.by.y, b.by.z) ||
+                !testAxis(b.bz.x, b.bz.y, b.bz.z)
+              ) {
+                continue;
+              }
+              const axesA = [a.bx, a.by, a.bz];
+              const axesB = [b.bx, b.by, b.bz];
+              for (let ai = 0; ai < 3 && !separated; ai++) {
+                const ua = axesA[ai];
+                for (let bi = 0; bi < 3; bi++) {
+                  const ub = axesB[bi];
+                  if (
+                    !testAxis(
+                      ua.y * ub.z - ua.z * ub.y,
+                      ua.z * ub.x - ua.x * ub.z,
+                      ua.x * ub.y - ua.y * ub.x,
+                    )
+                  ) {
+                    break;
+                  }
+                }
+              }
+              if (separated || minOverlap <= 0) continue;
+
+              // Orient normal from A -> B
+              if (_satDiff.dot(_satBestAxis) < 0) {
+                _satBestAxis.negate();
+              }
+
+              // Only wake settled neighbors on genuinely fast impacts (bullet-kicked mag/shell);
+              // gently touching/resting magazines stay rock-solid static with zero jitter!
+              const relSpeedSq =
+                (b.vel.x - a.vel.x) * (b.vel.x - a.vel.x) +
+                (b.vel.y - a.vel.y) * (b.vel.y - a.vel.y) +
+                (b.vel.z - a.vel.z) * (b.vel.z - a.vel.z);
+              if (relSpeedSq > 2.4 * 2.4) {
+                if (a.settled) {
+                  wakeProp(a, 0.01);
+                  wakePropsAbove(a);
+                }
+                if (b.settled) {
+                  wakeProp(b, 0.01);
+                  wakePropsAbove(b);
+                }
+              }
+
+              // Determine if this is a genuine flat vertical stack (upper centered cleanly over lower settled flat prop).
+              // Otherwise resolve STRICTLY horizontally in XZ so overlapping magazines NEVER pop upward to float in mid-air!
+              const aFlat = isPropFlatOnBroadSide(a, 0.94);
+              const bFlat = isPropFlatOnBroadSide(b, 0.94);
+              const aStackedOnB =
+                b.settled &&
+                bFlat &&
+                _satBestAxis.y < -0.86 &&
+                pa.y > pb.y + b.extY * 0.35 &&
+                Math.abs(pa.x - pb.x) < b.extX * 0.56 &&
+                Math.abs(pa.z - pb.z) < b.extZ * 0.56;
+              const bStackedOnA =
+                a.settled &&
+                aFlat &&
+                _satBestAxis.y > 0.86 &&
+                pb.y > pa.y + a.extY * 0.35 &&
+                Math.abs(pb.x - pa.x) < a.extX * 0.56 &&
+                Math.abs(pb.z - pa.z) < a.extZ * 0.56;
+              const isTrueStack = aStackedOnB || bStackedOnA;
+
+              // Mark contact hints (touchingProp only damps horizontal jitter; stackedOnSettled permits resting flat on top!)
+              if (!a.settled) {
+                a.touchingProp = true;
+                if (aStackedOnB) a.stackedOnSettled = true;
+              }
+              if (!b.settled) {
+                b.touchingProp = true;
+                if (bStackedOnA) b.stackedOnSettled = true;
+              }
+
+              const invMA = a.settled ? 0 : 1 / a.mass;
+              const invMB = b.settled ? 0 : 1 / b.mass;
+              const invMSum = invMA + invMB;
+              if (invMSum <= 0) continue;
+
+              if (isTrueStack) {
+                // Clean flush vertical stack with near-zero air gap — never lift/drop the settled base!
+                const stackPen = Math.max(0, minOverlap - 0.0012);
+                if (stackPen > 0) {
+                  if (aStackedOnB && !a.settled) {
+                    pa.y += stackPen;
+                  } else if (bStackedOnA && !b.settled) {
+                    pb.y += stackPen;
+                  }
+                }
+                const moving = aStackedOnB ? a : b;
+                if (moving.vel.y < 0) {
+                  if (moving.vel.y < -0.95) moving.vel.y = -moving.vel.y * moving.bounce * 0.3;
+                  else moving.vel.y = 0;
+                }
+                moving.vel.x *= 0.82;
+                moving.vel.z *= 0.82;
+                moving.angVel.multiplyScalar(0.78);
+                continue;
+              }
+
+              // Non-stacked overlap: separate STRICTLY horizontally in XZ so gravity pulls BOTH magazines
+              // all the way flat onto the ground instead of propping either one up mid-air on an edge!
+              let horizLen = Math.hypot(_satBestAxis.x, _satBestAxis.z);
+              if (horizLen > 0.2) {
+                _satAxis.set(_satBestAxis.x / horizLen, 0, _satBestAxis.z / horizLen);
+              } else {
+                const dx = pb.x - pa.x;
+                const dz = pb.z - pa.z;
+                horizLen = Math.hypot(dx, dz);
+                if (horizLen > 1e-4) {
+                  _satAxis.set(dx / horizLen, 0, dz / horizLen);
+                } else {
+                  const sx = ((i + j) & 1) === 0 ? 1 : -1;
+                  const sz = (j & 1) === 0 ? 0.7071 : -0.7071;
+                  const inv = 1 / Math.hypot(sx, sz);
+                  _satAxis.set(sx * inv, 0, sz * inv);
+                }
+              }
+
+              // Penetration slop + gentle XZ positional correction (slide cleanly side-by-side without lifting!)
+              const pen = Math.max(0, minOverlap - PROP_SLOP);
+              if (pen > 0) {
+                const corr = (Math.min(pen, 0.045) * 0.6) / invMSum;
+                if (invMA > 0) {
+                  pa.x -= _satAxis.x * corr * invMA;
+                  pa.z -= _satAxis.z * corr * invMA;
+                }
+                if (invMB > 0) {
+                  pb.x += _satAxis.x * corr * invMB;
+                  pb.z += _satAxis.z * corr * invMB;
+                }
+              }
+
+              // Contact point midway between deepest opposing support corners along the horizontal normal
+              supportCorner(a, _satAxis, _satCornerA);
+              _propTmp.copy(_satAxis).negate();
+              supportCorner(b, _propTmp, _satCornerB);
+              _propTmp.addVectors(_satCornerA, _satCornerB).multiplyScalar(0.5);
+
+              _satRa.subVectors(_propTmp, pa);
+              _satRb.subVectors(_propTmp, pb);
+
+              _satCrossA.crossVectors(a.angVel, _satRa);
+              _satVa.copy(a.vel).add(_satCrossA);
+              _satCrossB.crossVectors(b.angVel, _satRb);
+              _satVb.copy(b.vel).add(_satCrossB);
+              _satRelV.subVectors(_satVb, _satVa);
+
+              const vn = _satRelV.dot(_satAxis);
+              if (vn >= 0) continue;
+
+              const impactSpeed = -vn;
+              // Deadzone kills perpetual low-speed ping-pong jitter when two magazines rest beside each other
+              if (impactSpeed < 0.16) {
+                if (invMA > 0) {
+                  a.vel.x *= 0.72;
+                  a.vel.z *= 0.72;
+                  a.angVel.multiplyScalar(0.68);
+                }
+                if (invMB > 0) {
+                  b.vel.x *= 0.72;
+                  b.vel.z *= 0.72;
+                  b.angVel.multiplyScalar(0.68);
+                }
+                continue;
+              }
+
+              const e = impactSpeed > 1.0 ? Math.min(a.bounce, b.bounce) : 0;
+              const mu = Math.max(a.friction, b.friction);
+
+              let angTermA = 0;
+              let angTermB = 0;
+              const allowTorque = impactSpeed >= 0.55;
+              if (invMA > 0 && allowTorque) {
+                _propRCrossN.crossVectors(_satRa, _satAxis);
+                applyInvInertiaWorld(a.mesh.quaternion, a.invInertia, _propRCrossN, _satInvIRa);
+                _propCross.crossVectors(_satInvIRa, _satRa);
+                angTermA = _propCross.dot(_satAxis);
+              } else {
+                _satInvIRa.set(0, 0, 0);
+              }
+              if (invMB > 0 && allowTorque) {
+                _propRCrossN.crossVectors(_satRb, _satAxis);
+                applyInvInertiaWorld(b.mesh.quaternion, b.invInertia, _propRCrossN, _satInvIRb);
+                _propCross.crossVectors(_satInvIRb, _satRb);
+                angTermB = _propCross.dot(_satAxis);
+              } else {
+                _satInvIRb.set(0, 0, 0);
+              }
+
+              const denomN = invMSum + angTermA + angTermB;
+              const jn = (-(1 + e) * vn) / denomN;
+
+              if (invMA > 0) {
+                a.vel.addScaledVector(_satAxis, -jn * invMA);
+                if (allowTorque) a.angVel.addScaledVector(_satInvIRa, -jn);
+              }
+              if (invMB > 0) {
+                b.vel.addScaledVector(_satAxis, jn * invMB);
+                if (allowTorque) b.angVel.addScaledVector(_satInvIRb, jn);
+              }
+
+              // Tangential Coulomb friction only on meaningful slides/impacts
+              _propVt.copy(_satRelV).addScaledVector(_satAxis, -vn);
+              const vtLen = _propVt.length();
+              if (vtLen > 0.05) {
+                _propT.copy(_propVt).multiplyScalar(1 / vtLen);
+                let angTA = 0;
+                let angTB = 0;
+                if (invMA > 0 && allowTorque) {
+                  _propRCrossN.crossVectors(_satRa, _propT);
+                  applyInvInertiaWorld(a.mesh.quaternion, a.invInertia, _propRCrossN, _satInvIRa);
+                  _propCross.crossVectors(_satInvIRa, _satRa);
+                  angTA = _propCross.dot(_propT);
+                }
+                if (invMB > 0 && allowTorque) {
+                  _propRCrossN.crossVectors(_satRb, _propT);
+                  applyInvInertiaWorld(b.mesh.quaternion, b.invInertia, _propRCrossN, _satInvIRb);
+                  _propCross.crossVectors(_satInvIRb, _satRb);
+                  angTB = _propCross.dot(_propT);
+                }
+                let jt = -vtLen / (invMSum + angTA + angTB);
+                const maxJt = mu * jn;
+                if (jt > maxJt) jt = maxJt;
+                else if (jt < -maxJt) jt = -maxJt;
+
+                if (invMA > 0) {
+                  a.vel.addScaledVector(_propT, -jt * invMA);
+                  if (allowTorque) a.angVel.addScaledVector(_satInvIRa, -jt);
+                }
+                if (invMB > 0) {
+                  b.vel.addScaledVector(_propT, jt * invMB);
+                  if (allowTorque) b.angVel.addScaledVector(_satInvIRb, jt);
+                }
               }
             }
           }
         };
-        stepGroundProps(spentShells, 14.5);
-        stepGroundProps(droppedMags, 16.5);
+
+        tickGroundPropLifetimes(spentShells);
+        tickGroundPropLifetimes(droppedMags);
+        propFixedAccum = Math.min(propFixedAccum + dt, 0.05);
+        let propSteps = 0;
+        while (propFixedAccum >= PROP_FIXED_DT && propSteps < 6) {
+          stepGroundProps(spentShells, 15.5, PROP_FIXED_DT);
+          stepGroundProps(droppedMags, 16.5, PROP_FIXED_DT);
+          resolvePropCollisions();
+          propFixedAccum -= PROP_FIXED_DT;
+          propSteps += 1;
+        }
+        // Always run collision step if a small remainder dt occurs on high-Hz monitors so freshly spawned props settle seamlessly
+        if (propSteps === 0 && propFixedAccum > 1e-4) {
+          const rdt = propFixedAccum;
+          stepGroundProps(spentShells, 15.5, rdt);
+          stepGroundProps(droppedMags, 16.5, rdt);
+          resolvePropCollisions();
+          propFixedAccum = 0;
+        }
 
         // Expanding blast core, shockwave ring, and fading ground scorch decals
         for (let i = blastEffects.length - 1; i >= 0; i--) {
@@ -3629,12 +4995,13 @@ export function BlockForceGame({
 
         hitTimer = Math.max(0, hitTimer - dt);
         killTimer = Math.max(0, killTimer - dt);
-        damageFlash = Math.max(0, damageFlash - dt * 1.8);
+        damageFlash = Math.max(0, damageFlash - dt * 1.15);
         healFlash = Math.max(0, healFlash - dt * 1.6);
         bannerTimer = Math.max(0, bannerTimer - dt);
       }
 
       env.update(elapsed, camera, false);
+      arena.update?.(elapsed);
 
       // Two-pass render: Pass 1 world (layer 0), then clearDepth + Pass 2 viewmodel weapon (layer 1)
       // Guarantees 0% block penetration and maximum depth precision on layered gun textures
@@ -3691,14 +5058,69 @@ export function BlockForceGame({
         crosshairBottomRef.current.style.backgroundColor = tickColor;
         crosshairBottomRef.current.style.transform = `translate(-50%, ${gap}px)`;
       }
+      if (scopeVignetteRef.current) {
+        if (adsBlend > 0.01 && !gameOver) {
+          const isSniper = primaryWeapon.id === 'awp';
+          const edgeAlpha = adsBlend * (isSniper ? 0.9 : 0.64);
+          const midAlpha = adsBlend * (isSniper ? 0.38 : 0.22);
+          const innerStop = isSniper ? '32%' : '42%';
+          const midStop = isSniper ? '64%' : '72%';
+          scopeVignetteRef.current.style.opacity = '1';
+          scopeVignetteRef.current.style.background = `radial-gradient(ellipse at center, rgba(0,0,0,0) ${innerStop}, rgba(0,0,0,${midAlpha.toFixed(3)}) ${midStop}, rgba(0,0,0,${edgeAlpha.toFixed(3)}) 100%)`;
+          scopeVignetteRef.current.style.boxShadow = `inset 0 0 clamp(48px, 14vmin, 180px) rgba(0, 0, 0, ${(adsBlend * (isSniper ? 0.78 : 0.48)).toFixed(3)})`;
+        } else {
+          scopeVignetteRef.current.style.opacity = '0';
+          scopeVignetteRef.current.style.background = 'none';
+          scopeVignetteRef.current.style.boxShadow = 'none';
+        }
+      }
+      const missingHpRatio = THREE.MathUtils.clamp((100 - hp) / 100, 0, 1);
+      if (missingHpRatio > persistentBlood) {
+        persistentBlood = THREE.MathUtils.damp(persistentBlood, missingHpRatio, 10, dt);
+      } else {
+        persistentBlood = THREE.MathUtils.damp(persistentBlood, missingHpRatio, 1.65, dt);
+        if (missingHpRatio === 0 && persistentBlood < 0.006) {
+          persistentBlood = 0;
+        }
+      }
+      const heartRate = hp <= 20 ? 5.8 : 4.2;
+      const heartPulse = hp <= 35 && hp > 0 ? Math.pow(Math.max(0, Math.sin(elapsed * heartRate)), 3) : 0;
+      const bloodIntensity = THREE.MathUtils.clamp(
+        Math.max(damageFlash, persistentBlood * (1 + heartPulse * 0.28) + damageFlash * 0.35),
+        0,
+        1,
+      );
       if (damageVignetteRef.current) {
-        if (damageFlash > 0.01) {
-          damageVignetteRef.current.style.boxShadow = `inset 0 0 110px rgba(220, 38, 38, ${damageFlash * 0.85})`;
-        } else if (healFlash > 0.01) {
-          damageVignetteRef.current.style.boxShadow = `inset 0 0 100px rgba(99, 194, 65, ${healFlash * 0.6})`;
+        if (bloodIntensity > 0.008) {
+          const edgeRed = bloodIntensity * 0.62;
+          const midRed = bloodIntensity * 0.24;
+          damageVignetteRef.current.style.background = `radial-gradient(ellipse at center, rgba(110, 4, 4, 0) 40%, rgba(110, 6, 6, ${midRed.toFixed(3)}) 74%, rgba(70, 2, 2, ${edgeRed.toFixed(3)}) 100%)`;
+        } else {
+          damageVignetteRef.current.style.background = 'none';
+        }
+        if (healFlash > 0.01) {
+          damageVignetteRef.current.style.boxShadow = `inset 0 0 clamp(48px, 13vmin, 150px) rgba(99, 194, 65, ${(healFlash * 0.62).toFixed(3)})`;
+        } else if (bloodIntensity > 0.008) {
+          damageVignetteRef.current.style.boxShadow = `inset 0 0 clamp(32px, 10vmin, 120px) rgba(140, 10, 10, ${(bloodIntensity * 0.68).toFixed(3)})`;
         } else {
           damageVignetteRef.current.style.boxShadow = 'none';
         }
+      }
+      if (bloodSplatterRef.current) {
+        if (bloodIntensity > 0.008) {
+          const tier1Opacity = THREE.MathUtils.clamp(Math.pow(bloodIntensity, 0.65) * 0.96, 0, 1);
+          bloodSplatterRef.current.style.opacity = tier1Opacity.toFixed(3);
+        } else {
+          bloodSplatterRef.current.style.opacity = '0';
+        }
+      }
+      if (bloodMidRef.current) {
+        const tier2Opacity = THREE.MathUtils.clamp((bloodIntensity - 0.16) / 0.44, 0, 1) * 0.96;
+        bloodMidRef.current.style.opacity = tier2Opacity.toFixed(3);
+      }
+      if (bloodHeavyRef.current) {
+        const tier3Opacity = THREE.MathUtils.clamp((bloodIntensity - 0.44) / 0.4, 0, 1) * 0.96;
+        bloodHeavyRef.current.style.opacity = tier3Opacity.toFixed(3);
       }
 
       // Only push React HUD updates when numeric/text HUD values actually change (~10Hz max)
@@ -3837,7 +5259,7 @@ export function BlockForceGame({
       targetTex.dispose();
       env.dispose();
       arena.dispose();
-      envTex.dispose();
+      envTex?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -3907,12 +5329,233 @@ export function BlockForceGame({
       {/* Live 3D First-Person Arena */}
       <div ref={mountRef} className="absolute inset-0 h-full w-full" />
 
-      {/* Damage red vignette (updated via ref for zero-re-render performance) */}
+      {/* Scope / ADS focus vignette (responsive across all devices, updated via ref) */}
+      <div
+        ref={scopeVignetteRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-[5]"
+        style={{ opacity: 0 }}
+      />
+
+      {/* Damage red vignette & heal glow (updated via ref for zero-re-render performance) */}
       <div
         ref={damageVignetteRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0"
+        className="pointer-events-none fixed inset-0 z-[6]"
       />
+
+      {/* Blocky Minecraft-style blood overlay — Tier 1 (persists whenever HP < 100, clears gradually on heal) */}
+      <div
+        ref={bloodSplatterRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-[7]"
+        style={{ opacity: 0, imageRendering: 'pixelated' }}
+      >
+        {/* Top-left crisp square pixels */}
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute top-0 left-0 h-[44vmin] w-[44vmin] max-h-[48vh] max-w-[46vw]">
+          <rect x="0" y="0" width="4" height="2" fill="#540404" />
+          <rect x="0" y="2" width="2" height="2" fill="#540404" />
+          <rect x="4" y="0" width="2" height="1" fill="#780808" />
+          <rect x="2" y="2" width="1" height="1" fill="#9e1010" />
+          <rect x="0" y="4" width="1" height="2" fill="#780808" />
+          <rect x="5" y="2" width="1" height="1" fill="#780808" />
+          <rect x="1" y="5" width="1" height="1" fill="#9e1010" />
+          <rect x="7" y="0" width="1" height="1" fill="#780808" />
+          <rect x="3" y="4" width="1" height="1" fill="#bd1c1c" />
+        </svg>
+        {/* Top-right crisp square pixels */}
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute top-0 right-0 h-[44vmin] w-[44vmin] max-h-[48vh] max-w-[46vw]">
+          <rect x="12" y="0" width="4" height="2" fill="#540404" />
+          <rect x="14" y="2" width="2" height="3" fill="#540404" />
+          <rect x="10" y="0" width="2" height="1" fill="#780808" />
+          <rect x="13" y="2" width="1" height="1" fill="#9e1010" />
+          <rect x="15" y="5" width="1" height="2" fill="#780808" />
+          <rect x="11" y="2" width="1" height="1" fill="#9e1010" />
+          <rect x="9" y="1" width="1" height="1" fill="#780808" />
+          <rect x="13" y="4" width="1" height="1" fill="#bd1c1c" />
+          <rect x="14" y="6" width="1" height="1" fill="#780808" />
+        </svg>
+        {/* Bottom-left crisp square pixels */}
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute bottom-0 left-0 h-[44vmin] w-[44vmin] max-h-[48vh] max-w-[46vw]">
+          <rect x="0" y="14" width="4" height="2" fill="#360202" />
+          <rect x="0" y="12" width="2" height="2" fill="#540404" />
+          <rect x="4" y="15" width="3" height="1" fill="#780808" />
+          <rect x="2" y="13" width="2" height="1" fill="#780808" />
+          <rect x="0" y="10" width="1" height="2" fill="#780808" />
+          <rect x="1" y="11" width="1" height="1" fill="#9e1010" />
+          <rect x="5" y="13" width="1" height="1" fill="#9e1010" />
+          <rect x="3" y="11" width="1" height="1" fill="#bd1c1c" />
+          <rect x="8" y="15" width="1" height="1" fill="#780808" />
+        </svg>
+        {/* Bottom-right crisp square pixels */}
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute bottom-0 right-0 h-[44vmin] w-[44vmin] max-h-[48vh] max-w-[46vw]">
+          <rect x="12" y="14" width="4" height="2" fill="#360202" />
+          <rect x="14" y="11" width="2" height="3" fill="#540404" />
+          <rect x="9" y="15" width="3" height="1" fill="#780808" />
+          <rect x="12" y="13" width="2" height="1" fill="#780808" />
+          <rect x="15" y="9" width="1" height="2" fill="#780808" />
+          <rect x="13" y="12" width="1" height="1" fill="#9e1010" />
+          <rect x="10" y="13" width="1" height="1" fill="#9e1010" />
+          <rect x="11" y="14" width="1" height="1" fill="#540404" />
+          <rect x="14" y="8" width="1" height="1" fill="#bd1c1c" />
+        </svg>
+      </div>
+
+      {/* Blocky Minecraft-style blood overlay — Tier 2 (moderate damage / sustained hurt) */}
+      <div
+        ref={bloodMidRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-[7]"
+        style={{ opacity: 0, imageRendering: 'pixelated' }}
+      >
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute top-0 left-0 h-[44vmin] w-[44vmin] max-h-[48vh] max-w-[46vw]">
+          <rect x="0" y="0" width="6" height="2" fill="#360202" />
+          <rect x="0" y="2" width="4" height="2" fill="#540404" />
+          <rect x="6" y="0" width="4" height="1" fill="#540404" />
+          <rect x="4" y="1" width="2" height="2" fill="#780808" />
+          <rect x="0" y="4" width="2" height="4" fill="#540404" />
+          <rect x="2" y="4" width="2" height="1" fill="#780808" />
+          <rect x="2" y="5" width="1" height="2" fill="#9e1010" />
+          <rect x="4" y="3" width="1" height="2" fill="#9e1010" />
+          <rect x="6" y="1" width="2" height="1" fill="#780808" />
+          <rect x="7" y="2" width="1" height="1" fill="#bd1c1c" />
+          <rect x="0" y="8" width="1" height="2" fill="#780808" />
+          <rect x="3" y="7" width="1" height="1" fill="#780808" />
+          <rect x="10" y="0" width="2" height="1" fill="#780808" />
+          <rect x="9" y="2" width="1" height="1" fill="#540404" />
+          <rect x="6" y="4" width="1" height="1" fill="#9e1010" />
+        </svg>
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute top-0 right-0 h-[44vmin] w-[44vmin] max-h-[48vh] max-w-[46vw]">
+          <rect x="10" y="0" width="6" height="2" fill="#360202" />
+          <rect x="12" y="2" width="4" height="2" fill="#540404" />
+          <rect x="6" y="0" width="4" height="1" fill="#540404" />
+          <rect x="10" y="2" width="2" height="1" fill="#780808" />
+          <rect x="14" y="4" width="2" height="4" fill="#540404" />
+          <rect x="12" y="4" width="2" height="1" fill="#780808" />
+          <rect x="12" y="5" width="1" height="2" fill="#9e1010" />
+          <rect x="8" y="1" width="2" height="1" fill="#780808" />
+          <rect x="8" y="3" width="1" height="1" fill="#bd1c1c" />
+          <rect x="15" y="8" width="1" height="2" fill="#780808" />
+          <rect x="11" y="6" width="1" height="1" fill="#780808" />
+          <rect x="4" y="0" width="2" height="1" fill="#780808" />
+          <rect x="13" y="7" width="1" height="1" fill="#540404" />
+          <rect x="9" y="5" width="1" height="1" fill="#9e1010" />
+        </svg>
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute bottom-0 left-0 h-[44vmin] w-[44vmin] max-h-[48vh] max-w-[46vw]">
+          <rect x="0" y="14" width="7" height="2" fill="#360202" />
+          <rect x="0" y="11" width="4" height="3" fill="#540404" />
+          <rect x="7" y="15" width="4" height="1" fill="#540404" />
+          <rect x="4" y="12" width="2" height="2" fill="#780808" />
+          <rect x="0" y="8" width="2" height="3" fill="#540404" />
+          <rect x="2" y="9" width="1" height="2" fill="#780808" />
+          <rect x="4" y="11" width="1" height="1" fill="#9e1010" />
+          <rect x="6" y="13" width="2" height="1" fill="#780808" />
+          <rect x="8" y="13" width="1" height="1" fill="#bd1c1c" />
+          <rect x="0" y="6" width="1" height="2" fill="#780808" />
+          <rect x="3" y="8" width="1" height="1" fill="#9e1010" />
+          <rect x="11" y="15" width="2" height="1" fill="#780808" />
+          <rect x="6" y="10" width="1" height="1" fill="#780808" />
+        </svg>
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute bottom-0 right-0 h-[44vmin] w-[44vmin] max-h-[48vh] max-w-[46vw]">
+          <rect x="9" y="14" width="7" height="2" fill="#360202" />
+          <rect x="12" y="11" width="4" height="3" fill="#540404" />
+          <rect x="5" y="15" width="4" height="1" fill="#540404" />
+          <rect x="10" y="12" width="2" height="2" fill="#780808" />
+          <rect x="14" y="8" width="2" height="3" fill="#540404" />
+          <rect x="13" y="9" width="1" height="2" fill="#780808" />
+          <rect x="11" y="10" width="1" height="1" fill="#9e1010" />
+          <rect x="8" y="13" width="2" height="1" fill="#780808" />
+          <rect x="7" y="13" width="1" height="1" fill="#bd1c1c" />
+          <rect x="15" y="6" width="1" height="2" fill="#780808" />
+          <rect x="12" y="7" width="1" height="1" fill="#9e1010" />
+          <rect x="3" y="15" width="2" height="1" fill="#780808" />
+          <rect x="9" y="10" width="1" height="1" fill="#780808" />
+        </svg>
+      </div>
+
+      {/* Blocky Minecraft-style blood overlay — Tier 3 (heavy hit / low HP pools & pixel drips) */}
+      <div
+        ref={bloodHeavyRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-[7]"
+        style={{ opacity: 0, imageRendering: 'pixelated' }}
+      >
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute top-0 left-0 h-[46vmin] w-[46vmin] max-h-[50vh] max-w-[48vw]">
+          <rect x="0" y="0" width="8" height="3" fill="#360202" />
+          <rect x="0" y="3" width="5" height="3" fill="#360202" />
+          <rect x="0" y="6" width="3" height="4" fill="#540404" />
+          <rect x="5" y="3" width="2" height="2" fill="#540404" />
+          <rect x="8" y="0" width="5" height="2" fill="#540404" />
+          <rect x="3" y="6" width="2" height="1" fill="#780808" />
+          <rect x="4" y="7" width="1" height="3" fill="#780808" />
+          <rect x="4" y="10" width="1" height="1" fill="#bd1c1c" />
+          <rect x="7" y="4" width="1" height="2" fill="#780808" />
+          <rect x="7" y="6" width="1" height="1" fill="#9e1010" />
+          <rect x="9" y="2" width="2" height="1" fill="#780808" />
+          <rect x="10" y="3" width="1" height="2" fill="#9e1010" />
+          <rect x="10" y="6" width="1" height="1" fill="#bd1c1c" />
+          <rect x="0" y="10" width="1" height="3" fill="#780808" />
+          <rect x="2" y="11" width="1" height="1" fill="#540404" />
+          <rect x="1" y="14" width="1" height="1" fill="#9e1010" />
+        </svg>
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute top-0 right-0 h-[46vmin] w-[46vmin] max-h-[50vh] max-w-[48vw]">
+          <rect x="8" y="0" width="8" height="3" fill="#360202" />
+          <rect x="11" y="3" width="5" height="3" fill="#360202" />
+          <rect x="13" y="6" width="3" height="4" fill="#540404" />
+          <rect x="9" y="3" width="2" height="2" fill="#540404" />
+          <rect x="3" y="0" width="5" height="2" fill="#540404" />
+          <rect x="11" y="6" width="2" height="1" fill="#780808" />
+          <rect x="11" y="7" width="1" height="3" fill="#780808" />
+          <rect x="11" y="11" width="1" height="1" fill="#bd1c1c" />
+          <rect x="8" y="4" width="1" height="2" fill="#780808" />
+          <rect x="5" y="2" width="2" height="1" fill="#780808" />
+          <rect x="5" y="4" width="1" height="1" fill="#9e1010" />
+          <rect x="15" y="10" width="1" height="3" fill="#780808" />
+          <rect x="13" y="12" width="1" height="1" fill="#540404" />
+          <rect x="14" y="14" width="1" height="1" fill="#9e1010" />
+        </svg>
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute bottom-0 left-0 h-[46vmin] w-[46vmin] max-h-[50vh] max-w-[48vw]">
+          <rect x="0" y="13" width="8" height="3" fill="#360202" />
+          <rect x="0" y="10" width="5" height="3" fill="#360202" />
+          <rect x="0" y="6" width="3" height="4" fill="#540404" />
+          <rect x="5" y="11" width="2" height="2" fill="#540404" />
+          <rect x="8" y="14" width="6" height="2" fill="#540404" />
+          <rect x="3" y="9" width="2" height="1" fill="#780808" />
+          <rect x="6" y="10" width="2" height="1" fill="#780808" />
+          <rect x="7" y="8" width="1" height="1" fill="#9e1010" />
+          <rect x="9" y="12" width="2" height="1" fill="#780808" />
+          <rect x="11" y="11" width="1" height="1" fill="#bd1c1c" />
+          <rect x="0" y="3" width="1" height="3" fill="#780808" />
+          <rect x="2" y="4" width="1" height="1" fill="#9e1010" />
+          <rect x="5" y="6" width="1" height="1" fill="#780808" />
+        </svg>
+        <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute bottom-0 right-0 h-[46vmin] w-[46vmin] max-h-[50vh] max-w-[48vw]">
+          <rect x="8" y="13" width="8" height="3" fill="#360202" />
+          <rect x="11" y="10" width="5" height="3" fill="#360202" />
+          <rect x="13" y="6" width="3" height="4" fill="#540404" />
+          <rect x="9" y="11" width="2" height="2" fill="#540404" />
+          <rect x="2" y="14" width="6" height="2" fill="#540404" />
+          <rect x="11" y="9" width="2" height="1" fill="#780808" />
+          <rect x="8" y="10" width="2" height="1" fill="#780808" />
+          <rect x="8" y="8" width="1" height="1" fill="#9e1010" />
+          <rect x="5" y="12" width="2" height="1" fill="#780808" />
+          <rect x="4" y="11" width="1" height="1" fill="#bd1c1c" />
+          <rect x="15" y="3" width="1" height="3" fill="#780808" />
+          <rect x="13" y="4" width="1" height="1" fill="#9e1010" />
+          <rect x="10" y="6" width="1" height="1" fill="#780808" />
+        </svg>
+        {/* Top-edge hanging blocky pixel drips (square pixels on every aspect ratio) */}
+        <svg viewBox="0 0 24 8" shapeRendering="crispEdges" className="absolute top-0 left-1/2 w-[clamp(180px,38vw,460px)] -translate-x-1/2">
+          <rect x="3" y="0" width="2" height="2" fill="#540404" />
+          <rect x="3" y="2" width="1" height="3" fill="#780808" />
+          <rect x="3" y="6" width="1" height="1" fill="#bd1c1c" />
+          <rect x="11" y="0" width="2" height="1" fill="#360202" />
+          <rect x="12" y="1" width="1" height="2" fill="#780808" />
+          <rect x="18" y="0" width="2" height="2" fill="#540404" />
+          <rect x="19" y="2" width="1" height="4" fill="#780808" />
+          <rect x="19" y="7" width="1" height="1" fill="#9e1010" />
+        </svg>
+      </div>
 
       {/* Center Crosshair (hidden while scoping ADS; no center dot; turns red when aimed at an enemy; updated via refs for silky 60fps) */}
       <div

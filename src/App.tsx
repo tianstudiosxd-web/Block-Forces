@@ -35,6 +35,7 @@ import {
   syncGameAccount,
 } from './lib/gameAuth';
 import { multiplayerClient, type SocialStatePayload } from './lib/multiplayerClient';
+import { preloadWeaponAssets } from './lib/bedrockModel';
 import { soundEngine } from './lib/soundEngine';
 
 type Screen = 'intro' | 'login' | 'menu' | 'skirmish' | 'target_range' | 'duel';
@@ -213,14 +214,19 @@ export default function App() {
       }
       if (type === 'duel:matched') {
         const room = payload as DuelRoomSnapshot;
-        soundEngine.playAnvil();
+        const primary = accountRef.current?.loadout.primary;
+        if (primary) {
+          preloadWeaponAssets(primary);
+          soundEngine.preloadWeaponSounds(primary);
+        }
+        soundEngine.playMatchFoundExplosion();
         setMatchFound(true);
         setTimeout(() => {
           setMatchFound(false);
           setDuelSearching(false);
           setDuelRoom(room);
           setScreen('duel');
-        }, 1400);
+        }, 700);
         return;
       }
     });
@@ -491,18 +497,24 @@ export default function App() {
         return;
       }
 
+      const primary = accountRef.current?.loadout.primary;
+      if (primary) {
+        preloadWeaponAssets(primary);
+        soundEngine.preloadWeaponSounds(primary);
+      }
+
       // Mode vs bot (skirmish / target_range):
-      // Display brief lobby queue (00:01), play authentic Minecraft anvil sound, show MATCH FOUND overlay, then enter game!
+      // Preload assets during brief queue & MATCH FOUND flash so game entry is snappy and smooth
       if (botMatchTimerRef.current) clearTimeout(botMatchTimerRef.current);
       if (botEnterTimerRef.current) clearTimeout(botEnterTimerRef.current);
       botMatchTimerRef.current = setTimeout(() => {
-        soundEngine.playAnvil();
+        soundEngine.playMatchFoundExplosion();
         setMatchFound(true);
         botEnterTimerRef.current = setTimeout(() => {
           setMatchFound(false);
           setScreen(mode);
-        }, 1300);
-      }, 950);
+        }, 650);
+      }, 360);
     },
     [showNotice],
   );
