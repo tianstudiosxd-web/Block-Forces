@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Dices, User, X } from 'lucide-react';
+import { Dices, Mail, User, X } from 'lucide-react';
 import { createMinecraftEnvironment } from '../lib/environment';
 import {
   applyStudioEnvironment,
@@ -10,20 +10,35 @@ import {
   scheduleNextFrame,
 } from '../lib/blockForceScene';
 import { randomGuestName, sanitizePlayerName } from '../lib/blockForceStore';
+import { formatAuthError } from '../lib/firebase';
 import { soundEngine } from '../lib/soundEngine';
 
 interface BlockForceLoginProps {
   onCreateGuest: (name: string) => void;
-  onGoogleLogin: () => Promise<void> | void;
+  onEmailLogin: (email: string, password: string) => Promise<void>;
+  onEmailRegister: (email: string, password: string, name: string) => Promise<void>;
+  onPasswordReset: (email: string) => Promise<void>;
 }
 
-export function BlockForceLogin({ onCreateGuest, onGoogleLogin }: BlockForceLoginProps) {
+export function BlockForceLogin({
+  onCreateGuest,
+  onEmailLogin,
+  onEmailRegister,
+  onPasswordReset,
+}: BlockForceLoginProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [nameModalOpen, setNameModalOpen] = useState(false);
   const [playerName, setPlayerName] = useState(() => randomGuestName());
   const [errorMsg, setErrorMsg] = useState('');
-  const [googleBusy, setGoogleBusy] = useState(false);
-  const [googleError, setGoogleError] = useState('');
+
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [emailMode, setEmailMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [emailPlayerName, setEmailPlayerName] = useState(() => randomGuestName());
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
 
   useEffect(() => {
     const container = mountRef.current;
@@ -89,7 +104,11 @@ export function BlockForceLogin({ onCreateGuest, onGoogleLogin }: BlockForceLogi
       elapsed += dt;
 
       const angle = elapsed * 0.14;
-      camera.position.set(Math.cos(angle) * 26, 12.5 + Math.sin(elapsed * 0.3) * 1.1, Math.sin(angle) * 26);
+      camera.position.set(
+        Math.cos(angle) * 26,
+        12.5 + Math.sin(elapsed * 0.3) * 1.1,
+        Math.sin(angle) * 26,
+      );
       camera.lookAt(0, 2.2, 0);
 
       env.update(elapsed, camera, false);
@@ -128,21 +147,16 @@ export function BlockForceLogin({ onCreateGuest, onGoogleLogin }: BlockForceLogi
     setNameModalOpen(true);
   };
 
-  const handleGoogleSignIn = async () => {
+  const handleOpenEmail = () => {
     soundEngine.unlock();
     soundEngine.playClick();
-    setGoogleError('');
-    setGoogleBusy(true);
-    try {
-      await onGoogleLogin();
-    } catch {
-      setGoogleError('Google sign-in dibatalkan atau terblokir popup.');
-    } finally {
-      setGoogleBusy(false);
-    }
+    setAuthError('');
+    setAuthNotice('');
+    setEmailMode('login');
+    setEmailModalOpen(true);
   };
 
-  const handleConfirm = (e: React.FormEvent) => {
+  const handleConfirmGuest = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = sanitizePlayerName(playerName);
     if (cleaned.length < 2) {
@@ -151,6 +165,71 @@ export function BlockForceLogin({ onCreateGuest, onGoogleLogin }: BlockForceLogi
     }
     soundEngine.playClaim();
     onCreateGuest(cleaned);
+  };
+
+  const handleEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (authBusy) return;
+    setAuthError('');
+    setAuthNotice('');
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setAuthError('Masukkan alamat email yang valid.');
+      return;
+    }
+    if (password.length < 6) {
+      setAuthError('Password minimal 6 karakter.');
+      return;
+    }
+    if (emailMode === 'register') {
+      const cleanedName = sanitizePlayerName(emailPlayerName);
+      if (cleanedName.length < 2) {
+        setAuthError('Nama pemain minimal 2 karakter.');
+        return;
+      }
+      setAuthBusy(true);
+      try {
+        await onEmailRegister(trimmedEmail, password, cleanedName);
+        soundEngine.playClaim();
+      } catch (err) {
+        setAuthError(formatAuthError(err));
+      } finally {
+        setAuthBusy(false);
+      }
+      return;
+    }
+
+    setAuthBusy(true);
+    try {
+      await onEmailLogin(trimmedEmail, password);
+      soundEngine.playClaim();
+    } catch (err) {
+      setAuthError(formatAuthError(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleReset = async () => {
+    if (authBusy) return;
+    setAuthError('');
+    setAuthNotice('');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setAuthError('Masukkan alamat email dulu untuk reset password.');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      await onPasswordReset(trimmedEmail);
+      soundEngine.playClick();
+      setAuthNotice('Link reset password telah dikirim ke email Anda.');
+    } catch (err) {
+      setAuthError(formatAuthError(err));
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   return (
@@ -178,7 +257,7 @@ export function BlockForceLogin({ onCreateGuest, onGoogleLogin }: BlockForceLogi
               Sign In
             </h2>
             <p className="font-mc-ten mt-1 text-xs leading-snug text-[#c6cbd1]">
-              Guest or Google Cloud Sync for Mabar &amp; Duel
+              Guest or Email &amp; Password for Mabar &amp; Duel
             </p>
           </div>
 
@@ -196,21 +275,15 @@ export function BlockForceLogin({ onCreateGuest, onGoogleLogin }: BlockForceLogi
 
             <button
               type="button"
-              disabled={googleBusy}
-              onClick={() => void handleGoogleSignIn()}
-              className="ore-btn-stone flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 px-4 py-2 disabled:opacity-60"
+              onClick={handleOpenEmail}
+              className="ore-btn-stone flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 px-4 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
+              <Mail className="h-4 w-4 shrink-0" />
               <span className="font-mc-ten text-sm tracking-wider uppercase">
-                {googleBusy ? 'Connecting...' : 'Google Account Sync'}
+                Email &amp; Password
               </span>
             </button>
           </div>
-
-          {googleError && (
-            <p className="font-mc-ten mt-2.5 text-center text-[11px] text-[#ffb4a2]">
-              {googleError}
-            </p>
-          )}
 
           <div className="ore-inset mt-4 px-3 py-2 text-center">
             <p className="font-mc-ten text-[11px] leading-snug text-[#d0d5dc]">
@@ -220,7 +293,7 @@ export function BlockForceLogin({ onCreateGuest, onGoogleLogin }: BlockForceLogi
         </section>
       </div>
 
-      {/* Ore UI Pop-up Modal: Choose Player Name */}
+      {/* Ore UI Pop-up Modal: Choose Guest Player Name */}
       {nameModalOpen && (
         <div
           className="fixed inset-0 z-30 flex items-center justify-center bg-black/70 p-4"
@@ -229,7 +302,7 @@ export function BlockForceLogin({ onCreateGuest, onGoogleLogin }: BlockForceLogi
           aria-labelledby="bf-guest-title"
         >
           <form
-            onSubmit={handleConfirm}
+            onSubmit={handleConfirmGuest}
             className="ore-panel w-full max-w-[420px] p-4 sm:p-5"
           >
             <div className="mb-3 flex items-center justify-between gap-2 border-b-[3px] border-[#1e1e1f] pb-2.5">
@@ -305,15 +378,214 @@ export function BlockForceLogin({ onCreateGuest, onGoogleLogin }: BlockForceLogi
                   soundEngine.playClick();
                   setNameModalOpen(false);
                 }}
-                className="ore-btn-stone font-mc-ten min-h-[44px] flex-1 cursor-pointer px-4 py-2 text-base tracking-wider uppercase"
+                className="ore-btn-stone font-mc-ten min-h-[44px] flex-1 cursor-pointer px-4 py-2 text-sm tracking-wider uppercase"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="ore-btn-green font-mc-ten min-h-[44px] flex-1 cursor-pointer px-4 py-2 text-base tracking-wider uppercase"
+                className="ore-btn-green font-mc-ten min-h-[44px] flex-1 cursor-pointer px-4 py-2 text-sm tracking-wider uppercase"
               >
-                Confirm
+                Enter Game
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Ore UI Pop-up Modal: Email & Password Sign In / Register */}
+      {emailModalOpen && (
+        <div
+          className="fixed inset-0 z-30 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bf-email-title"
+        >
+          <form
+            onSubmit={(e) => void handleEmailSubmit(e)}
+            className="ore-panel w-full max-w-[420px] p-4 sm:p-5"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2 border-b-[3px] border-[#1e1e1f] pb-2.5">
+              <h3
+                id="bf-email-title"
+                className="font-mc-ten text-xl tracking-wide text-white [text-shadow:0_2px_0_#1e1e1f]"
+              >
+                Email Account
+              </h3>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => {
+                  soundEngine.playClick();
+                  setEmailModalOpen(false);
+                }}
+                className="ore-btn-stone flex h-9 w-9 cursor-pointer items-center justify-center"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-3 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  setEmailMode('login');
+                  setAuthError('');
+                  setAuthNotice('');
+                }}
+                className={`font-mc-ten min-h-[36px] cursor-pointer text-xs tracking-wider uppercase ${
+                  emailMode === 'login' ? 'ore-btn-green' : 'ore-btn-stone'
+                }`}
+              >
+                Masuk
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  setEmailMode('register');
+                  setAuthError('');
+                  setAuthNotice('');
+                }}
+                className={`font-mc-ten min-h-[36px] cursor-pointer text-xs tracking-wider uppercase ${
+                  emailMode === 'register' ? 'ore-btn-green' : 'ore-btn-stone'
+                }`}
+              >
+                Daftar Baru
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {emailMode === 'register' && (
+                <div>
+                  <label
+                    htmlFor="bf-email-name"
+                    className="font-mc-ten block text-xs tracking-wide text-[#e1e4e8]"
+                  >
+                    Nama Pemain
+                  </label>
+                  <div className="mt-1 flex items-stretch gap-2">
+                    <input
+                      id="bf-email-name"
+                      type="text"
+                      maxLength={18}
+                      value={emailPlayerName}
+                      onChange={(e) => {
+                        setEmailPlayerName(e.target.value);
+                        setAuthError('');
+                      }}
+                      placeholder="Masukkan nama"
+                      className="ore-inset font-mc-ten min-w-0 flex-1 px-3 py-2 text-sm text-white placeholder-[#7f848c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Randomize name"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        setEmailPlayerName(randomGuestName());
+                      }}
+                      className="ore-btn-stone flex w-10 shrink-0 cursor-pointer items-center justify-center"
+                    >
+                      <Dices className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="bf-email-input"
+                  className="font-mc-ten block text-xs tracking-wide text-[#e1e4e8]"
+                >
+                  Email
+                </label>
+                <input
+                  id="bf-email-input"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setAuthError('');
+                  }}
+                  placeholder="nama@email.com"
+                  className="ore-inset font-mc-ten mt-1 w-full px-3 py-2 text-sm text-white placeholder-[#7f848c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="bf-password-input"
+                  className="font-mc-ten block text-xs tracking-wide text-[#e1e4e8]"
+                >
+                  Password
+                </label>
+                <input
+                  id="bf-password-input"
+                  type="password"
+                  autoComplete={emailMode === 'register' ? 'new-password' : 'current-password'}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setAuthError('');
+                  }}
+                  placeholder="Minimal 6 karakter"
+                  className="ore-inset font-mc-ten mt-1 w-full px-3 py-2 text-sm text-white placeholder-[#7f848c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
+                />
+              </div>
+            </div>
+
+            {emailMode === 'login' && (
+              <div className="mt-2 flex justify-end">
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void handleReset()}
+                  className="font-mc-ten cursor-pointer text-[11px] text-[#8fe06a] hover:underline disabled:opacity-50"
+                >
+                  Lupa Password?
+                </button>
+              </div>
+            )}
+
+            {authError && (
+              <div className="ore-warning mt-2.5 p-2 text-center">
+                <p className="font-mc-ten text-[11px] leading-snug text-[#ffe39c]">
+                  {authError}
+                </p>
+              </div>
+            )}
+
+            {authNotice && (
+              <div className="ore-inset mt-2.5 p-2 text-center">
+                <p className="font-mc-ten text-[11px] leading-snug text-[#8fe06a]">
+                  {authNotice}
+                </p>
+              </div>
+            )}
+
+            <div className="mt-4 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  setEmailModalOpen(false);
+                }}
+                className="ore-btn-stone font-mc-ten min-h-[44px] flex-1 cursor-pointer px-4 py-2 text-sm tracking-wider uppercase"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="ore-btn-green font-mc-ten min-h-[44px] flex-1 cursor-pointer px-4 py-2 text-sm tracking-wider uppercase disabled:opacity-60"
+              >
+                {authBusy
+                  ? 'Memproses...'
+                  : emailMode === 'register'
+                    ? 'Daftar'
+                    : 'Masuk'}
               </button>
             </div>
           </form>

@@ -32,10 +32,14 @@ import {
 } from './lib/blockForceStore';
 import {
   auth,
+  formatAuthError,
+  registerWithEmail,
+  resendVerificationEmail,
   respondCloudFriendRequest,
   searchCloudPlayers,
   sendCloudFriendRequest,
-  signInWithGooglePopup,
+  sendResetPassword,
+  signInWithEmail,
   signOutFirebase,
   subscribeCloudFriends,
   subscribeIncomingCloudRequests,
@@ -93,7 +97,8 @@ export default function App() {
 
   // Hybrid Realtime (WebSocket) + Cloud (Firebase Auth/Firestore) social state
   const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
-  const [googleEmail, setGoogleEmail] = useState<string | null>(null);
+  const [authEmail, setAuthEmail] = useState<string | null>(null);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [team, setTeam] = useState<TeamLobbyState | null>(null);
   const [wsFriends, setWsFriends] = useState<PublicPlayerSummary[]>([]);
@@ -144,6 +149,7 @@ export default function App() {
 
   // Keep Firebase Auth state synced
   useEffect(() => {
+    if (!auth) return;
     let unsubFriends: (() => void) | null = null;
     let unsubReqs: (() => void) | null = null;
 
@@ -155,7 +161,8 @@ export default function App() {
 
       if (!user) {
         setFirebaseUid(null);
-        setGoogleEmail(null);
+        setAuthEmail(null);
+        setEmailVerified(false);
         setCloudFriends([]);
         setCloudIncoming([]);
         cloudProfileRef.current = null;
@@ -163,7 +170,8 @@ export default function App() {
       }
 
       setFirebaseUid(user.uid);
-      setGoogleEmail(user.email ?? user.displayName ?? 'Google Account');
+      setAuthEmail(user.email ?? user.displayName ?? 'Email Account');
+      setEmailVerified(Boolean(user.emailVerified));
 
       if (user.emailVerified) {
         unsubFriends = subscribeCloudFriends(user.uid, (list) => {
@@ -202,7 +210,7 @@ export default function App() {
     if (multiplayerClient.connected) {
       multiplayerClient.updateProfile(account, firebaseUid);
     }
-    if (firebaseUid && auth.currentUser?.emailVerified) {
+    if (firebaseUid && auth?.currentUser?.emailVerified) {
       const t = setTimeout(() => {
         void syncCloudAccount(account, teamRef.current?.teamCode ?? 'BF-0000')
           .then((prof) => {
@@ -359,27 +367,64 @@ export default function App() {
     setScreen('menu');
   }, []);
 
-  const handleGoogleLogin = useCallback(async () => {
-    const cred = await signInWithGooglePopup();
-    const user = cred.user;
-    let acc = accountRef.current ?? loadAccount();
-    if (!acc) {
-      const displayName = sanitizePlayerName(user.displayName || user.email?.split('@')[0] || 'Operator');
-      acc = createGuestAccount(displayName);
-      setAccount(acc);
-    }
-    setFirebaseUid(user.uid);
-    setGoogleEmail(user.email ?? user.displayName ?? 'Google Account');
-    if (user.emailVerified) {
-      try {
-        const prof = await syncCloudAccount(acc, teamRef.current?.teamCode ?? 'BF-0000');
-        if (prof) cloudProfileRef.current = prof;
-        showNotice('Cloud Sync Google aktif.');
-      } catch {
-        showNotice('Terhubung Google, namun gagal menyinkronkan profil cloud.');
+  const finishEmailAuth = useCallback(
+    async (
+      user: { uid: string; email: string | null; displayName: string | null; emailVerified: boolean },
+      preferredName?: string,
+      isRegister = false,
+    ) => {
+      let acc = accountRef.current ?? loadAccount();
+      if (!acc) {
+        const displayName = sanitizePlayerName(
+          preferredName || user.displayName || user.email?.split('@')[0] || 'Operator',
+        );
+        acc = createGuestAccount(displayName);
+        setAccount(acc);
       }
-    }
-    setScreen('menu');
+      setFirebaseUid(user.uid);
+      setAuthEmail(user.email ?? user.displayName ?? 'Email Account');
+      setEmailVerified(Boolean(user.emailVerified));
+      if (user.emailVerified) {
+        try {
+          const prof = await syncCloudAccount(acc, teamRef.current?.teamCode ?? 'BF-0000');
+          if (prof) cloudProfileRef.current = prof;
+          showNotice('Cloud Sync email aktif.');
+        } catch {
+          showNotice('Terhubung email, namun gagal menyinkronkan profil cloud.');
+        }
+      } else if (isRegister) {
+        showNotice('Akun dibuat! Cek inbox email untuk verifikasi agar Cloud Sync aktif.');
+      } else {
+        showNotice('Masuk berhasil. Verifikasi email untuk mengaktifkan Cloud Sync.');
+      }
+      setScreen('menu');
+    },
+    [showNotice],
+  );
+
+  const handleEmailLogin = useCallback(
+    async (email: string, password: string) => {
+      const cred = await signInWithEmail(email, password);
+      await finishEmailAuth(cred.user);
+    },
+    [finishEmailAuth],
+  );
+
+  const handleEmailRegister = useCallback(
+    async (email: string, password: string, name: string) => {
+      const cred = await registerWithEmail(email, password, name);
+      await finishEmailAuth(cred.user, name, true);
+    },
+    [finishEmailAuth],
+  );
+
+  const handlePasswordReset = useCallback(async (email: string) => {
+    await sendResetPassword(email);
+  }, []);
+
+  const handleResendVerification = useCallback(async () => {
+    await resendVerificationEmail();
+    showNotice('Link verifikasi telah dikirim ulang ke email Anda.');
   }, [showNotice]);
 
   const updateAccount = useCallback((updater: (prev: PlayerAccount) => PlayerAccount) => {
@@ -489,7 +534,7 @@ export default function App() {
         return;
       }
       multiplayerClient.searchPlayers(trimmed);
-      if (auth.currentUser) {
+      if (auth?.currentUser) {
         void searchCloudPlayers(trimmed)
           .then((list) => {
             setCloudSearchResults(list.map(toSummaryFromCloud));
@@ -505,7 +550,7 @@ export default function App() {
   const handleSendFriendRequest = useCallback(
     (target: PublicPlayerSummary) => {
       multiplayerClient.sendFriendRequest(target.idNumber);
-      if (target.uid && cloudProfileRef.current && auth.currentUser?.emailVerified) {
+      if (target.uid && cloudProfileRef.current && auth?.currentUser?.emailVerified) {
         const toCloud: CloudPlayerProfile = {
           uid: target.uid,
           idNumber: target.idNumber,
@@ -541,7 +586,7 @@ export default function App() {
       const cloudMatch = cloudIncoming.find(
         (cr) => cr.id === req.id || cr.fromIdNumber === req.fromIdNumber,
       );
-      if (cloudMatch && cloudProfileRef.current && auth.currentUser?.emailVerified) {
+      if (cloudMatch && cloudProfileRef.current && auth?.currentUser?.emailVerified) {
         void respondCloudFriendRequest(cloudMatch, cloudProfileRef.current, accept).catch(() => {
           // Handled inside firebase helper
         });
@@ -651,7 +696,9 @@ export default function App() {
       ) : screen === 'login' || !account ? (
         <BlockForceLogin
           onCreateGuest={handleCreateGuest}
-          onGoogleLogin={handleGoogleLogin}
+          onEmailLogin={handleEmailLogin}
+          onEmailRegister={handleEmailRegister}
+          onPasswordReset={handlePasswordReset}
         />
       ) : screen === 'menu' ? (
         <>
@@ -669,8 +716,23 @@ export default function App() {
             onReplayIntro={() => setScreen('intro')}
             onResetAccount={handleResetAccount}
             wsConnected={wsConnected}
-            googleEmail={googleEmail}
-            onGoogleSync={() => void handleGoogleLogin()}
+            authEmail={authEmail}
+            emailVerified={emailVerified}
+            onEmailLogin={async (email, password) => {
+              try {
+                await handleEmailLogin(email, password);
+              } catch (err) {
+                throw new Error(formatAuthError(err));
+              }
+            }}
+            onEmailRegister={async (email, password, name) => {
+              try {
+                await handleEmailRegister(email, password, name);
+              } catch (err) {
+                throw new Error(formatAuthError(err));
+              }
+            }}
+            onResendVerification={handleResendVerification}
             team={team}
             friends={mergedFriends}
             incomingRequests={mergedIncoming}

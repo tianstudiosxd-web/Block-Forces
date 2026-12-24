@@ -29,8 +29,11 @@ interface FriendsDrawerProps {
   onToggleOpen: () => void;
   account: PlayerAccount;
   wsConnected: boolean;
-  googleEmail: string | null;
-  onGoogleSync: () => void;
+  authEmail: string | null;
+  emailVerified: boolean;
+  onEmailLogin: (email: string, password: string) => Promise<void>;
+  onEmailRegister: (email: string, password: string, name: string) => Promise<void>;
+  onResendVerification: () => Promise<void>;
   team: TeamLobbyState | null;
   friends: PublicPlayerSummary[];
   incomingRequests: FriendRequestItem[];
@@ -52,8 +55,11 @@ export function FriendsDrawer({
   onToggleOpen,
   account,
   wsConnected,
-  googleEmail,
-  onGoogleSync,
+  authEmail,
+  emailVerified,
+  onEmailLogin,
+  onEmailRegister,
+  onResendVerification,
   team,
   friends,
   incomingRequests,
@@ -73,6 +79,12 @@ export function FriendsDrawer({
   const [searchInput, setSearchInput] = useState('');
   const [teamCodeInput, setTeamCodeInput] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [syncFormOpen, setSyncFormOpen] = useState(false);
+  const [syncMode, setSyncMode] = useState<'login' | 'register'>('login');
+  const [syncEmail, setSyncEmail] = useState('');
+  const [syncPassword, setSyncPassword] = useState('');
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncMsg, setSyncMsg] = useState('');
 
   const myTeamCode = team?.teamCode ?? 'BF-...';
   const members = team?.members ?? [];
@@ -525,30 +537,133 @@ export function FriendsDrawer({
                   )}
                 </div>
 
-                {/* Optional Google Account Cloud Sync bar */}
-                <div className="ore-inset p-2.5">
+                {/* Optional Email & Password Cloud Sync bar */}
+                <div className="ore-inset space-y-2 p-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="font-mc-ten text-[10px] text-[#cfd4dc] uppercase">
                         Cloud Sync
                       </div>
                       <div className="font-mc-ten truncate text-[10px] text-[#9ea4ab]">
-                        {googleEmail ?? 'Belum terhubung Google'}
+                        {authEmail
+                          ? `${authEmail}${emailVerified ? '' : ' (belum verifikasi)'}`
+                          : 'Belum terhubung Email'}
                       </div>
                     </div>
-                    {!googleEmail && (
+                    {!authEmail ? (
                       <button
                         type="button"
                         onClick={() => {
                           soundEngine.playClick();
-                          onGoogleSync();
+                          setSyncMsg('');
+                          setSyncFormOpen((prev) => !prev);
                         }}
                         className="ore-btn-stone font-mc-ten shrink-0 cursor-pointer px-2.5 py-1 text-[10px] uppercase"
                       >
-                        Sync Google
+                        {syncFormOpen ? 'Tutup' : 'Sync Email'}
                       </button>
-                    )}
+                    ) : !emailVerified ? (
+                      <button
+                        type="button"
+                        disabled={syncBusy}
+                        onClick={() => {
+                          soundEngine.playClick();
+                          setSyncBusy(true);
+                          setSyncMsg('');
+                          void onResendVerification()
+                            .then(() => setSyncMsg('Email verifikasi terkirim.'))
+                            .catch(() => setSyncMsg('Gagal kirim verifikasi.'))
+                            .finally(() => setSyncBusy(false));
+                        }}
+                        className="ore-btn-stone font-mc-ten shrink-0 cursor-pointer px-2 py-1 text-[10px] uppercase disabled:opacity-60"
+                      >
+                        Verifikasi
+                      </button>
+                    ) : null}
                   </div>
+
+                  {!authEmail && syncFormOpen && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (syncBusy) return;
+                        setSyncMsg('');
+                        setSyncBusy(true);
+                        const action =
+                          syncMode === 'register'
+                            ? onEmailRegister(syncEmail, syncPassword, account.name)
+                            : onEmailLogin(syncEmail, syncPassword);
+                        void action
+                          .then(() => {
+                            setSyncFormOpen(false);
+                            setSyncEmail('');
+                            setSyncPassword('');
+                          })
+                          .catch((err: unknown) => {
+                            setSyncMsg(
+                              err instanceof Error ? err.message : 'Gagal sinkronisasi email.',
+                            );
+                          })
+                          .finally(() => setSyncBusy(false));
+                      }}
+                      className="space-y-1.5 border-t border-[#1e1e1f] pt-2"
+                    >
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setSyncMode('login')}
+                          className={`font-mc-ten min-h-[28px] cursor-pointer text-[10px] uppercase ${
+                            syncMode === 'login' ? 'ore-btn-green' : 'ore-btn-stone'
+                          }`}
+                        >
+                          Masuk
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSyncMode('register')}
+                          className={`font-mc-ten min-h-[28px] cursor-pointer text-[10px] uppercase ${
+                            syncMode === 'register' ? 'ore-btn-green' : 'ore-btn-stone'
+                          }`}
+                        >
+                          Daftar
+                        </button>
+                      </div>
+                      <input
+                        type="email"
+                        required
+                        value={syncEmail}
+                        onChange={(e) => setSyncEmail(e.target.value)}
+                        placeholder="Email..."
+                        className="ore-inset font-mc-ten w-full px-2 py-1.5 text-[11px] text-white placeholder-[#7f848c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={syncPassword}
+                        onChange={(e) => setSyncPassword(e.target.value)}
+                        placeholder="Password (min 6)"
+                        className="ore-inset font-mc-ten w-full px-2 py-1.5 text-[11px] text-white placeholder-[#7f848c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={syncBusy}
+                        className="ore-btn-green font-mc-ten min-h-[32px] w-full cursor-pointer text-[10px] uppercase disabled:opacity-60"
+                      >
+                        {syncBusy
+                          ? 'Memproses...'
+                          : syncMode === 'register'
+                            ? 'Daftar & Hubungkan'
+                            : 'Masuk & Hubungkan'}
+                      </button>
+                    </form>
+                  )}
+
+                  {syncMsg && (
+                    <p className="font-mc-ten text-[10px] leading-snug text-[#ffe39c]">
+                      {syncMsg}
+                    </p>
+                  )}
                 </div>
               </div>
             )}

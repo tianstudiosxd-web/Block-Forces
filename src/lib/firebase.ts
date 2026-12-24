@@ -1,5 +1,17 @@
-import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth, signInWithPopup, signOut } from 'firebase/auth';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  createUserWithEmailAndPassword,
+  getAuth,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  setPersistence,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+  type Auth,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -8,6 +20,7 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
   onSnapshot,
   query,
@@ -16,16 +29,130 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
 import type { PlayerAccount, PrimaryWeaponId } from '../types/blockForce';
 import { generatePlayerId, sanitizePlayerName } from './blockForceStore';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
+interface RawFirebaseConfig {
+  projectId?: string;
+  appId?: string;
+  apiKey?: string;
+  authDomain?: string;
+  firestoreDatabaseId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  measurementId?: string;
+}
+
+// Optional JSON import via Vite glob so Vercel builds succeed even when
+// firebase-applet-config.json is omitted and VITE_FIREBASE_* env vars are used instead.
+const localConfigModules = import.meta.glob<RawFirebaseConfig>(
+  '../../firebase-applet-config.json',
+  { eager: true, import: 'default' },
+);
+const localConfig: RawFirebaseConfig =
+  localConfigModules['../../firebase-applet-config.json'] ?? {};
+
+function pickEnv(val: unknown, test: (s: string) => boolean): string {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  return trimmed && test(trimmed) ? trimmed : '';
+}
+
+const isValidApiKey = (s: string) => /^AIza[0-9A-Za-z_-]{25,}$/.test(s);
+const isValidDomain = (s: string) => s.includes('.') && /^[a-zA-Z0-9.-]+$/.test(s);
+const isValidProjectId = (s: string) => /^[a-z][a-z0-9-]{4,62}$/.test(s);
+const isValidAppId = (s: string) => /^[0-9]+:[0-9]+:web:[a-zA-Z0-9]+$/.test(s);
+const isValidSenderId = (s: string) => /^[0-9]{6,20}$/.test(s);
+const isValidMeasurementId = (s: string) => /^G-[A-Z0-9]+$/i.test(s);
+const isValidDatabaseId = (s: string) =>
+  s === '(default)' || (/^[a-z][a-z0-9-]{3,62}$/.test(s) && s.includes('-'));
+
+// Prefer firebase-applet-config.json when present; fall back to format-validated
+// VITE_FIREBASE_* env vars for Vercel deployments without the JSON file.
+const resolvedConfig: RawFirebaseConfig = {
+  apiKey:
+    (localConfig.apiKey && isValidApiKey(localConfig.apiKey) ? localConfig.apiKey : '') ||
+    pickEnv(import.meta.env.VITE_FIREBASE_API_KEY, isValidApiKey),
+  authDomain:
+    (localConfig.authDomain && isValidDomain(localConfig.authDomain)
+      ? localConfig.authDomain
+      : '') || pickEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN, isValidDomain),
+  projectId:
+    (localConfig.projectId && isValidProjectId(localConfig.projectId)
+      ? localConfig.projectId
+      : '') || pickEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID, isValidProjectId),
+  storageBucket:
+    (localConfig.storageBucket && isValidDomain(localConfig.storageBucket)
+      ? localConfig.storageBucket
+      : '') || pickEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET, isValidDomain),
+  messagingSenderId:
+    (localConfig.messagingSenderId && isValidSenderId(localConfig.messagingSenderId)
+      ? localConfig.messagingSenderId
+      : '') ||
+    pickEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID, isValidSenderId),
+  appId:
+    (localConfig.appId && isValidAppId(localConfig.appId) ? localConfig.appId : '') ||
+    pickEnv(import.meta.env.VITE_FIREBASE_APP_ID, isValidAppId),
+  measurementId:
+    (localConfig.measurementId && isValidMeasurementId(localConfig.measurementId)
+      ? localConfig.measurementId
+      : '') ||
+    pickEnv(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID, isValidMeasurementId),
+  firestoreDatabaseId:
+    (localConfig.firestoreDatabaseId &&
+    isValidDatabaseId(localConfig.firestoreDatabaseId)
+      ? localConfig.firestoreDatabaseId
+      : '') || pickEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID, isValidDatabaseId),
+};
+
+const hasRequiredFirebaseConfig = Boolean(
+  resolvedConfig.apiKey && resolvedConfig.projectId && resolvedConfig.appId,
+);
+
+let app: FirebaseApp | null = null;
+let dbInstance: Firestore | null = null;
+let authInstance: Auth | null = null;
+
+if (hasRequiredFirebaseConfig) {
+  try {
+    app = initializeApp({
+      apiKey: resolvedConfig.apiKey,
+      authDomain: resolvedConfig.authDomain || undefined,
+      projectId: resolvedConfig.projectId,
+      storageBucket: resolvedConfig.storageBucket || undefined,
+      messagingSenderId: resolvedConfig.messagingSenderId || undefined,
+      appId: resolvedConfig.appId,
+      measurementId: resolvedConfig.measurementId || undefined,
+    });
+    const dbId = resolvedConfig.firestoreDatabaseId?.trim();
+    const firestoreSettings = { experimentalAutoDetectLongPolling: true };
+    try {
+      dbInstance = dbId
+        ? initializeFirestore(app, firestoreSettings, dbId)
+        : initializeFirestore(app, firestoreSettings);
+    } catch {
+      dbInstance = dbId ? getFirestore(app, dbId) : getFirestore(app);
+    }
+    authInstance = getAuth(app);
+    void setPersistence(authInstance, browserLocalPersistence).catch(() => {
+      if (authInstance) {
+        void setPersistence(authInstance, browserSessionPersistence).catch(() => {});
+      }
+    });
+  } catch (err) {
+    console.warn('Firebase initialization skipped:', err);
+    app = null;
+    dbInstance = null;
+    authInstance = null;
+  }
+}
+
+export const firebaseEnabled = Boolean(app && dbInstance && authInstance);
+export const db: Firestore | null = dbInstance;
+export const auth: Auth | null = authInstance;
 
 export enum OperationType {
   CREATE = 'create',
@@ -61,13 +188,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid ?? null,
-      email: auth.currentUser?.email ?? null,
-      emailVerified: auth.currentUser?.emailVerified ?? null,
-      isAnonymous: auth.currentUser?.isAnonymous ?? null,
-      tenantId: auth.currentUser?.tenantId ?? null,
+      userId: auth?.currentUser?.uid ?? null,
+      email: auth?.currentUser?.email ?? null,
+      emailVerified: auth?.currentUser?.emailVerified ?? null,
+      isAnonymous: auth?.currentUser?.isAnonymous ?? null,
+      tenantId: auth?.currentUser?.tenantId ?? null,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        auth?.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) ?? [],
@@ -81,13 +208,26 @@ export function handleFirestoreError(
 
 let connectionTested = false;
 export async function testConnection(): Promise<void> {
-  if (connectionTested) return;
+  if (connectionTested || !db) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   connectionTested = true;
+  const activeDb = db;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(activeDb, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      // Allow Firestore auto-detected long polling to establish in proxied iframes/browsers.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      try {
+        await getDocFromServer(doc(activeDb, 'test', 'connection'));
+      } catch (retryError) {
+        if (
+          retryError instanceof Error &&
+          retryError.message.includes('the client is offline')
+        ) {
+          console.warn('Firestore connection is temporarily offline; requests will retry.');
+        }
+      }
     }
   }
 }
@@ -140,11 +280,114 @@ export interface CloudFriendRequest {
   status: 'pending' | 'accepted' | 'declined';
 }
 
-export async function signInWithGooglePopup() {
-  return signInWithPopup(auth, googleProvider);
+export function formatAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const tag = code ? ` (${code})` : '';
+
+  if (
+    code === 'auth/api-key-not-valid' ||
+    msg.includes('api-key-not-valid') ||
+    code === 'auth/invalid-api-key'
+  ) {
+    return `Konfigurasi API key Firebase tidak valid${tag}.`;
+  }
+  if (
+    code === 'auth/operation-not-allowed' ||
+    code === 'auth/admin-restricted-operation' ||
+    msg.includes('operation-not-allowed')
+  ) {
+    return 'Metode Email/Password belum diaktifkan di Firebase Console.';
+  }
+  if (code === 'auth/invalid-email' || code === 'auth/missing-email' || msg.includes('invalid-email')) {
+    return 'Format alamat email tidak valid.';
+  }
+  if (code === 'auth/email-already-in-use' || msg.includes('email-already-in-use')) {
+    return 'Email sudah terdaftar. Silakan pindah ke tab Masuk.';
+  }
+  if (
+    code === 'auth/weak-password' ||
+    code === 'auth/missing-password' ||
+    code === 'auth/password-does-not-meet-requirements' ||
+    msg.includes('weak-password')
+  ) {
+    return 'Password belum memenuhi syarat keamanan (minimal 6 karakter).';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found' ||
+    msg.includes('invalid-credential')
+  ) {
+    return 'Email atau password salah.';
+  }
+  if (code === 'auth/user-disabled') {
+    return 'Akun email ini telah dinonaktifkan.';
+  }
+  if (code === 'auth/too-many-requests' || msg.includes('too-many-requests')) {
+    return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
+  }
+  if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+    return 'Koneksi jaringan gagal. Periksa internet Anda lalu coba lagi.';
+  }
+  if (code === 'auth/web-storage-unsupported') {
+    return 'Browser memblokir penyimpanan sesi. Izinkan cookie/storage lalu coba lagi.';
+  }
+  if (msg.includes('belum dikonfigurasi')) {
+    return msg;
+  }
+  return `Autentikasi email gagal${tag}. Periksa data lalu coba lagi.`;
+}
+
+export async function signInWithEmail(email: string, password: string) {
+  if (!auth) {
+    throw new Error('Firebase belum dikonfigurasi pada deployment ini.');
+  }
+  return signInWithEmailAndPassword(auth, email.trim(), password);
+}
+
+export async function registerWithEmail(
+  email: string,
+  password: string,
+  displayName: string,
+) {
+  if (!auth) {
+    throw new Error('Firebase belum dikonfigurasi pada deployment ini.');
+  }
+  const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  const cleanName = sanitizePlayerName(displayName) || 'Operator';
+  try {
+    await updateProfile(cred.user, { displayName: cleanName });
+  } catch {
+    // Profile name update is optional
+  }
+  try {
+    await sendEmailVerification(cred.user);
+  } catch {
+    // Verification email can be resent later from the Friends menu
+  }
+  return cred;
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  if (!auth?.currentUser) {
+    throw new Error('Belum ada akun email yang masuk.');
+  }
+  await sendEmailVerification(auth.currentUser);
+}
+
+export async function sendResetPassword(email: string): Promise<void> {
+  if (!auth) {
+    throw new Error('Firebase belum dikonfigurasi pada deployment ini.');
+  }
+  await sendPasswordResetEmail(auth, email.trim());
 }
 
 export async function signOutFirebase() {
+  if (!auth) return;
   return signOut(auth);
 }
 
@@ -152,8 +395,8 @@ export async function syncCloudAccount(
   account: PlayerAccount,
   teamCode: string,
 ): Promise<CloudPlayerProfile | null> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) return null;
+  const user = auth?.currentUser;
+  if (!db || !user || !user.emailVerified) return null;
 
   const playerPath = `players/${user.uid}`;
   const privatePath = `playersPrivate/${user.uid}`;
@@ -216,8 +459,8 @@ export async function syncCloudAccount(
 }
 
 export async function searchCloudPlayers(rawQuery: string): Promise<CloudPlayerProfile[]> {
-  const user = auth.currentUser;
-  if (!user) return [];
+  const user = auth?.currentUser;
+  if (!db || !user) return [];
   const trimmed = rawQuery.trim();
   if (!trimmed) return [];
 
@@ -268,8 +511,8 @@ export async function sendCloudFriendRequest(
   fromProfile: CloudPlayerProfile,
   toProfile: CloudPlayerProfile,
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified || fromProfile.uid !== user.uid) return;
+  const user = auth?.currentUser;
+  if (!db || !user || !user.emailVerified || fromProfile.uid !== user.uid) return;
   const reqId = `${fromProfile.uid}_${toProfile.uid}`;
   const path = `friendRequests/${reqId}`;
   try {
@@ -307,8 +550,8 @@ export async function respondCloudFriendRequest(
   myProfile: CloudPlayerProfile,
   accept: boolean,
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified || req.toUid !== user.uid) return;
+  const user = auth?.currentUser;
+  if (!db || !user || !user.emailVerified || req.toUid !== user.uid) return;
   const path = `friendRequests/${req.id}`;
   try {
     const reqRef = doc(db, 'friendRequests', req.id);
@@ -357,6 +600,7 @@ export function subscribeCloudFriends(
   uid: string,
   onUpdate: (friends: CloudFriendLink[]) => void,
 ): Unsubscribe {
+  if (!db) return () => {};
   const path = `players/${uid}/friends`;
   const q = query(collection(db, 'players', uid, 'friends'), limit(50));
   return onSnapshot(
@@ -376,6 +620,7 @@ export function subscribeIncomingCloudRequests(
   uid: string,
   onUpdate: (requests: CloudFriendRequest[]) => void,
 ): Unsubscribe {
+  if (!db) return () => {};
   const path = 'friendRequests';
   const q = query(
     collection(db, path),
