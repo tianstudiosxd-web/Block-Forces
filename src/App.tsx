@@ -75,6 +75,8 @@ export default function App() {
   teamRef.current = team;
   const botMatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const botEnterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const duelEnterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLobbyCodeRef = useRef<string | null>(null);
 
   const showNotice = useCallback((message: string) => {
     setSocialNotice(message);
@@ -100,6 +102,39 @@ export default function App() {
     }
   }, [account]);
 
+  // Capture shareable ?lobby=BF-XXXX query parameter once on boot
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      const code = url.searchParams.get('lobby')?.trim();
+      if (code) {
+        pendingLobbyCodeRef.current = code;
+        url.searchParams.delete('lobby');
+        const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch {
+      // Ignore invalid URL environments
+    }
+  }, []);
+
+  // Auto-join pending lobby invite link once connected inside menu
+  useEffect(() => {
+    if (!wsConnected || !account || screen !== 'menu') return;
+    const code = pendingLobbyCodeRef.current;
+    if (!code) return;
+    pendingLobbyCodeRef.current = null;
+    multiplayerClient.joinTeamCode(code);
+    showNotice(`Joining lobby ${code}...`);
+  }, [wsConnected, account, screen, showNotice]);
+
+  // Sync authoritative duel room snapshot immediately when duel arena mounts
+  useEffect(() => {
+    if (screen === 'duel' && wsConnected) {
+      multiplayerClient.requestDuelSync();
+    }
+  }, [screen, wsConnected]);
+
   // Hydrate server session on boot (via HttpOnly cookie) if present
   useEffect(() => {
     let active = true;
@@ -114,6 +149,7 @@ export default function App() {
       active = false;
       if (botMatchTimerRef.current) clearTimeout(botMatchTimerRef.current);
       if (botEnterTimerRef.current) clearTimeout(botEnterTimerRef.current);
+      if (duelEnterTimerRef.current) clearTimeout(duelEnterTimerRef.current);
     };
   }, []);
 
@@ -221,7 +257,9 @@ export default function App() {
         }
         soundEngine.playMatchFoundExplosion();
         setMatchFound(true);
-        setTimeout(() => {
+        if (duelEnterTimerRef.current) clearTimeout(duelEnterTimerRef.current);
+        duelEnterTimerRef.current = setTimeout(() => {
+          duelEnterTimerRef.current = null;
           setMatchFound(false);
           setDuelSearching(false);
           setDuelRoom(room);
@@ -243,6 +281,7 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      if (duelEnterTimerRef.current) clearTimeout(duelEnterTimerRef.current);
       multiplayerClient.disconnect();
     };
   }, []);
@@ -450,16 +489,26 @@ export default function App() {
       if (alert.kind === 'friend_request') {
         handleRespondRequest(alert.data, true);
       } else {
-        handleJoinTeamCode(alert.data.teamCode);
+        const ok = multiplayerClient.respondLobbyInvite(
+          alert.data.id,
+          true,
+          alert.data.teamCode,
+        );
+        if (!ok) {
+          multiplayerClient.reconnectNow();
+          showNotice('Not connected to multiplayer server yet. Reconnecting...');
+        }
       }
     },
-    [handleJoinTeamCode, handleRespondRequest],
+    [handleRespondRequest, showNotice],
   );
 
   const handlePopupDecline = useCallback(
     (alert: PopupAlert) => {
       if (alert.kind === 'friend_request') {
         handleRespondRequest(alert.data, false);
+      } else {
+        multiplayerClient.respondLobbyInvite(alert.data.id, false, alert.data.teamCode);
       }
     },
     [handleRespondRequest],
@@ -523,6 +572,7 @@ export default function App() {
     multiplayerClient.cancelDuelQueue();
     if (botMatchTimerRef.current) clearTimeout(botMatchTimerRef.current);
     if (botEnterTimerRef.current) clearTimeout(botEnterTimerRef.current);
+    if (duelEnterTimerRef.current) clearTimeout(duelEnterTimerRef.current);
     setDuelSearching(false);
     setMatchFound(false);
   }, []);

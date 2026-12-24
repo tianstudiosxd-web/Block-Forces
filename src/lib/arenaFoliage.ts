@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import type { ArenaCollider } from './blockForceScene';
+import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
 
 export interface ArenaNatureBuild {
   group: THREE.Group;
   colliders: ArenaCollider[];
-  update: (timeSec: number) => void;
+  update: (timeSec: number, playerFootPos?: THREE.Vector3) => void;
   dispose: () => void;
 }
 
@@ -175,24 +176,40 @@ export function createArenaNatureLayer(options: {
   const mats: THREE.Material[] = [];
   const texs: THREE.Texture[] = [];
 
-  const windUniforms = {
+  const TRAIL_COUNT = 6;
+  const trailPositions: THREE.Vector3[] = [];
+  for (let i = 0; i < TRAIL_COUNT; i++) {
+    trailPositions.push(new THREE.Vector3(0, 999, 0));
+  }
+  const trailStrengths: number[] = [1.0, 0.84, 0.66, 0.48, 0.30, 0.16];
+
+  const grassUniforms = {
     uWindTime: { value: 0 },
+    uPlayerVel: { value: new THREE.Vector2(0, 0) },
+    uTrailPos: { value: trailPositions },
+    uTrailStrength: { value: trailStrengths },
   };
 
   const shortGrassTex = createGrassTuftTexture(false, maxAnisotropy);
   const tallGrassTex = createGrassTuftTexture(true, maxAnisotropy);
   texs.push(shortGrassTex, tallGrassTex);
 
-  const applyGrassWindShader = (mat: THREE.MeshLambertMaterial, swayAmp: number) => {
-    mat.customProgramCacheKey = () => `bf-grass-wind-${swayAmp.toFixed(2)}`;
+  const applyGrassWindShader = (mat: THREE.MeshLambertMaterial, swayAmp: number, bendMax: number) => {
+    mat.customProgramCacheKey = () => `bf-grass-wind-phys-${swayAmp.toFixed(2)}-${bendMax.toFixed(2)}`;
     mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uWindTime = windUniforms.uWindTime;
+      shader.uniforms.uWindTime = grassUniforms.uWindTime;
+      shader.uniforms.uPlayerVel = grassUniforms.uPlayerVel;
+      shader.uniforms.uTrailPos = grassUniforms.uTrailPos;
+      shader.uniforms.uTrailStrength = grassUniforms.uTrailStrength;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           /* glsl */ `
             #include <common>
             uniform float uWindTime;
+            uniform vec2 uPlayerVel;
+            uniform vec3 uTrailPos[${TRAIL_COUNT}];
+            uniform float uTrailStrength[${TRAIL_COUNT}];
             attribute float aHeightNorm;
           `,
         )
@@ -201,18 +218,68 @@ export function createArenaNatureLayer(options: {
           /* glsl */ `
             #include <begin_vertex>
             vec2 wp = vec2(0.0);
+            vec3 c0 = vec3(1.0, 0.0, 0.0);
+            vec3 c1 = vec3(0.0, 1.0, 0.0);
+            vec3 c2 = vec3(0.0, 0.0, 1.0);
             #ifdef USE_INSTANCING
-              wp = instanceMatrix[2].xz;
+              c0 = instanceMatrix[0].xyz;
+              c1 = instanceMatrix[1].xyz;
+              c2 = instanceMatrix[2].xyz;
+              wp = instanceMatrix[3].xz;
             #endif
-            float gustA = sin(dot(wp, vec2(0.32, 0.24)) - uWindTime * 2.1);
-            float gustB = sin(dot(wp, vec2(-0.18, 0.37)) - uWindTime * 3.3 + 1.4);
-            float microFlutter = sin(uWindTime * 5.6 + wp.x * 1.9 + wp.z * 1.5);
-            float flex = pow(clamp(aHeightNorm, 0.0, 1.0), 1.65);
-            float pushX = (gustA * 0.62 + gustB * 0.32 + microFlutter * 0.14) * ${swayAmp.toFixed(4)} * flex;
-            float pushZ = (gustA * 0.38 - gustB * 0.26) * ${(swayAmp * 0.72).toFixed(4)} * flex;
-            transformed.x += pushX;
-            transformed.z += pushZ;
-            transformed.y -= (pushX * pushX + pushZ * pushZ) * 0.42;
+
+            float hClamped = clamp(aHeightNorm, 0.0, 1.0);
+            float flex = hClamped > 0.0 ? pow(hClamped, 1.55) : 0.0;
+
+            // Uniform world-space meadow breeze
+            float gustA = sin(dot(wp, vec2(0.32, 0.24)) - uWindTime * 2.0);
+            float gustB = sin(dot(wp, vec2(-0.18, 0.37)) - uWindTime * 3.1 + 1.4);
+            float microFlutter = sin(uWindTime * 5.2 + wp.x * 1.9 + wp.y * 1.5);
+            vec2 windXZ = vec2(
+              gustA * 0.60 + gustB * 0.30 + microFlutter * 0.14,
+              gustA * 0.36 - gustB * 0.24
+            ) * ${swayAmp.toFixed(4)} * flex;
+
+            // Smooth radial player trample + lagged footstep trail recovery
+            vec2 pushXZ = vec2(0.0);
+            float maxBend = 0.0;
+            float grassRadius = 1.25;
+            for (int i = 0; i < ${TRAIL_COUNT}; i++) {
+              vec3 tp = uTrailPos[i];
+              float heightGate = 1.0 - smoothstep(0.18, 1.20, max(0.0, tp.y));
+              if (heightGate <= 0.001) continue;
+              vec2 diff = wp - tp.xz;
+              float dist = length(diff);
+              float radius = grassRadius * (0.94 + float(i) * 0.045);
+              float falloff = 1.0 - smoothstep(0.10, radius, dist);
+              float weight = falloff * falloff * uTrailStrength[i] * heightGate;
+              if (weight > 0.001) {
+                vec2 outDir = dist > 0.005 ? (diff / dist) : vec2(0.7071, 0.7071);
+                // Blend radial parting outward with a touch of the player's forward stride
+                float velLen = length(uPlayerVel);
+                vec2 stepDir = velLen > 0.08 ? normalize(outDir + (uPlayerVel / velLen) * 0.38) : outDir;
+                pushXZ += stepDir * weight;
+                maxBend = max(maxBend, weight);
+              }
+            }
+
+            float pushLen = length(pushXZ);
+            vec2 bendXZ = pushLen > 0.001
+              ? (pushXZ / pushLen) * (min(maxBend, 1.0) * ${bendMax.toFixed(4)} * flex)
+              : vec2(0.0);
+
+            // Dampen ambient wind where grass is pressed flat underfoot
+            vec2 totalXZ = windXZ * (1.0 - maxBend * 0.72) + bendXZ;
+            float horizDisp = length(totalXZ);
+            float bladeWorldScaleY = max(length(c1), 0.0001);
+            float maxDrop = max(0.0, transformed.y - 0.025) * bladeWorldScaleY;
+            float dropY = min(maxDrop, horizDisp * 0.62 + maxBend * 0.18 * flex);
+
+            vec3 worldDelta = vec3(totalXZ.x, -dropY, totalXZ.y);
+            // Project world-space displacement back into this instance's rotated/scaled local space
+            transformed.x += dot(worldDelta, c0) / max(dot(c0, c0), 0.0001);
+            transformed.y += dot(worldDelta, c1) / max(dot(c1, c1), 0.0001);
+            transformed.z += dot(worldDelta, c2) / max(dot(c2, c2), 0.0001);
           `,
         );
     };
@@ -225,7 +292,7 @@ export function createArenaNatureLayer(options: {
     vertexColors: true,
     envMapIntensity: 0,
   });
-  applyGrassWindShader(shortGrassMat, 0.11);
+  applyGrassWindShader(shortGrassMat, 0.09, 0.34);
 
   const tallGrassMat = new THREE.MeshLambertMaterial({
     map: tallGrassTex,
@@ -234,60 +301,107 @@ export function createArenaNatureLayer(options: {
     vertexColors: true,
     envMapIntensity: 0,
   });
-  applyGrassWindShader(tallGrassMat, 0.23);
+  applyGrassWindShader(tallGrassMat, 0.18, 0.56);
 
   mats.push(shortGrassMat, tallGrassMat);
 
-  // Authentic Minecraft Oak Log & Leaves Materials (Classic Minecraft block textures)
-  const createLogTexture = () => {
+  // Authentic Minecraft Oak Log & Leaves Materials with Real Texture Loading
+  const createBlockTexture = (key: string) => {
+    const size = 16;
     const canvas = document.createElement('canvas');
-    canvas.width = 16;
-    canvas.height = 16;
+    canvas.width = size;
+    canvas.height = size;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#6b492c';
-    ctx.fillRect(0, 0, 16, 16);
-    ctx.fillStyle = '#4d331d';
-    for (let x = 0; x < 16; x += 4) {
-      ctx.fillRect(x, 0, 1, 16);
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.magFilter = THREE.NearestFilter;
-    tex.minFilter = THREE.NearestFilter;
-    tex.generateMipmaps = false;
-    tex.anisotropy = maxAnisotropy;
-    return tex;
-  };
+    ctx.imageSmoothingEnabled = false;
 
-  const createLeavesTexture = () => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 16;
-    canvas.height = 16;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#376b1b';
-    ctx.fillRect(0, 0, 16, 16);
-    ctx.fillStyle = '#488725';
-    for (let y = 0; y < 16; y += 2) {
-      for (let x = 0; x < 16; x += 2) {
-        if ((x + y) % 4 === 0) {
-          ctx.fillRect(x, y, 2, 2);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const h = hash2(x, y, key.length * 13 + 3);
+        if (key === 'oak_leaves') {
+          ctx.fillStyle = h > 0.22 ? (h > 0.72 ? '#5ca331' : h > 0.45 ? '#488725' : '#376b1b') : 'rgba(0,0,0,0)';
+        } else if (key === 'oak_log') {
+          const stripe = hash2(x, Math.floor(y / 3), 31);
+          ctx.fillStyle = stripe > 0.55 || h > 0.8 ? '#4d331d' : '#6b492c';
+        } else {
+          const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+          ctx.fillStyle = d > 6.5 ? '#4a311c' : d > 4.5 ? (h > 0.5 ? '#8f6942' : '#7d5b38') : (h > 0.5 ? '#a37b50' : '#8a643d');
         }
+        ctx.fillRect(x, y, 1, 1);
       }
     }
+
     const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
-    tex.anisotropy = maxAnisotropy;
+    tex.anisotropy = 1;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+
+    const applyReal = () => {
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, size, size);
+      if (tryDrawRealTex(ctx, key)) {
+        tex.needsUpdate = true;
+        return true;
+      }
+      return false;
+    };
+    if (!applyReal()) {
+      ensureRealTexLoaded(key, () => {
+        applyReal();
+      });
+    }
+    tex.needsUpdate = true;
     return tex;
   };
 
-  const logTex = createLogTexture();
-  const leavesTex = createLeavesTexture();
-  texs.push(logTex, leavesTex);
+  const logSideTex = createBlockTexture('oak_log');
+  const logTopTex = createBlockTexture('oak_log_top');
+  const leavesTex = createBlockTexture('oak_leaves');
+  texs.push(logSideTex, logTopTex, leavesTex);
 
-  const logMat = new THREE.MeshLambertMaterial({ map: logTex });
-  const leavesMat = new THREE.MeshLambertMaterial({ map: leavesTex, alphaTest: 0.5, transparent: true, side: THREE.DoubleSide });
-  mats.push(logMat, leavesMat);
+  const logSideMat = new THREE.MeshLambertMaterial({ map: logSideTex });
+  const logTopMat = new THREE.MeshLambertMaterial({ map: logTopTex });
+  const logMats: THREE.Material[] = [
+    logSideMat,
+    logSideMat,
+    logTopMat,
+    logTopMat,
+    logSideMat,
+    logSideMat,
+  ];
+  // Opaque cutout pass (transparent: false, depthWrite: true) prevents depth-sorting flicker;
+  // combined with face-culled canopy geometry below, no two faces ever occupy the same plane.
+  const leavesMat = new THREE.MeshLambertMaterial({
+    map: leavesTex,
+    alphaTest: 0.5,
+    transparent: false,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    shadowSide: THREE.DoubleSide,
+  });
+  mats.push(logSideMat, logTopMat, leavesMat);
+
+  // Face definitions in CCW outward-facing winding order
+  const LEAF_FACES: ReadonlyArray<{
+    dir: [number, number, number];
+    verts: ReadonlyArray<[number, number, number]>;
+  }> = [
+    { dir: [1, 0, 0], verts: [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]] },
+    { dir: [-1, 0, 0], verts: [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]] },
+    { dir: [0, 1, 0], verts: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]] },
+    { dir: [0, -1, 0], verts: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]] },
+    { dir: [0, 0, 1], verts: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] },
+    { dir: [0, 0, -1], verts: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] },
+  ];
+  const FACE_UVS: ReadonlyArray<[number, number]> = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1],
+  ];
 
   // Standard Minecraft Oak Tree builder (1 block = 1 unit)
   const createMinecraftTree = (baseX: number, baseZ: number) => {
@@ -295,39 +409,85 @@ export function createArenaNatureLayer(options: {
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
     geos.push(boxGeo);
 
-    // Trunk (5 blocks high)
+    const keyOf = (x: number, y: number, z: number) => `${x},${y},${z}`;
+    const trunkSet = new Set<string>();
+
+    // Trunk (5 blocks high with side bark and top ring textures)
     for (let y = 0; y < trunkHeight; y++) {
-      const mesh = new THREE.Mesh(boxGeo, logMat);
+      trunkSet.add(keyOf(0, y, 0));
+      const mesh = new THREE.Mesh(boxGeo, logMats);
       mesh.position.set(baseX, y + 0.5, baseZ);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
     }
 
-    // Leaves canopy (classic Minecraft oak tree shape: 5x5 layers at top, 3x3 at very top)
+    // Collect non-overlapping leaf voxel coordinates (classic Minecraft oak canopy)
     const leafOffsets = [
-      // Layer 1 (bottom of canopy)
       { y: 3, size: 5 },
       { y: 4, size: 5 },
       { y: 5, size: 3 },
       { y: 6, size: 1 },
     ];
+    const leafCoords: Array<[number, number, number]> = [];
+    const leafSet = new Set<string>();
 
     for (const layer of leafOffsets) {
       const s = layer.size;
       const half = Math.floor(s / 2);
       for (let dx = -half; dx <= half; dx++) {
         for (let dz = -half; dz <= half; dz++) {
-          // Skip corners for classic rounder Minecraft oak canopy look on 5x5 layers
+          // Skip corners on bottom 5x5 layer for rounder Minecraft oak canopy silhouette
           if (s === 5 && Math.abs(dx) === 2 && Math.abs(dz) === 2 && layer.y === 3) continue;
-          const mesh = new THREE.Mesh(boxGeo, leavesMat);
-          mesh.position.set(baseX + dx, layer.y + 0.5, baseZ + dz);
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          group.add(mesh);
+          // Never place a leaf cube inside the solid trunk column (prevents bark/leaf Z-fighting)
+          const k = keyOf(dx, layer.y, dz);
+          if (trunkSet.has(k)) continue;
+          leafSet.add(k);
+          leafCoords.push([dx, layer.y, dz]);
         }
       }
     }
+
+    // Emit only exposed exterior faces (air <-> leaf) into one merged BufferGeometry per tree
+    const pos: number[] = [];
+    const norm: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    let vertBase = 0;
+
+    for (const [lx, ly, lz] of leafCoords) {
+      const cx = baseX + lx;
+      const cy = ly + 0.5;
+      const cz = baseZ + lz;
+
+      for (const face of LEAF_FACES) {
+        const [nx, ny, nz] = face.dir;
+        const nk = keyOf(lx + nx, ly + ny, lz + nz);
+        // Skip interior shared faces between adjacent leaves or faces flush against the trunk
+        if (leafSet.has(nk) || trunkSet.has(nk)) continue;
+
+        for (let i = 0; i < 4; i++) {
+          const [vx, vy, vz] = face.verts[i];
+          pos.push(cx + vx, cy + vy, cz + vz);
+          norm.push(nx, ny, nz);
+          uv.push(FACE_UVS[i][0], FACE_UVS[i][1]);
+        }
+        idx.push(vertBase, vertBase + 1, vertBase + 2, vertBase, vertBase + 2, vertBase + 3);
+        vertBase += 4;
+      }
+    }
+
+    const leavesGeo = new THREE.BufferGeometry();
+    leavesGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    leavesGeo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+    leavesGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    leavesGeo.setIndex(idx);
+    geos.push(leavesGeo);
+
+    const leavesMesh = new THREE.Mesh(leavesGeo, leavesMat);
+    leavesMesh.castShadow = true;
+    leavesMesh.receiveShadow = true;
+    group.add(leavesMesh);
 
     // Add colliders for trunk and leaves
     colliders.push({
@@ -367,19 +527,37 @@ export function createArenaNatureLayer(options: {
     createMinecraftTree(tp.x, tp.z);
   }
 
-  // Instanced Meadow Grass
+  // Instanced Meadow Grass — naturally sparse regional patches with bare clearings
   const shortGrassGeo = createGrassClumpGeometry(0.46, 0.34, 2, 3, 0.04);
-  const tallGrassGeo = createGrassClumpGeometry(0.56, 0.78, 3, 3, 0.14);
+  const tallGrassGeo = createGrassClumpGeometry(0.56, 0.74, 3, 3, 0.14);
   geos.push(shortGrassGeo, tallGrassGeo);
 
   const isGroundClearForGrass = (x: number, z: number, margin: number): boolean => {
-    if (Math.abs(x) > 22.3 || Math.abs(z) > 22.3) return false;
+    if (Math.abs(x) > 22.1 || Math.abs(z) > 22.1) return false;
+    // Keep slight clearing around tree trunks
     for (const tp of treePositions) {
       const dx = x - tp.x;
       const dz = z - tp.z;
-      if (dx * dx + dz * dz < 3.5) return false;
+      if (dx * dx + dz * dz < 1.9) return false;
+    }
+    // Never spawn grass inside solid arena walls, crates, or watchtowers
+    for (const c of colliders) {
+      if (!c.walkSolid || c.minY > 0.8) continue;
+      if (
+        x >= c.minX - margin &&
+        x <= c.maxX + margin &&
+        z >= c.minZ - margin &&
+        z <= c.maxZ + margin
+      ) {
+        return false;
+      }
     }
     return true;
+  };
+
+  const smoothstep01 = (edge0: number, edge1: number, x: number): number => {
+    const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
   };
 
   const shortPlacements: Array<{ x: number; z: number; scale: number; rotY: number; colorHex: number }> = [];
@@ -388,37 +566,43 @@ export function createArenaNatureLayer(options: {
   const shortPalette = [0xd6eeae, 0xc4e49c, 0xe4f2b4, 0xb8dc8e, 0xcce8a2];
   const tallPalette = [0xcce8a0, 0xdcf0b2, 0xb8da8c, 0xebf2aa, 0xc2e296];
 
-  const step = 0.74;
+  const step = 1.05;
   let sampleIdx = 0;
-  for (let gx = -22.0; gx <= 22.0; gx += step) {
-    for (let gz = -22.0; gz <= 22.0; gz += step) {
+  for (let gx = -21.5; gx <= 21.5; gx += step) {
+    for (let gz = -21.5; gz <= 21.5; gz += step) {
       sampleIdx += 1;
       const h1 = hash2(sampleIdx, 13, 901);
       const h2 = hash2(sampleIdx, 29, 907);
       const h3 = hash2(sampleIdx, 47, 919);
-      const wx = gx + (h1 - 0.5) * step * 0.82;
-      const wz = gz + (h2 - 0.5) * step * 0.82;
+      const wx = gx + (h1 - 0.5) * step * 0.88;
+      const wz = gz + (h2 - 0.5) * step * 0.88;
 
-      if (!isGroundClearForGrass(wx, wz, 0.38)) continue;
+      if (!isGroundClearForGrass(wx, wz, 0.34)) continue;
 
-      const patchN = valueNoise2D(wx * 0.24 + 12, wz * 0.24 - 8, 313);
-      if (h3 > 0.65 + patchN * 0.35) continue;
+      // Multi-scale meadow patchiness: wide bare sunlit clearings mixed with loose organic tufts
+      const broadPatch = valueNoise2D(wx * 0.11 + 5.7, wz * 0.11 - 9.3, 313);
+      const detailCluster = valueNoise2D(wx * 0.28 - 11.4, wz * 0.28 + 4.1, 607);
+      const meadowFactor = broadPatch * 0.72 + detailCluster * 0.28;
 
-      const isTall = hash2(sampleIdx, 61, 953) < 0.38;
+      if (meadowFactor < 0.46) continue;
+      const spawnProb = smoothstep01(0.46, 0.84, meadowFactor) * 0.62;
+      if (h3 > spawnProb) continue;
+
+      const isTall = meadowFactor > 0.64 && hash2(sampleIdx, 61, 953) < 0.28;
       const h4 = hash2(sampleIdx, 83, 991);
-      if (isTall && tallPlacements.length < 650) {
+      if (isTall && tallPlacements.length < 180) {
         tallPlacements.push({
           x: wx,
           z: wz,
-          scale: 0.82 + h4 * 0.48,
+          scale: 0.78 + h4 * 0.42,
           rotY: h1 * Math.PI * 2,
           colorHex: tallPalette[sampleIdx % tallPalette.length],
         });
-      } else if (shortPlacements.length < 1400) {
+      } else if (shortPlacements.length < 420) {
         shortPlacements.push({
           x: wx,
           z: wz,
-          scale: 0.78 + h4 * 0.5,
+          scale: 0.72 + h4 * 0.44,
           rotY: h2 * Math.PI * 2,
           colorHex: shortPalette[sampleIdx % shortPalette.length],
         });
@@ -457,8 +641,51 @@ export function createArenaNatureLayer(options: {
   buildGrassInstancedMesh(shortGrassGeo, shortGrassMat, shortPlacements);
   buildGrassInstancedMesh(tallGrassGeo, tallGrassMat, tallPlacements);
 
-  const update = (timeSec: number) => {
-    windUniforms.uWindTime.value = timeSec;
+  let lastTimeSec = 0;
+  let trailInitialized = false;
+  let prevPlayerX = 0;
+  let prevPlayerZ = 0;
+
+  const update = (timeSec: number, playerFootPos?: THREE.Vector3) => {
+    const dt = lastTimeSec > 0 ? THREE.MathUtils.clamp(timeSec - lastTimeSec, 0, 0.08) : 0.016;
+    lastTimeSec = timeSec;
+    grassUniforms.uWindTime.value = timeSec;
+
+    if (!playerFootPos) return;
+
+    if (!trailInitialized) {
+      trailInitialized = true;
+      prevPlayerX = playerFootPos.x;
+      prevPlayerZ = playerFootPos.z;
+      for (let i = 0; i < TRAIL_COUNT; i++) {
+        trailPositions[i].copy(playerFootPos);
+      }
+      return;
+    }
+
+    const vx = dt > 0.0001 ? (playerFootPos.x - prevPlayerX) / dt : 0;
+    const vz = dt > 0.0001 ? (playerFootPos.z - prevPlayerZ) / dt : 0;
+    prevPlayerX = playerFootPos.x;
+    prevPlayerZ = playerFootPos.z;
+
+    const vel = grassUniforms.uPlayerVel.value;
+    vel.x = THREE.MathUtils.damp(vel.x, THREE.MathUtils.clamp(vx, -12, 12), 10, dt);
+    vel.y = THREE.MathUtils.damp(vel.y, THREE.MathUtils.clamp(vz, -12, 12), 10, dt);
+
+    // Lead point tracks player feet tightly; trailing points smoothly follow & spring back behind
+    const lead = trailPositions[0];
+    lead.x = THREE.MathUtils.damp(lead.x, playerFootPos.x, 22, dt);
+    lead.y = THREE.MathUtils.damp(lead.y, playerFootPos.y, 18, dt);
+    lead.z = THREE.MathUtils.damp(lead.z, playerFootPos.z, 22, dt);
+
+    for (let i = 1; i < TRAIL_COUNT; i++) {
+      const prev = trailPositions[i - 1];
+      const cur = trailPositions[i];
+      const rate = 8.8 - i * 0.85;
+      cur.x = THREE.MathUtils.damp(cur.x, prev.x, rate, dt);
+      cur.y = THREE.MathUtils.damp(cur.y, prev.y, rate, dt);
+      cur.z = THREE.MathUtils.damp(cur.z, prev.z, rate, dt);
+    }
   };
 
   const dispose = () => {

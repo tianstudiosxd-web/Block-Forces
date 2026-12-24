@@ -5215,7 +5215,9 @@ export function BlockForceGame({
 
       env.update(elapsed, camera, false);
       volumetricFog.update(elapsed, camera);
-      arena.update?.(elapsed);
+      const curEyeH = THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend);
+      _tmpV1.set(playerPos.x, Math.max(0, playerPos.y - curEyeH), playerPos.z);
+      arena.update?.(elapsed, _tmpV1);
 
       // Two-pass render: Pass 1 world (layer 0), then clearDepth + Pass 2 viewmodel weapon (layer 1)
       // Guarantees 0% block penetration and maximum depth precision on layered gun textures
@@ -6382,10 +6384,7 @@ export function BlockForceGame({
       {hud.paused && !result && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/70 p-4">
           <div className="ore-panel w-full max-w-[360px] p-5 text-center">
-            <h2 className="font-mc-ten text-2xl tracking-wider text-white uppercase">Paused</h2>
-            <p className="font-mc-ten mt-2 text-xs text-[#cfd4dc]">
-              WASD Move · Shift/Ctrl/C Crouch · H Heal · Mouse/Drag Aim · RMB ADS · B Kit · R Reload · F Inspect
-            </p>
+            <h2 className="font-mc-ten text-2xl tracking-wider text-white uppercase">PAUSE</h2>
             <div className="mt-4 flex flex-col gap-2.5">
               <button
                 type="button"

@@ -1224,7 +1224,7 @@ export function createMinecraftLeafTexture(variant = 0): THREE.CanvasTexture {
 export interface ArenaBuild {
   group: THREE.Group;
   colliders: ArenaCollider[];
-  update?: (timeSec: number) => void;
+  update?: (timeSec: number, playerFootPos?: THREE.Vector3) => void;
   dispose: () => void;
 }
 

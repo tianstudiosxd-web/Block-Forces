@@ -33,10 +33,12 @@ interface LocalAccountRecord {
   usernameLower: string;
   saltHex: string;
   hashHex: string;
+  lastActiveAt?: number;
   accountData: ServerAccountPayload;
 }
 
 const LOCAL_ACCOUNTS_KEY = 'blockforce_local_accounts_v1';
+const INACTIVE_ACCOUNT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const PBKDF2_ITERATIONS = 100_000;
 
 // Keep server session token strictly in memory (never in localStorage/sessionStorage).
@@ -129,7 +131,31 @@ function readLocalAccounts(): Record<string, LocalAccountRecord> {
     const raw = window.localStorage.getItem(LOCAL_ACCOUNTS_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, LocalAccountRecord>) : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    const map = parsed as Record<string, LocalAccountRecord>;
+    const now = Date.now();
+    let changed = false;
+    for (const [key, rec] of Object.entries(map)) {
+      if (!rec || typeof rec !== 'object') {
+        delete map[key];
+        changed = true;
+        continue;
+      }
+      const lastActive =
+        typeof rec.lastActiveAt === 'number' && Number.isFinite(rec.lastActiveAt)
+          ? rec.lastActiveAt
+          : typeof rec.accountData?.createdAt === 'number'
+            ? rec.accountData.createdAt
+            : now;
+      if (now - lastActive >= INACTIVE_ACCOUNT_TTL_MS) {
+        delete map[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      writeLocalAccounts(map);
+    }
+    return map;
   } catch {
     return {};
   }
@@ -196,12 +222,14 @@ async function registerLocalAccount(
     wardrobe: createDefaultWardrobe(),
     mails: createInitialMails(cleaned, idNumber),
   };
+  const now = Date.now();
   store[lower] = {
     idNumber,
     username: cleaned,
     usernameLower: lower,
     saltHex,
     hashHex,
+    lastActiveAt: now,
     accountData: payload,
   };
   writeLocalAccounts(store);
@@ -231,6 +259,8 @@ async function loginLocalAccount(
   if (!match) {
     throw new Error('Invalid username or password.');
   }
+  record.lastActiveAt = Date.now();
+  writeLocalAccounts(store);
   usingLocalFallback = true;
   inMemorySessionToken = null;
   return hydrateAccount(record.accountData, existing);
@@ -241,15 +271,16 @@ function hydrateAccount(
   existing?: PlayerAccount | null,
 ): PlayerAccount {
   const cleanName = sanitizePlayerName(data.name || data.username || 'Operator') || 'Operator';
+  const sameAccount = Boolean(existing && existing.idNumber === data.idNumber);
   const mails =
     Array.isArray(data.mails) && data.mails.length > 0
       ? data.mails
-      : existing?.mails && existing.mails.length > 0
+      : sameAccount && existing?.mails && existing.mails.length > 0
         ? existing.mails
         : createInitialMails(cleanName, data.idNumber);
 
   const account: PlayerAccount = {
-    username: data.username || existing?.username || cleanName,
+    username: data.username || (sameAccount ? existing?.username : undefined) || cleanName,
     name: cleanName,
     idNumber: data.idNumber,
     createdAt: typeof data.createdAt === 'number' ? data.createdAt : Date.now(),
@@ -414,6 +445,7 @@ export async function syncGameAccount(account: PlayerAccount): Promise<void> {
     const lower = account.username.replace(/\s+/g, ' ').trim().toLowerCase();
     const store = readLocalAccounts();
     if (store[lower] && store[lower].idNumber === account.idNumber) {
+      store[lower].lastActiveAt = Date.now();
       store[lower].accountData = {
         username: account.username,
         name: account.name,

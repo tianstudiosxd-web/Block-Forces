@@ -42,6 +42,7 @@ interface StoredAccount {
   passwordHash: string;
   createdAt: number;
   updatedAt: number;
+  lastActiveAt: number;
   accountData: StoredAccountSnapshot;
 }
 
@@ -87,6 +88,16 @@ interface TeamRoom {
   memberIds: string[];
 }
 
+interface StoredLobbyInvite {
+  id: string;
+  fromIdNumber: string;
+  fromName: string;
+  fromLevel: number;
+  toIdNumber: string;
+  teamCode: string;
+  createdAt: number;
+}
+
 interface DuelPlayerState {
   idNumber: string;
   name: string;
@@ -118,9 +129,13 @@ interface DuelRoom {
 }
 
 const PORT = Number(process.env.PORT) || 3000;
-const SOCIAL_STORE_PATH = path.resolve(process.cwd(), '.blockforce_social.json');
+const SOCIAL_STORE_PATH = process.env.SOCIAL_STORE_PATH?.trim()
+  ? path.resolve(process.env.SOCIAL_STORE_PATH.trim())
+  : path.resolve(process.cwd(), '.blockforce_social.json');
 const SESSION_COOKIE_NAME = 'bf_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const INACTIVE_ACCOUNT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // Auto-purge accounts inactive for 30+ days
+const INACTIVE_PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000; // Check every 6 hours
 const AUTH_RATE_WINDOW_MS = 60 * 1000;
 const AUTH_RATE_MAX = 25;
 const DUMMY_SALT = crypto.randomBytes(16).toString('hex');
@@ -133,6 +148,7 @@ const authRateMap = new Map<string, { count: number; resetAt: number }>();
 
 const friendsMap = new Map<string, Set<string>>();
 const pendingRequests = new Map<string, StoredFriendRequest>();
+const pendingLobbyInvites = new Map<string, StoredLobbyInvite>();
 const socketsById = new Map<string, Set<WebSocket>>();
 const socketPlayerId = new WeakMap<WebSocket, string>();
 const teams = new Map<string, TeamRoom>();
@@ -142,6 +158,7 @@ const duelQueue: string[] = [];
 const disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 const TEAM_DISCONNECT_GRACE_MS = 6000;
+const LOBBY_INVITE_TTL_MS = 2 * 60 * 1000;
 
 function normalizeTeamCode(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -426,6 +443,7 @@ function loadPersistedSocial() {
       }
     }
     if (data.accounts && typeof data.accounts === 'object') {
+      const now = Date.now();
       for (const acc of Object.values(data.accounts)) {
         if (
           acc &&
@@ -436,8 +454,22 @@ function loadPersistedSocial() {
           typeof acc.passwordHash === 'string' &&
           acc.accountData
         ) {
-          accountsById.set(acc.idNumber, acc);
-          accountsByUsername.set(acc.usernameLower, acc);
+          const normalizedLower = acc.usernameLower.toLowerCase();
+          const lastActiveAt =
+            typeof acc.lastActiveAt === 'number' && Number.isFinite(acc.lastActiveAt)
+              ? acc.lastActiveAt
+              : typeof acc.updatedAt === 'number' && Number.isFinite(acc.updatedAt)
+                ? acc.updatedAt
+                : typeof acc.createdAt === 'number' && Number.isFinite(acc.createdAt)
+                  ? acc.createdAt
+                  : now;
+          const hydrated: StoredAccount = {
+            ...acc,
+            usernameLower: normalizedLower,
+            lastActiveAt,
+          };
+          accountsById.set(hydrated.idNumber, hydrated);
+          accountsByUsername.set(normalizedLower, hydrated);
         }
       }
     }
@@ -485,30 +517,99 @@ function loadPersistedSocial() {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+function writeSocialStoreSync() {
+  try {
+    pruneExpiredSessions();
+    fs.mkdirSync(path.dirname(SOCIAL_STORE_PATH), { recursive: true });
+    const payload: PersistedSocialData = {
+      players: Object.fromEntries(players.entries()),
+      accounts: Object.fromEntries(accountsById.entries()),
+      sessions: Object.fromEntries(sessions.entries()),
+      friends: Object.fromEntries(
+        Array.from(friendsMap.entries()).map(([k, v]) => [k, Array.from(v)]),
+      ),
+      requests: Array.from(pendingRequests.values()),
+    };
+    const tmpPath = `${SOCIAL_STORE_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+    fs.renameSync(tmpPath, SOCIAL_STORE_PATH);
+  } catch {
+    // Ignore write failure gracefully
+  }
+}
+
+function persistSocialNow() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  writeSocialStoreSync();
+}
+
 function schedulePersistSocial() {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try {
-      pruneExpiredSessions();
-      const payload: PersistedSocialData = {
-        players: Object.fromEntries(players.entries()),
-        accounts: Object.fromEntries(accountsById.entries()),
-        sessions: Object.fromEntries(sessions.entries()),
-        friends: Object.fromEntries(
-          Array.from(friendsMap.entries()).map(([k, v]) => [k, Array.from(v)]),
-        ),
-        requests: Array.from(pendingRequests.values()),
-      };
-      const tmpPath = `${SOCIAL_STORE_PATH}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
-      fs.renameSync(tmpPath, SOCIAL_STORE_PATH);
-    } catch {
-      // Ignore write failure gracefully
-    }
+    saveTimer = null;
+    writeSocialStoreSync();
   }, 250);
 }
 
+function purgeInactiveAccounts(): number {
+  const now = Date.now();
+  const toDelete: StoredAccount[] = [];
+
+  for (const acc of accountsById.values()) {
+    if (isOnline(acc.idNumber)) continue;
+    const lastActive = acc.lastActiveAt || acc.updatedAt || acc.createdAt || now;
+    if (now - lastActive >= INACTIVE_ACCOUNT_TTL_MS) {
+      toDelete.push(acc);
+    }
+  }
+
+  if (toDelete.length === 0) return 0;
+
+  const deletedIds = new Set<string>();
+  for (const acc of toDelete) {
+    deletedIds.add(acc.idNumber);
+    accountsById.delete(acc.idNumber);
+    accountsByUsername.delete(acc.usernameLower);
+    players.delete(acc.idNumber);
+    friendsMap.delete(acc.idNumber);
+    const qIdx = duelQueue.indexOf(acc.idNumber);
+    if (qIdx >= 0) duelQueue.splice(qIdx, 1);
+  }
+
+  for (const [token, sess] of sessions.entries()) {
+    if (deletedIds.has(sess.idNumber)) {
+      sessions.delete(token);
+    }
+  }
+
+  for (const friendSet of friendsMap.values()) {
+    for (const delId of deletedIds) {
+      friendSet.delete(delId);
+    }
+  }
+
+  for (const [reqId, req] of pendingRequests.entries()) {
+    if (deletedIds.has(req.fromIdNumber) || deletedIds.has(req.toIdNumber)) {
+      pendingRequests.delete(reqId);
+    }
+  }
+
+  for (const [invId, inv] of pendingLobbyInvites.entries()) {
+    if (deletedIds.has(inv.fromIdNumber) || deletedIds.has(inv.toIdNumber)) {
+      pendingLobbyInvites.delete(invId);
+    }
+  }
+
+  persistSocialNow();
+  console.log(`Purged ${toDelete.length} account(s) inactive for 30+ days.`);
+  return toDelete.length;
+}
+
 loadPersistedSocial();
+purgeInactiveAccounts();
 
 function isOnline(idNumber: string): boolean {
   const set = socketsById.get(idNumber);
@@ -632,12 +733,99 @@ function broadcastTeam(room: TeamRoom) {
   }
 }
 
+function prunePendingLobbyInvites() {
+  const now = Date.now();
+  for (const [invId, inv] of pendingLobbyInvites.entries()) {
+    if (now - inv.createdAt > LOBBY_INVITE_TTL_MS) {
+      pendingLobbyInvites.delete(invId);
+      continue;
+    }
+    const room = teams.get(inv.teamCode);
+    if (!room || room.memberIds.length >= 4) {
+      pendingLobbyInvites.delete(invId);
+    }
+  }
+}
+
+function deliverPendingLobbyInvites(idNumber: string) {
+  prunePendingLobbyInvites();
+  for (const inv of pendingLobbyInvites.values()) {
+    if (inv.toIdNumber !== idNumber) continue;
+    sendToPlayer(idNumber, 'team:invite_popup', {
+      id: inv.id,
+      fromIdNumber: inv.fromIdNumber,
+      fromName: inv.fromName,
+      fromLevel: inv.fromLevel,
+      teamCode: inv.teamCode,
+      createdAt: inv.createdAt,
+    });
+  }
+}
+
+function joinTeamRoomByCode(
+  myId: string,
+  teamCode: string,
+): { ok: true; room: TeamRoom; alreadyMember: boolean } | { ok: false; message: string } {
+  const me = players.get(myId);
+  if (!me) return { ok: false, message: 'Player profile not found.' };
+
+  const normalized = normalizeTeamCode(teamCode);
+  if (!normalized) {
+    return { ok: false, message: 'Invalid team code format. Example: BF-7K2M or 7K2M.' };
+  }
+  const targetRoom = teams.get(normalized);
+  if (!targetRoom) {
+    return {
+      ok: false,
+      message: `Team code ${normalized} was not found or the host is offline.`,
+    };
+  }
+  targetRoom.memberIds = targetRoom.memberIds.filter(
+    (mid) => isOnline(mid) || disconnectTimers.has(mid),
+  );
+  if (targetRoom.memberIds.length === 0) {
+    teams.delete(normalized);
+    return { ok: false, message: `Team code ${normalized} is no longer active.` };
+  }
+  if (!targetRoom.memberIds.includes(targetRoom.hostIdNumber)) {
+    targetRoom.hostIdNumber = targetRoom.memberIds[0];
+  }
+  if (targetRoom.memberIds.includes(myId)) {
+    broadcastTeam(targetRoom);
+    return { ok: true, room: targetRoom, alreadyMember: true };
+  }
+  if (targetRoom.memberIds.length >= 4) {
+    return { ok: false, message: 'Team lobby is full (max 4 players).' };
+  }
+
+  const existingMembers = [...targetRoom.memberIds];
+  leaveCurrentTeam(myId, false);
+  me.teamCode = targetRoom.teamCode;
+  targetRoom.memberIds.push(myId);
+
+  for (const [invId, inv] of pendingLobbyInvites.entries()) {
+    if (inv.toIdNumber === myId && inv.teamCode === targetRoom.teamCode) {
+      pendingLobbyInvites.delete(invId);
+    }
+  }
+
+  schedulePersistSocial();
+  broadcastTeam(targetRoom);
+  for (const memberId of existingMembers) {
+    sendToPlayer(memberId, 'social:notice', {
+      message: `${me.name} joined the lobby!`,
+    });
+  }
+  return { ok: true, room: targetRoom, alreadyMember: false };
+}
+
 function leaveCurrentTeam(idNumber: string, createFresh = true) {
   const p = players.get(idNumber);
   if (!p) return;
   const oldCode = p.teamCode;
   const oldRoom = teams.get(oldCode);
   if (oldRoom) {
+    const wasMember = oldRoom.memberIds.includes(idNumber);
     oldRoom.memberIds = oldRoom.memberIds.filter((id) => id !== idNumber);
     if (oldRoom.memberIds.length === 0) {
       teams.delete(oldCode);
@@ -646,6 +834,13 @@ function leaveCurrentTeam(idNumber: string, createFresh = true) {
         oldRoom.hostIdNumber = oldRoom.memberIds[0];
       }
       broadcastTeam(oldRoom);
+      if (wasMember) {
+        for (const memberId of oldRoom.memberIds) {
+          sendToPlayer(memberId, 'social:notice', {
+            message: `${p.name} left the lobby.`,
+          });
+        }
+      }
     }
   }
   if (createFresh) {
@@ -697,8 +892,8 @@ function clearDuelTimers(room: DuelRoom) {
   }
 }
 
-function broadcastDuelState(room: DuelRoom, type = 'duel:state') {
-  const snapshot = {
+function buildDuelSnapshot(room: DuelRoom) {
+  return {
     roomId: room.roomId,
     phase: room.phase,
     round: room.round,
@@ -722,6 +917,10 @@ function broadcastDuelState(room: DuelRoom, type = 'duel:state') {
       roundWins: pl.roundWins,
     })),
   };
+}
+
+function broadcastDuelState(room: DuelRoom, type = 'duel:state') {
+  const snapshot = buildDuelSnapshot(room);
   for (const pl of room.players) {
     sendToPlayer(pl.idNumber, type, snapshot);
   }
@@ -829,7 +1028,11 @@ function createDuelMatch(p1Id: string, p2Id: string) {
   playerDuelRoom.set(p2.idNumber, roomId);
 
   broadcastDuelState(room, 'duel:matched');
-  beginDuelRound(room);
+  // Brief grace period so both clients finish the MATCH FOUND transition and mount the arena before countdown ticks
+  room.timer = setTimeout(() => {
+    if (!duelRooms.has(roomId)) return;
+    beginDuelRound(room);
+  }, 800);
 }
 
 function finishDuelForfeit(leavingPlayerId: string) {
@@ -924,6 +1127,7 @@ async function startServer() {
         passwordHash: hash,
         createdAt: now,
         updatedAt: now,
+        lastActiveAt: now,
         accountData: snapshot,
       };
       accountsById.set(idNumber, storedAccount);
@@ -943,7 +1147,7 @@ async function startServer() {
 
       const token = createSession(idNumber);
       setSessionCookie(req, res, token);
-      schedulePersistSocial();
+      persistSocialNow();
 
       res.status(201).json({
         ok: true,
@@ -971,6 +1175,7 @@ async function startServer() {
     }
 
     try {
+      purgeInactiveAccounts();
       const account = accountsByUsername.get(rawUser);
       if (!account) {
         await scryptAsync(rawPass.slice(0, 72), DUMMY_SALT);
@@ -984,8 +1189,10 @@ async function startServer() {
         return;
       }
 
+      account.lastActiveAt = Date.now();
       const token = createSession(account.idNumber);
       setSessionCookie(req, res, token);
+      persistSocialNow();
       res.json({
         ok: true,
         sessionToken: token,
@@ -1003,6 +1210,11 @@ async function startServer() {
       res.status(401).json({ error: 'Session is not active.' });
       return;
     }
+    const now = Date.now();
+    authCtx.account.lastActiveAt = now;
+    const sess = sessions.get(authCtx.token);
+    if (sess) sess.expiresAt = now + SESSION_TTL_MS;
+    schedulePersistSocial();
     res.json({
       ok: true,
       sessionToken: authCtx.token,
@@ -1018,7 +1230,7 @@ async function startServer() {
     const token = resolveSessionToken(req);
     if (token) {
       sessions.delete(token);
-      schedulePersistSocial();
+      persistSocialNow();
     }
     clearSessionCookie(req, res);
     res.json({ ok: true });
@@ -1055,8 +1267,10 @@ async function startServer() {
       mails: Array.isArray(body.mails) ? body.mails.slice(0, 25) : prev.mails,
     };
 
+    const now = Date.now();
     acc.accountData = nextSnapshot;
-    acc.updatedAt = Date.now();
+    acc.updatedAt = now;
+    acc.lastActiveAt = now;
 
     const p = players.get(acc.idNumber);
     if (p) {
@@ -1064,7 +1278,7 @@ async function startServer() {
       p.level = nextSnapshot.level;
       p.wardrobe = nextSnapshot.wardrobe;
       p.primaryWeapon = nextSnapshot.loadout.primary;
-      p.updatedAt = acc.updatedAt;
+      p.updatedAt = now;
       const team = teams.get(p.teamCode);
       if (team) broadcastTeam(team);
       notifyFriendsPresence(acc.idNumber);
@@ -1098,8 +1312,30 @@ async function startServer() {
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
+  const wsAlive = new WeakMap<WebSocket, boolean>();
+
+  // Keep idle WebSocket connections alive through public proxies/load balancers
+  const wsHeartbeat = setInterval(() => {
+    for (const client of wss.clients) {
+      if (wsAlive.get(client) === false) {
+        client.terminate();
+        continue;
+      }
+      wsAlive.set(client, false);
+      try {
+        client.ping();
+      } catch {
+        client.terminate();
+      }
+    }
+  }, 25000);
+  wsHeartbeat.unref?.();
 
   wss.on('connection', (ws, req) => {
+    wsAlive.set(ws, true);
+    ws.on('pong', () => {
+      wsAlive.set(ws, true);
+    });
     ws.on('message', (rawData) => {
       let msg: { type?: string; payload?: Record<string, unknown> };
       try {
@@ -1125,6 +1361,7 @@ async function startServer() {
             });
             return;
           }
+          protectedAccount.lastActiveAt = Date.now();
         }
 
         const existing = players.get(idNumber);
@@ -1163,6 +1400,7 @@ async function startServer() {
         schedulePersistSocial();
         broadcastTeam(team);
         sendFriendsSnapshot(idNumber);
+        deliverPendingLobbyInvites(idNumber);
         notifyFriendsPresence(idNumber);
         broadcastServerStats();
         return;
@@ -1174,13 +1412,16 @@ async function startServer() {
       if (!me) return;
 
       if (type === 'player:update') {
+        const now = Date.now();
         if (typeof payload.name === 'string') me.name = sanitizeName(payload.name);
         if (typeof payload.level === 'number') me.level = Math.max(1, Math.round(payload.level));
         if (payload.wardrobe) me.wardrobe = sanitizeWardrobe(payload.wardrobe);
         if (payload.primaryWeapon === 'awp' || payload.primaryWeapon === 'ak47') {
           me.primaryWeapon = payload.primaryWeapon;
         }
-        me.updatedAt = Date.now();
+        me.updatedAt = now;
+        const acc = accountsById.get(myId);
+        if (acc) acc.lastActiveAt = now;
         schedulePersistSocial();
         const team = ensurePlayerTeam(myId);
         broadcastTeam(team);
@@ -1290,50 +1531,16 @@ async function startServer() {
       }
 
       if (type === 'team:join_code') {
-        const normalized = normalizeTeamCode(payload.teamCode);
-        if (!normalized) {
-          sendJson(ws, 'social:notice', {
-            message: 'Invalid team code format. Example: BF-7K2M or 7K2M.',
-          });
+        const result = joinTeamRoomByCode(myId, typeof payload.teamCode === 'string' ? payload.teamCode : '');
+        if (!result.ok) {
+          sendJson(ws, 'social:notice', { message: result.message });
           return;
         }
-        const targetRoom = teams.get(normalized);
-        if (!targetRoom) {
-          sendJson(ws, 'social:notice', {
-            message: `Team code ${normalized} was not found or the host is offline.`,
-          });
-          return;
-        }
-        // Clean out any offline ghost members before checking room capacity
-        targetRoom.memberIds = targetRoom.memberIds.filter(
-          (mid) => isOnline(mid) || disconnectTimers.has(mid),
-        );
-        if (targetRoom.memberIds.length === 0) {
-          teams.delete(normalized);
-          sendJson(ws, 'social:notice', {
-            message: `Team code ${normalized} is no longer active.`,
-          });
-          return;
-        }
-        if (!targetRoom.memberIds.includes(targetRoom.hostIdNumber)) {
-          targetRoom.hostIdNumber = targetRoom.memberIds[0];
-        }
-        if (targetRoom.memberIds.includes(myId)) {
-          broadcastTeam(targetRoom);
-          sendJson(ws, 'social:notice', { message: `You are already in team lobby ${targetRoom.teamCode}.` });
-          return;
-        }
-        if (targetRoom.memberIds.length >= 4) {
-          sendJson(ws, 'social:notice', { message: 'Team lobby is full (max 4 players).' });
-          return;
-        }
-
-        leaveCurrentTeam(myId, false);
-        me.teamCode = targetRoom.teamCode;
-        targetRoom.memberIds.push(myId);
-        schedulePersistSocial();
-        broadcastTeam(targetRoom);
-        sendJson(ws, 'social:notice', { message: `Joined team ${targetRoom.teamCode}.` });
+        sendJson(ws, 'social:notice', {
+          message: result.alreadyMember
+            ? `You are already in team lobby ${result.room.teamCode}.`
+            : `Joined team ${result.room.teamCode}.`,
+        });
         return;
       }
 
@@ -1381,26 +1588,103 @@ async function startServer() {
       }
 
       if (type === 'team:invite_friend') {
+        prunePendingLobbyInvites();
         const targetId = sanitizeId(payload.toIdNumber);
         const target = players.get(targetId);
-        if (!target || !isOnline(targetId)) {
-          sendJson(ws, 'social:notice', { message: 'Friend is currently offline.' });
+        if (!target || targetId === myId) {
+          sendJson(ws, 'social:notice', { message: 'Player not found.' });
           return;
         }
         const team = ensurePlayerTeam(myId);
+        if (team.memberIds.includes(targetId)) {
+          sendJson(ws, 'social:notice', { message: `${target.name} is already in your lobby.` });
+          return;
+        }
         if (team.memberIds.length >= 4) {
           sendJson(ws, 'social:notice', { message: 'Team lobby is full (max 4 players).' });
           return;
         }
-        sendToPlayer(targetId, 'team:invite_popup', {
-          id: `inv_${myId}_${Date.now()}`,
-          fromIdNumber: me.idNumber,
-          fromName: me.name,
-          fromLevel: me.level,
-          teamCode: team.teamCode,
-          createdAt: Date.now(),
+
+        let inv: StoredLobbyInvite | undefined;
+        for (const existing of pendingLobbyInvites.values()) {
+          if (
+            existing.fromIdNumber === myId &&
+            existing.toIdNumber === targetId &&
+            existing.teamCode === team.teamCode
+          ) {
+            existing.fromName = me.name;
+            existing.fromLevel = me.level;
+            existing.createdAt = Date.now();
+            inv = existing;
+            break;
+          }
+        }
+        if (!inv) {
+          inv = {
+            id: `inv_${myId}_${targetId}_${team.teamCode}_${Date.now().toString(36)}`,
+            fromIdNumber: me.idNumber,
+            fromName: me.name,
+            fromLevel: me.level,
+            toIdNumber: targetId,
+            teamCode: team.teamCode,
+            createdAt: Date.now(),
+          };
+          pendingLobbyInvites.set(inv.id, inv);
+        }
+
+        if (isOnline(targetId)) {
+          sendToPlayer(targetId, 'team:invite_popup', {
+            id: inv.id,
+            fromIdNumber: inv.fromIdNumber,
+            fromName: inv.fromName,
+            fromLevel: inv.fromLevel,
+            teamCode: inv.teamCode,
+            createdAt: inv.createdAt,
+          });
+          sendJson(ws, 'social:notice', { message: `Lobby invite sent to ${target.name}.` });
+        } else {
+          sendJson(ws, 'social:notice', {
+            message: `${target.name} is offline right now. Invite queued for 2 minutes.`,
+          });
+        }
+        return;
+      }
+
+      if (type === 'team:invite_respond') {
+        prunePendingLobbyInvites();
+        const inviteId = typeof payload.inviteId === 'string' ? payload.inviteId : '';
+        const accept = Boolean(payload.accept);
+        const inv = pendingLobbyInvites.get(inviteId);
+        if (!inv || inv.toIdNumber !== myId) {
+          if (accept && typeof payload.teamCode === 'string') {
+            const fallback = joinTeamRoomByCode(myId, payload.teamCode);
+            if (!fallback.ok) {
+              sendJson(ws, 'social:notice', { message: fallback.message });
+            } else if (!fallback.alreadyMember) {
+              sendJson(ws, 'social:notice', { message: `Joined team ${fallback.room.teamCode}.` });
+            }
+          }
+          return;
+        }
+
+        pendingLobbyInvites.delete(inviteId);
+        if (!accept) {
+          sendToPlayer(inv.fromIdNumber, 'social:notice', {
+            message: `${me.name} declined your lobby invite.`,
+          });
+          return;
+        }
+
+        const result = joinTeamRoomByCode(myId, inv.teamCode);
+        if (!result.ok) {
+          sendJson(ws, 'social:notice', { message: result.message });
+          return;
+        }
+        sendJson(ws, 'social:notice', {
+          message: result.alreadyMember
+            ? `You are already in team lobby ${result.room.teamCode}.`
+            : `Joined team ${result.room.teamCode}.`,
         });
-        sendJson(ws, 'social:notice', { message: `Lobby invite sent to ${target.name}.` });
         return;
       }
 
@@ -1503,6 +1787,15 @@ async function startServer() {
           duelQueueCount: duelQueue.length,
         });
         broadcastServerStats();
+        return;
+      }
+
+      if (type === 'duel:request_sync') {
+        const roomId = playerDuelRoom.get(myId);
+        if (!roomId) return;
+        const room = duelRooms.get(roomId);
+        if (!room) return;
+        sendJson(ws, 'duel:state', buildDuelSnapshot(room));
         return;
       }
 
@@ -1663,7 +1956,12 @@ async function startServer() {
     });
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    !fs.existsSync(path.resolve(process.cwd(), 'node_modules', 'vite'));
+
+  if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -1674,16 +1972,36 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.use((_req, res) => {
+    app.use(express.static(distDir, { index: 'index.html' }));
+    app.use((req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API endpoint not found.' });
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Block Force server listening on http://0.0.0.0:${PORT}`);
+    console.log(
+      `Block Force server listening on http://0.0.0.0:${PORT} (${isProduction ? 'production' : 'development'})`,
+    );
   });
+
+  const inactivePurgeTimer = setInterval(() => {
+    purgeInactiveAccounts();
+  }, INACTIVE_PURGE_INTERVAL_MS);
+  inactivePurgeTimer.unref?.();
+
+  const shutdown = () => {
+    clearInterval(wsHeartbeat);
+    clearInterval(inactivePurgeTimer);
+    persistSocialNow();
+    wss.close();
+    server.close(() => process.exit(0));
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 void startServer();

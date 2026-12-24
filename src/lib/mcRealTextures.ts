@@ -15,6 +15,8 @@ const REAL_TEX_MAP: Record<string, string> = {
   iron_block: 'iron_block',
   mossy_stone_bricks: 'mossy_stone_bricks',
   oak_leaves: 'oak_leaves',
+  oak_log: 'oak_log',
+  oak_log_top: 'oak_log_top',
   oak_planks: 'oak_planks',
   obsidian: 'obsidian',
   spruce_log_side: 'spruce_log',
@@ -98,6 +100,7 @@ function drawSingleFrameTinted(
   tintHex?: string,
   clearFirst = true,
   targetSize = 16,
+  snapBinaryAlpha = false,
 ) {
   const w = img.naturalWidth || 16;
   const h = img.naturalHeight || 16;
@@ -108,7 +111,7 @@ function drawSingleFrameTinted(
   }
   ctx.imageSmoothingEnabled = false;
 
-  if (!tintHex) {
+  if (!tintHex && !snapBinaryAlpha) {
     ctx.drawImage(img, 0, 0, frameSize, frameSize, 0, 0, targetSize, targetSize);
     return;
   }
@@ -122,12 +125,17 @@ function drawSingleFrameTinted(
 
   const imgData = octx.getImageData(0, 0, targetSize, targetSize);
   const d = imgData.data;
-  const [tr, tg, tb] = hexToRgbTuple(tintHex);
+  const rgb = tintHex ? hexToRgbTuple(tintHex) : null;
   for (let i = 0; i < d.length; i += 4) {
+    if (snapBinaryAlpha) {
+      d[i + 3] = d[i + 3] >= 128 ? 255 : 0;
+    }
     if (d[i + 3] === 0) continue;
-    d[i] = Math.round((d[i] * tr) / 255);
-    d[i + 1] = Math.round((d[i + 1] * tg) / 255);
-    d[i + 2] = Math.round((d[i + 2] * tb) / 255);
+    if (rgb) {
+      d[i] = Math.round((d[i] * rgb[0]) / 255);
+      d[i + 1] = Math.round((d[i + 1] * rgb[1]) / 255);
+      d[i + 2] = Math.round((d[i + 2] * rgb[2]) / 255);
+    }
   }
   octx.putImageData(imgData, 0, 0);
   ctx.drawImage(off, 0, 0);
@@ -161,7 +169,14 @@ function tryDrawNamedRealTex(
     return true;
   }
 
-  drawSingleFrameTinted(ctx, img, BIOME_TINTS[texName], true, targetSize);
+  drawSingleFrameTinted(
+    ctx,
+    img,
+    BIOME_TINTS[texName],
+    true,
+    targetSize,
+    texName === 'oak_leaves',
+  );
   return true;
 }
 

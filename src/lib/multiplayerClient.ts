@@ -37,13 +37,19 @@ class MultiplayerClient {
       return;
     }
 
-    let proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    let host = window.location.host;
-    if (window.location.port === '3000' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
-      // In preview runner environments, route WS to port 3000 explicitly if needed
-      host = `${window.location.hostname}:3000`;
+    const configuredWsUrl = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
+    let url: string;
+    if (configuredWsUrl) {
+      url = configuredWsUrl;
+    } else {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      let host = window.location.host;
+      if (window.location.port === '3000' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+        // In preview runner environments, route WS to port 3000 explicitly if needed
+        host = `${window.location.hostname}:3000`;
+      }
+      url = `${proto}//${host}/ws`;
     }
-    const url = `${proto}//${host}/ws`;
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);
@@ -213,6 +219,10 @@ class MultiplayerClient {
     return this.send('team:invite_friend', { toIdNumber });
   }
 
+  public respondLobbyInvite(inviteId: string, accept: boolean, teamCode?: string): boolean {
+    return this.send('team:invite_respond', { inviteId, accept, teamCode });
+  }
+
   public leaveTeam(): boolean {
     return this.send('team:leave', {});
   }
@@ -227,6 +237,10 @@ class MultiplayerClient {
 
   public cancelDuelQueue(): boolean {
     return this.send('duel:cancel_queue', {});
+  }
+
+  public requestDuelSync(): boolean {
+    return this.send('duel:request_sync', {});
   }
 
   public sendDuelMove(packet: Omit<DuelTransformPacket, 'idNumber'>) {

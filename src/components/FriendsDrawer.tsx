@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Link2,
   LogOut,
   RefreshCw,
   Search,
@@ -271,6 +272,24 @@ export function FriendsDrawer({
                     <Copy className="h-3 w-3" />
                   )}
                   <span>{copiedKey === 'team' ? 'Copied' : 'Copy'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!team?.teamCode) return;
+                    const inviteUrl = `${window.location.origin}/?lobby=${encodeURIComponent(team.teamCode)}`;
+                    void copyText('link', inviteUrl);
+                  }}
+                  disabled={!team?.teamCode}
+                  title="Copy direct lobby invite link"
+                  className="ore-btn-stone font-mc-ten flex cursor-pointer items-center gap-1 px-2 py-1 text-[10px] uppercase disabled:opacity-50"
+                >
+                  {copiedKey === 'link' ? (
+                    <Check className="h-3 w-3 text-[#8fe06a]" />
+                  ) : (
+                    <Link2 className="h-3 w-3" />
+                  )}
+                  <span>{copiedKey === 'link' ? 'Copied' : 'Link'}</span>
                 </button>
               </div>
             </div>
