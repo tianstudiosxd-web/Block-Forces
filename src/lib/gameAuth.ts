@@ -207,7 +207,9 @@ async function registerLocalAccount(
   writeLocalAccounts(store);
   usingLocalFallback = true;
   inMemorySessionToken = null;
-  return hydrateAccount(payload);
+  const hydrated = hydrateAccount(payload);
+  saveAccount(hydrated);
+  return hydrated;
 }
 
 async function loginLocalAccount(

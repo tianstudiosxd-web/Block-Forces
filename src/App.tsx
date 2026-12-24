@@ -63,6 +63,7 @@ export default function App() {
   // Duel 1v1 state
   const [duelRoom, setDuelRoom] = useState<DuelRoomSnapshot | null>(null);
   const [duelSearching, setDuelSearching] = useState(false);
+  const [matchFound, setMatchFound] = useState(false);
   const [copiedDuelCode, setCopiedDuelCode] = useState(false);
 
   const seenPopupIdsRef = useRef<Set<string>>(new Set());
@@ -208,9 +209,14 @@ export default function App() {
       }
       if (type === 'duel:matched') {
         const room = payload as DuelRoomSnapshot;
-        setDuelSearching(false);
-        setDuelRoom(room);
-        setScreen('duel');
+        soundEngine.playAnvil();
+        setMatchFound(true);
+        setTimeout(() => {
+          setMatchFound(false);
+          setDuelSearching(false);
+          setDuelRoom(room);
+          setScreen('duel');
+        }, 1400);
         return;
       }
     });
@@ -556,89 +562,21 @@ export default function App() {
             onRegenerateTeamCode={handleRegenerateTeamCode}
             onInviteFriend={handleInviteFriend}
             onLeaveTeam={handleLeaveTeam}
+            duelSearching={duelSearching}
+            matchFound={matchFound}
+            onCancelDuelQueue={handleCancelDuelQueue}
           />
 
-          {/* Duel 1v1 Quick-Match Staging Overlay */}
-          {duelSearching && (
-            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/68 p-4">
-              <div className="ore-panel w-full max-w-[390px] p-5 text-center text-white">
-                <div className="ore-frame mx-auto flex h-12 w-12 items-center justify-center bg-[#b33827]">
-                  <Swords className="h-6 w-6 text-white" />
+          {/* Match Found Notification Overlay */}
+          {matchFound && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75">
+              <div className="text-center">
+                <div className="font-mc-ten text-5xl tracking-widest text-[#ffd24d] uppercase [text-shadow:0_4px_0_#141516] sm:text-7xl">
+                  MATCH FOUND
                 </div>
-                <h2 className="font-mc-ten mt-3 text-xl tracking-wider uppercase [text-shadow:0_2px_0_#141516]">
-                  {wsConnected ? 'Finding 1v1 Duel Opponent' : 'Connecting to Server...'}
-                </h2>
-                {wsConnected ? (
-                  <>
-                    <p className="font-mc-ten mt-1.5 text-xs leading-relaxed text-[#cfd4dc]">
-                      Online:{' '}
-                      <span className="text-[#8fe06a] tabular-nums">
-                        {Math.max(1, serverStats.onlineCount)}
-                      </span>{' '}
-                      · Duel Queue:{' '}
-                      <span className="text-[#ffd24d] tabular-nums">
-                        {Math.max(1, serverStats.duelQueueCount)}
-                      </span>
-                    </p>
-                    <p className="font-mc-ten mt-1 text-[11px] leading-relaxed text-[#9ea4ab]">
-                      Waiting for another player to queue for Duel, or share your Team Code with 1 friend to match instantly:
-                    </p>
-                    <div className="ore-inset mt-3 flex items-center justify-between gap-2 px-3 py-2">
-                      <span className="font-mc-ten text-lg tracking-[0.14em] text-[#ffd24d] tabular-nums">
-                        {team?.teamCode ?? 'BF-...'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playClick();
-                          if (team?.teamCode) {
-                            void navigator.clipboard?.writeText(team.teamCode).catch(() => {});
-                            setCopiedDuelCode(true);
-                            setTimeout(() => setCopiedDuelCode(false), 1600);
-                          }
-                        }}
-                        className="ore-btn-stone font-mc-ten flex cursor-pointer items-center gap-1 px-2.5 py-1 text-[10px] uppercase"
-                      >
-                        {copiedDuelCode ? (
-                          <Check className="h-3 w-3 text-[#8fe06a]" />
-                        ) : (
-                          <Copy className="h-3 w-3" />
-                        )}
-                        <span>{copiedDuelCode ? 'Copied' : 'Copy'}</span>
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="ore-warning mt-3 p-2.5">
-                    <p className="font-mc-ten text-[11px] leading-snug text-[#ffe39c]">
-                      {wsOffline
-                        ? 'Multiplayer server is unreachable on this deployment. Make sure the game is running with the Node server (server.ts) for Squad Play & 1v1 Duels.'
-                        : 'Connecting to multiplayer server...'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playClick();
-                        handleReconnect();
-                      }}
-                      className="ore-btn-stone font-mc-ten mt-2 inline-flex cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[10px] uppercase"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      <span>Reconnect</span>
-                    </button>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    handleCancelDuelQueue();
-                  }}
-                  className="ore-btn-stone font-mc-ten mt-4 flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 text-xs tracking-wider uppercase"
-                >
-                  <X className="h-4 w-4" />
-                  <span>Cancel</span>
-                </button>
+                <div className="font-mc-ten mt-2 text-sm tracking-wider text-white [text-shadow:0_2px_0_#141516] uppercase">
+                  Entering Bastion Arena...
+                </div>
               </div>
             </div>
           )}

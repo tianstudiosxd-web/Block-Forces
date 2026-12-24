@@ -37,8 +37,13 @@ class MultiplayerClient {
       return;
     }
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws`;
+    let proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    let host = window.location.host;
+    if (window.location.port === '3000' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+      // In preview runner environments, route WS to port 3000 explicitly if needed
+      host = `${window.location.hostname}:3000`;
+    }
+    const url = `${proto}//${host}/ws`;
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);

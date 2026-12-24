@@ -7,6 +7,7 @@ import {
   Settings,
   Shirt,
   User,
+  X,
 } from 'lucide-react';
 import type {
   FriendRequestItem,
@@ -135,6 +136,9 @@ interface BlockForceMenuProps {
   onRegenerateTeamCode: () => void;
   onInviteFriend: (friendIdNumber: string) => void;
   onLeaveTeam: () => void;
+  duelSearching?: boolean;
+  matchFound?: boolean;
+  onCancelDuelQueue?: () => void;
 }
 
 export function BlockForceMenu({
@@ -168,6 +172,9 @@ export function BlockForceMenu({
   onRegenerateTeamCode,
   onInviteFriend,
   onLeaveTeam,
+  duelSearching = false,
+  matchFound = false,
+  onCancelDuelQueue,
 }: BlockForceMenuProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -179,6 +186,49 @@ export function BlockForceMenu({
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [friendsOpen, setFriendsOpen] = useState(false);
+  const [selectedMode, setSelectedMode] = useState<GameModeId>('skirmish');
+  const [isQueueing, setIsQueueing] = useState(false);
+  const [queueSeconds, setQueueSeconds] = useState(0);
+
+  const isSearching = Boolean(duelSearching || isQueueing);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    if (isSearching) {
+      if (!matchFound) {
+        timer = setInterval(() => {
+          setQueueSeconds((s) => s + 1);
+        }, 1000);
+      }
+    } else {
+      setQueueSeconds(0);
+    }
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [isSearching, matchFound]);
+
+  useEffect(() => {
+    if (!duelSearching) {
+      setIsQueueing(false);
+    }
+  }, [duelSearching]);
+
+  const handleMainPlay = () => {
+    soundEngine.unlock();
+    soundEngine.playClick();
+    if (isSearching) {
+      setIsQueueing(false);
+      onCancelDuelQueue?.();
+      return;
+    }
+    if (selectedMode === 'duel') {
+      setIsQueueing(true);
+      onLaunchMode('duel');
+    } else {
+      onLaunchMode(selectedMode);
+    }
+  };
 
   const unreadCount = account.mails.filter((m) => !m.read || (m.reward && !m.claimed)).length;
   const neededXp = xpRequiredForLevel(account.level);
@@ -577,33 +627,80 @@ export function BlockForceMenu({
       </div>
 
       {/* ────────── BOTTOM-RIGHT EDGE-DOCKED CLUSTER: LOADOUT + PLAY ────────── */}
-      <div className="fixed right-0 bottom-0 z-20 flex items-end">
-        {/* Loadout square icon button (Backpack) */}
-        <button
-          type="button"
-          onClick={() => openModal('loadout')}
-          aria-label="Loadout"
-          className="ore-dock-btn ore-dock-stone flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center border-b-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-14 sm:w-14"
-        >
-          <span className="flex items-center justify-center">
-            <Backpack className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" />
-          </span>
-        </button>
-
-        {/* Primary Emerald Ore UI PLAY button anchored flush to bottom-right screen edge */}
-        <button
-          type="button"
-          onClick={() => openModal('modes')}
-          aria-label="Play Game"
-          className="ore-dock-btn ore-dock-green -ml-[3px] -mr-6 flex min-h-[52px] cursor-pointer items-center justify-center border-r-0 border-b-0 pl-6 pr-11 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-[66px] sm:pl-8 sm:pr-14"
-        >
-          <span className="flex items-center gap-2 sm:gap-2.5">
-            <Play className="h-5 w-5 shrink-0 fill-current sm:h-6 sm:w-6" />
-            <span className="font-mc-ten text-xl tracking-[0.08em] uppercase sm:text-2xl">
-              Play
+      <div className="fixed right-0 bottom-0 z-20 flex flex-col items-end">
+        {/* Mode name, team info & timer bar with authentic Ore UI background spanning from backpack to play button */}
+        <div className="ore-dock-panel flex min-h-[36px] w-full items-center justify-between gap-2.5 border-r-0 border-b-0 px-3 py-1.5 text-white shadow-[0_-2px_0_rgba(0,0,0,0.35)] sm:min-h-[44px] sm:px-4">
+          {/* Mode name on the left (clickable to select mode) */}
+          <button
+            type="button"
+            onClick={() => openModal('modes')}
+            aria-label="Select Game Mode"
+            className="flex min-w-0 cursor-pointer items-center gap-1.5 text-left transition-all hover:brightness-125 focus:outline-none"
+          >
+            <span className="font-mc-ten truncate text-xs tracking-wider text-white uppercase [text-shadow:0_1px_0_#141516] sm:text-base">
+              {selectedMode === 'duel'
+                ? 'Duel 1v1'
+                : selectedMode === 'skirmish'
+                  ? 'Skirmish Arena'
+                  : 'Target Range'}
             </span>
-          </span>
-        </button>
+          </button>
+
+          {/* Team info & large white timer on the right */}
+          <div className="flex shrink-0 items-center gap-2 text-right sm:gap-3">
+            <span className="font-mc-ten text-[11px] tracking-wide text-[#8fe06a] uppercase [text-shadow:0_1px_0_#141516] tabular-nums sm:text-sm">
+              {team && team.members.length > 1 ? `Squad 1/${team.members.length}` : 'Solo 1/1'}
+            </span>
+            {isSearching && (
+              <span className="font-mc-ten text-sm font-bold tracking-widest text-white [text-shadow:0_2px_0_#141516,0_2px_4px_rgba(0,0,0,0.85)] tabular-nums sm:text-lg">
+                00:{queueSeconds < 10 ? '0' : ''}{queueSeconds}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Bottom row: Backpack button + Play button sitting flush side-by-side with identical height */}
+        <div className="flex w-full items-stretch">
+          {/* Loadout square icon button (Backpack) - height matches Play button */}
+          <button
+            type="button"
+            onClick={() => openModal('loadout')}
+            aria-label="Loadout"
+            className="ore-dock-btn ore-dock-stone flex h-[52px] w-[52px] shrink-0 cursor-pointer items-center justify-center border-b-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-[66px] sm:w-[66px]"
+          >
+            <span className="flex items-center justify-center">
+              <Backpack className="h-6 w-6 shrink-0 sm:h-7 sm:w-7" />
+            </span>
+          </button>
+
+          {/* Primary Emerald Ore UI PLAY button */}
+          <button
+            type="button"
+            onClick={handleMainPlay}
+            aria-label={isSearching ? 'Cancel Matchmaking' : 'Play Game'}
+            className={`ore-dock-btn ${
+              isSearching ? 'ore-dock-amber' : 'ore-dock-green'
+            } -ml-[3px] flex h-[52px] flex-1 min-w-[190px] cursor-pointer items-center justify-center border-r-0 border-b-0 px-6 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-[66px] sm:min-w-[240px] sm:px-8`}
+          >
+            <span className="flex items-center gap-2 sm:gap-2.5">
+              {isSearching ? (
+                <>
+                  <X className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" />
+                  <span className="font-mc-ten text-xl tracking-[0.08em] uppercase sm:text-2xl">
+                    Cancel
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-5 w-5 shrink-0 fill-current sm:h-6 sm:w-6" />
+                  <span className="font-mc-ten text-xl tracking-[0.08em] uppercase sm:text-2xl">
+                    Play
+                  </span>
+                </>
+              )}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* ────────── BOTTOM-LEFT EDGE-DOCKED SLANTED BUTTON: WARDROBE ────────── */}
@@ -673,10 +770,10 @@ export function BlockForceMenu({
       {/* ────────── MODALS ────────── */}
       {activeModal === 'modes' && (
         <ModeSelectModal
+          selectedMode={selectedMode}
           teammateCount={teammates.length}
           onSelectMode={(mode) => {
-            setActiveModal(null);
-            onLaunchMode(mode);
+            setSelectedMode(mode);
           }}
           onClose={() => setActiveModal(null)}
         />

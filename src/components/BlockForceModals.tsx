@@ -96,10 +96,12 @@ function OreModalShell({
 
 /* ────────────────────── MODE SELECT MODAL ────────────────────── */
 export function ModeSelectModal({
+  selectedMode,
   onSelectMode,
   onClose,
   teammateCount = 0,
 }: {
+  selectedMode: GameModeId;
   onSelectMode: (mode: GameModeId) => void;
   onClose: () => void;
   teammateCount?: number;
@@ -133,7 +135,7 @@ export function ModeSelectModal({
       icon: <Swords className="h-6 w-6" />,
       primary: !duelTooManyPlayers,
       disabled: duelTooManyPlayers,
-      cta: duelTooManyPlayers ? 'Max 2 Players' : 'Play',
+      cta: duelTooManyPlayers ? 'Max 2 Players' : selectedMode === 'duel' ? 'Selected' : 'Select',
     },
     {
       id: 'skirmish',
@@ -142,6 +144,7 @@ export function ModeSelectModal({
       detail: 'Battle waves of voxel raiders inside the stone bastion with your equipped weapons and block barricades.',
       color: 'bg-[#3c8527]',
       icon: <Shield className="h-6 w-6" />,
+      cta: selectedMode === 'skirmish' ? 'Selected' : 'Select',
     },
     {
       id: 'target_range',
@@ -150,61 +153,70 @@ export function ModeSelectModal({
       detail: 'Practice shooting against moving redstone targets with no timer and no points earned.',
       color: 'bg-[#2d5d9f]',
       icon: <Crosshair className="h-6 w-6" />,
+      cta: selectedMode === 'target_range' ? 'Selected' : 'Select',
     },
   ];
 
   return (
     <OreModalShell title="Select Mode" onClose={onClose} maxWidth="max-w-[820px]">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {modes.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            disabled={m.disabled}
-            onClick={() => {
-              if (m.disabled) return;
-              soundEngine.playClick();
-              onSelectMode(m.id);
-            }}
-            className={`ore-inset group flex flex-col justify-between p-3.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] ${
-              m.disabled
-                ? 'cursor-not-allowed opacity-75'
-                : 'cursor-pointer hover:bg-[#323438]'
-            }`}
-          >
-            <div>
-              <div
-                className={`ore-frame mb-3 flex h-12 w-12 items-center justify-center text-white ${m.color}`}
-              >
-                {m.icon}
-              </div>
-              <h3 className="font-mc-ten text-lg leading-tight tracking-wide text-white [text-shadow:0_2px_0_#141516] sm:text-xl">
-                {m.title}
-              </h3>
-              <p
-                className={`font-mc-ten mt-1 text-xs tracking-wide ${
-                  m.disabled ? 'text-[#ffd24d]' : 'text-[#8fe06a]'
-                }`}
-              >
-                {m.subtitle}
-              </p>
-              <p className="font-mc-ten mt-2.5 text-[11px] leading-relaxed text-[#cfd4dc]">
-                {m.detail}
-              </p>
-            </div>
-            <div
-              className={`mt-4 flex min-h-[40px] w-full items-center justify-center px-3 py-1.5 font-mc-ten text-sm tracking-wider uppercase ${
-                m.disabled
-                  ? 'ore-btn-locked'
-                  : m.primary
-                    ? 'ore-btn-green'
-                    : 'ore-btn-stone'
+        {modes.map((m) => {
+          const isSelected = selectedMode === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              disabled={m.disabled}
+              onClick={() => {
+                if (m.disabled) return;
+                soundEngine.playClick();
+                onSelectMode(m.id);
+                onClose();
+              }}
+              className={`ore-inset group flex flex-col justify-between p-3.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] ${
+                isSelected
+                  ? 'border-[#63c241] bg-[#222c20]'
+                  : m.disabled
+                    ? 'cursor-not-allowed opacity-75'
+                    : 'cursor-pointer hover:bg-[#323438]'
               }`}
             >
-              {m.cta ?? 'Play'}
-            </div>
-          </button>
-        ))}
+              <div>
+                <div
+                  className={`ore-frame mb-3 flex h-12 w-12 items-center justify-center text-white ${m.color}`}
+                >
+                  {m.icon}
+                </div>
+                <h3 className="font-mc-ten text-lg leading-tight tracking-wide text-white [text-shadow:0_2px_0_#141516] sm:text-xl">
+                  {m.title}
+                </h3>
+                <p
+                  className={`font-mc-ten mt-1 text-xs tracking-wide ${
+                    m.disabled ? 'text-[#ffd24d]' : 'text-[#8fe06a]'
+                  }`}
+                >
+                  {m.subtitle}
+                </p>
+                <p className="font-mc-ten mt-2.5 text-[11px] leading-relaxed text-[#cfd4dc]">
+                  {m.detail}
+                </p>
+              </div>
+              <div
+                className={`mt-4 flex min-h-[40px] w-full items-center justify-center px-3 py-1.5 font-mc-ten text-sm tracking-wider uppercase ${
+                  m.disabled
+                    ? 'ore-btn-locked'
+                    : isSelected
+                      ? 'ore-btn-green'
+                      : m.primary
+                        ? 'ore-btn-green'
+                        : 'ore-btn-stone'
+                }`}
+              >
+                {m.cta ?? (isSelected ? 'Selected' : 'Select')}
+              </div>
+            </button>
+          );
+        })}
       </div>
     </OreModalShell>
   );
@@ -703,9 +715,15 @@ export function SettingsModal({
     try {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
+        if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.lock === 'function') {
+          await screen.orientation.lock('landscape').catch(() => {});
+        }
         setIsFullscreen(true);
       } else {
         await document.exitFullscreen();
+        if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.unlock === 'function') {
+          try { screen.orientation.unlock(); } catch {}
+        }
         setIsFullscreen(false);
       }
     } catch {

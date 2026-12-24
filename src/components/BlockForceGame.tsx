@@ -219,6 +219,8 @@ export function BlockForceGame({
     wantKit: false,
     wantMedkit: false,
     wantInspect: false,
+    sprinting: false,
+    lastWPressTime: 0,
     keys: new Set<string>(),
   });
 
@@ -251,7 +253,7 @@ export function BlockForceGame({
         ? `Duel Round ${duelRoom?.round ?? 1}`
         : mode === 'skirmish'
           ? 'Wave 1'
-          : 'Target Range',
+          : 'Training Mode',
     aiming: false,
     enemyAimed: false,
     crosshairSpread: 6,
@@ -752,7 +754,7 @@ export function BlockForceGame({
         ? `Duel Round ${duelRoom?.round ?? 1}`
         : mode === 'skirmish'
           ? 'Wave 1'
-          : 'Target Range';
+          : 'Training Mode';
     let bannerTimer = 2.0;
     let nextId = 1;
     let waveTransitionTimer = 0;
@@ -1624,7 +1626,7 @@ export function BlockForceGame({
         spawnWave(1);
       } else {
         spawnRangeTargets();
-        banner = 'Training Range';
+        banner = 'Training Mode';
         bannerTimer = 2.6;
       }
     };
@@ -2337,9 +2339,19 @@ export function BlockForceGame({
       if (e.code === 'KeyF') {
         if (!inputRef.current.firing) inputRef.current.wantInspect = true;
       }
+      if (e.code === 'KeyW') {
+        const now = performance.now();
+        if (now - inputRef.current.lastWPressTime < 350) {
+          inputRef.current.sprinting = true;
+        }
+        inputRef.current.lastWPressTime = now;
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       inputRef.current.keys.delete(e.code);
+      if (e.code === 'KeyW' && !inputRef.current.keys.has('KeyW')) {
+        inputRef.current.sprinting = false;
+      }
     };
     const onMouseMove = (e: MouseEvent) => {
       if (document.pointerLockElement !== renderer.domElement || pausedRef.current || gameOver) return;
@@ -2620,7 +2632,11 @@ export function BlockForceGame({
 
         const prevPosX = playerPos.x;
         const prevPosZ = playerPos.z;
-        const speed = THREE.MathUtils.lerp(8.4, 4.7, crouchBlend);
+        const isSprinting = inputRef.current.sprinting || (inputRef.current.joyActive && inputRef.current.moveZ < -0.82);
+        const baseWalkSpeed = 8.4;
+        const sprintSpeedMult = 1.42;
+        const currentWalkSpeed = isSprinting ? baseWalkSpeed * sprintSpeedMult : baseWalkSpeed;
+        const speed = THREE.MathUtils.lerp(currentWalkSpeed, 4.7, crouchBlend);
         playerPos.x += _moveVec.x * speed * dt;
         playerPos.z += _moveVec.z * speed * dt;
 
@@ -3869,6 +3885,7 @@ export function BlockForceGame({
     inputRef.current.joyId = -1;
     inputRef.current.moveX = 0;
     inputRef.current.moveZ = 0;
+    inputRef.current.sprinting = false;
     setJoyKnob({ x: 0, y: 0, active: false });
   };
 
@@ -4007,11 +4024,11 @@ export function BlockForceGame({
       {/* Duel Pre-Round 3-2-1 Countdown Overlay */}
       {mode === 'duel' && hud.duelPhase === 'countdown' && hud.duelCountdown > 0 && !result && (
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
-          <div className="ore-panel px-6 py-4 text-center shadow-[0_8px_0_rgba(0,0,0,0.5)]">
-            <div className="font-mc-ten text-xs tracking-widest text-[#ffd24d] uppercase">
+          <div className="text-center">
+            <div className="font-mc-ten text-sm tracking-widest text-[#ffd24d] uppercase [text-shadow:0_2px_0_#141516]">
               Round {hud.duelRound} Ready
             </div>
-            <div className="font-mc-ten mt-1 text-5xl text-white tabular-nums [text-shadow:0_4px_0_#141516] sm:text-6xl">
+            <div className="font-mc-ten mt-1.5 text-6xl text-white tabular-nums [text-shadow:0_4px_0_#141516] sm:text-7xl">
               {hud.duelCountdown}
             </div>
           </div>
@@ -4173,11 +4190,11 @@ export function BlockForceGame({
         </div>
       )}
 
-      {/* Wave/Mode Warning Banner (shown across Windows, Android, and tablet) */}
+      {/* In-Game Announcement Banner (pure floating Minecraft text with crisp shadow, zero background) */}
       {hud.banner && !hud.paused && !result && (
-        <div className="pointer-events-none fixed inset-x-0 top-14 z-20 flex justify-center px-4 sm:top-16">
-          <div className="ore-warning px-5 py-2 shadow-[0_6px_0_rgba(0,0,0,0.45)]">
-            <span className="font-mc-ten text-base tracking-widest text-[#ffd24d] uppercase [text-shadow:0_2px_0_#141516] sm:text-2xl">
+        <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center px-4 sm:top-20">
+          <div className="text-center select-none">
+            <span className="font-mc-ten text-2xl tracking-widest text-[#ffd24d] uppercase [text-shadow:0_4px_0_#141516,0_6px_12px_rgba(0,0,0,0.85)] sm:text-4xl">
               {hud.banner}
             </span>
           </div>
