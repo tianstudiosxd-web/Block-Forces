@@ -98,9 +98,11 @@ function OreModalShell({
 export function ModeSelectModal({
   onSelectMode,
   onClose,
+  teammateCount = 0,
 }: {
   onSelectMode: (mode: GameModeId) => void;
   onClose: () => void;
+  teammateCount?: number;
 }) {
   const modes: Array<{
     id: GameModeId;
@@ -112,13 +114,24 @@ export function ModeSelectModal({
     primary?: boolean;
   }> = [
     {
+      id: 'duel',
+      title: 'Duel 1v1',
+      subtitle: teammateCount > 0 ? 'Mabar Party Duel Ready' : 'Live PvP Arena',
+      detail:
+        teammateCount > 0
+          ? 'Challenge your lobby friend in a real-time 1v1 Best-of-5 gunfight inside the bastion.'
+          : 'Enter live 1v1 matchmaking or invite a friend via Team Code to duel head-to-head.',
+      color: 'bg-[#b33827]',
+      icon: <Swords className="h-6 w-6" />,
+      primary: true,
+    },
+    {
       id: 'skirmish',
       title: 'Skirmish Arena',
       subtitle: '3D Wave Combat',
       detail: 'Battle waves of voxel raiders inside the stone bastion with your equipped weapons and block barricades.',
       color: 'bg-[#3c8527]',
-      icon: <Swords className="h-6 w-6" />,
-      primary: true,
+      icon: <Shield className="h-6 w-6" />,
     },
     {
       id: 'target_range',
@@ -131,8 +144,8 @@ export function ModeSelectModal({
   ];
 
   return (
-    <OreModalShell title="Select Mode" onClose={onClose} maxWidth="max-w-[680px]">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <OreModalShell title="Select Mode" onClose={onClose} maxWidth="max-w-[820px]">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {modes.map((m) => (
           <button
             key={m.id}

@@ -1,0 +1,276 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidPlayer(data, playerId) {
+      return data.keys().hasAll([
+          'uid', 'idNumber', 'name', 'nameLower', 'level', 'xp', 'coins',
+          'kills', 'wins', 'matches', 'skin', 'headgear', 'weaponFinish',
+          'primaryWeapon', 'tacticalKit', 'teamCode', 'online', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'idNumber', 'name', 'nameLower', 'level', 'xp', 'coins',
+          'kills', 'wins', 'matches', 'skin', 'headgear', 'weaponFinish',
+          'primaryWeapon', 'tacticalKit', 'teamCode', 'online', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && data.uid == playerId && isValidId(data.uid)
+        && data.idNumber is string && data.idNumber.size() == 8 && data.idNumber.matches('^[0-9]{8}$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 18
+        && data.nameLower is string && data.nameLower.size() >= 2 && data.nameLower.size() <= 18
+        && data.level is int && data.level >= 1 && data.level <= 9999
+        && data.xp is int && data.xp >= 0 && data.xp <= 10000000
+        && data.coins is int && data.coins >= 0 && data.coins <= 100000000
+        && data.kills is int && data.kills >= 0 && data.kills <= 10000000
+        && data.wins is int && data.wins >= 0 && data.wins <= 10000000
+        && data.matches is int && data.matches >= 0 && data.matches <= 10000000
+        && data.skin is string && data.skin.size() >= 1 && data.skin.size() <= 32 && data.skin.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.headgear is string && data.headgear.size() >= 1 && data.headgear.size() <= 32 && data.headgear.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.weaponFinish is string && data.weaponFinish.size() >= 1 && data.weaponFinish.size() <= 32 && data.weaponFinish.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.primaryWeapon is string && data.primaryWeapon in ['ak47', 'awp']
+        && data.tacticalKit is string && data.tacticalKit.size() >= 1 && data.tacticalKit.size() <= 32 && data.tacticalKit.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.teamCode is string && data.teamCode.size() >= 4 && data.teamCode.size() <= 12 && data.teamCode.matches('^[A-Z0-9\\-]+$')
+        && data.online is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, playerId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && data.uid == playerId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendLink(data, playerId, friendId) {
+      return data.keys().hasAll([
+          'ownerUid', 'friendUid', 'friendIdNumber', 'friendName',
+          'level', 'skin', 'headgear', 'primaryWeapon', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'friendUid', 'friendIdNumber', 'friendName',
+          'level', 'skin', 'headgear', 'primaryWeapon', 'createdAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == playerId && isValidId(data.ownerUid)
+        && data.friendUid is string && data.friendUid == friendId && data.friendUid != playerId && isValidId(data.friendUid)
+        && data.friendIdNumber is string && data.friendIdNumber.size() == 8 && data.friendIdNumber.matches('^[0-9]{8}$')
+        && data.friendName is string && data.friendName.size() >= 2 && data.friendName.size() <= 18
+        && data.level is int && data.level >= 1 && data.level <= 9999
+        && data.skin is string && data.skin.size() >= 1 && data.skin.size() <= 32 && data.skin.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.headgear is string && data.headgear.size() >= 1 && data.headgear.size() <= 32 && data.headgear.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.primaryWeapon is string && data.primaryWeapon in ['ak47', 'awp']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendRequest(data, requestId) {
+      return data.keys().hasAll([
+          'fromUid', 'toUid', 'fromIdNumber', 'fromName', 'fromLevel',
+          'fromSkin', 'fromHeadgear', 'fromPrimaryWeapon',
+          'toIdNumber', 'toName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid', 'toUid', 'fromIdNumber', 'fromName', 'fromLevel',
+          'fromSkin', 'fromHeadgear', 'fromPrimaryWeapon',
+          'toIdNumber', 'toName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.fromUid is string && isValidId(data.fromUid)
+        && data.toUid is string && isValidId(data.toUid) && data.fromUid != data.toUid
+        && requestId == (data.fromUid + '_' + data.toUid)
+        && data.fromIdNumber is string && data.fromIdNumber.size() == 8 && data.fromIdNumber.matches('^[0-9]{8}$')
+        && data.fromName is string && data.fromName.size() >= 2 && data.fromName.size() <= 18
+        && data.fromLevel is int && data.fromLevel >= 1 && data.fromLevel <= 9999
+        && data.fromSkin is string && data.fromSkin.size() >= 1 && data.fromSkin.size() <= 32 && data.fromSkin.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.fromHeadgear is string && data.fromHeadgear.size() >= 1 && data.fromHeadgear.size() <= 32 && data.fromHeadgear.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.fromPrimaryWeapon is string && data.fromPrimaryWeapon in ['ak47', 'awp']
+        && data.toIdNumber is string && data.toIdNumber.size() == 8 && data.toIdNumber.matches('^[0-9]{8}$')
+        && data.toName is string && data.toName.size() >= 2 && data.toName.size() <= 18
+        && data.status is string && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Public Operator Directory (No PII)
+    match /players/{playerId} {
+      allow get: if isSignedIn() && isValidId(playerId);
+      allow list: if isSignedIn()
+        && resource.data.uid is string
+        && resource.data.idNumber is string
+        && resource.data.nameLower is string
+        && request.query.limit != null
+        && request.query.limit <= 25;
+
+      allow create: if isVerifiedUser()
+        && isValidId(playerId)
+        && isOwner(playerId)
+        && isValidPlayer(incoming(), playerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(playerId)
+        && isOwner(playerId)
+        && isValidPlayer(incoming(), playerId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'idNumber', 'name', 'nameLower', 'level', 'xp', 'coins',
+          'kills', 'wins', 'matches', 'skin', 'headgear', 'weaponFinish',
+          'primaryWeapon', 'tacticalKit', 'teamCode', 'online', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // Mutual Friends Subcollection (Master Gate checks parent player exists)
+      match /friends/{friendId} {
+        allow get: if isOwner(playerId) && isValidId(playerId) && isValidId(friendId);
+        allow list: if isOwner(playerId)
+          && resource.data.ownerUid == request.auth.uid
+          && request.query.limit != null
+          && request.query.limit <= 50;
+
+        allow create: if isVerifiedUser()
+          && isValidId(playerId)
+          && isValidId(friendId)
+          && isValidFriendLink(incoming(), playerId, friendId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/players/$(playerId))
+          && exists(/databases/$(database)/documents/players/$(friendId))
+          && (
+            (isOwner(playerId) && (
+              exists(/databases/$(database)/documents/friendRequests/$(friendId + '_' + playerId))
+              || existsAfter(/databases/$(database)/documents/friendRequests/$(friendId + '_' + playerId))
+            ))
+            || (isOwner(friendId)
+              && getAfter(/databases/$(database)/documents/friendRequests/$(playerId + '_' + friendId)).data.status == 'accepted'
+              && getAfter(/databases/$(database)/documents/friendRequests/$(playerId + '_' + friendId)).data.toUid == request.auth.uid
+            )
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidId(playerId)
+          && isValidId(friendId)
+          && isOwner(playerId)
+          && isValidFriendLink(incoming(), playerId, friendId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().friendUid == existing().friendUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'friendIdNumber', 'friendName', 'level', 'skin', 'headgear', 'primaryWeapon'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(playerId)
+          && isValidId(friendId)
+          && (isOwner(playerId) || isOwner(friendId));
+      }
+    }
+
+    // 5. Isolated Owner-Only PII Store
+    match /playersPrivate/{playerId} {
+      allow get: if isVerifiedUser() && isValidId(playerId) && isOwner(playerId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(playerId)
+        && isOwner(playerId)
+        && isValidPrivateInfo(incoming(), playerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(playerId)
+        && isOwner(playerId)
+        && isValidPrivateInfo(incoming(), playerId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 6. Friend Requests Collection
+    match /friendRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid)
+        && request.query.limit != null
+        && request.query.limit <= 50;
+
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming(), requestId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/players/$(incoming().fromUid))
+        && exists(/databases/$(database)/documents/players/$(incoming().toUid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming(), requestId)
+        && existing().status == 'pending'
+        && (
+          (
+            resource.data.toUid == request.auth.uid
+            && incoming().status in ['accepted', 'declined']
+            && incoming().fromUid == existing().fromUid
+            && incoming().toUid == existing().toUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            resource.data.fromUid == request.auth.uid
+            && incoming().status == 'pending'
+            && incoming().fromUid == existing().fromUid
+            && incoming().toUid == existing().toUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fromName', 'fromLevel', 'fromSkin', 'fromHeadgear', 'fromPrimaryWeapon', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(requestId)
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+    }
+  }
+}

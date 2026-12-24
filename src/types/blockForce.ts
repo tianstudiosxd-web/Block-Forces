@@ -18,7 +18,7 @@ export type HeadgearId =
 
 export type WeaponFinishId = 'classic' | 'iron' | 'gold' | 'diamond' | 'emerald';
 
-export type GameModeId = 'skirmish' | 'target_range';
+export type GameModeId = 'skirmish' | 'target_range' | 'duel';
 
 export type GraphicsQuality = 'performance' | 'balanced' | 'fancy';
 
@@ -168,7 +168,7 @@ export interface WeaponFinishSpec {
 }
 
 export interface GameResult {
-  mode: 'skirmish' | 'target_range';
+  mode: 'skirmish' | 'target_range' | 'duel';
   victory: boolean;
   score: number;
   kills: number;
@@ -179,3 +179,96 @@ export interface GameResult {
   leveledUp: boolean;
   newLevel: number;
 }
+
+export interface PublicPlayerSummary {
+  idNumber: string;
+  uid?: string | null;
+  name: string;
+  level: number;
+  wardrobe: WardrobeConfig;
+  primaryWeapon: PrimaryWeaponId;
+  teamCode: string;
+  online: boolean;
+  inMatch?: boolean;
+}
+
+export interface FriendRequestItem {
+  id: string;
+  fromIdNumber: string;
+  fromUid?: string | null;
+  fromName: string;
+  fromLevel: number;
+  fromWardrobe: WardrobeConfig;
+  fromPrimaryWeapon: PrimaryWeaponId;
+  toIdNumber: string;
+  toUid?: string | null;
+  toName: string;
+  createdAt: number;
+}
+
+export interface LobbyInviteItem {
+  id: string;
+  fromIdNumber: string;
+  fromName: string;
+  fromLevel: number;
+  teamCode: string;
+  createdAt: number;
+}
+
+export interface LobbyMember {
+  idNumber: string;
+  name: string;
+  level: number;
+  wardrobe: WardrobeConfig;
+  primaryWeapon: PrimaryWeaponId;
+  isHost: boolean;
+  online: boolean;
+}
+
+export interface TeamLobbyState {
+  teamCode: string;
+  hostIdNumber: string;
+  members: LobbyMember[];
+}
+
+export interface DuelPlayerSnapshot {
+  idNumber: string;
+  name: string;
+  level: number;
+  wardrobe: WardrobeConfig;
+  primaryWeapon: PrimaryWeaponId;
+  slot: 0 | 1;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  kills: number;
+  deaths: number;
+  roundWins: number;
+}
+
+export interface DuelRoomSnapshot {
+  roomId: string;
+  phase: 'countdown' | 'fighting' | 'round_end' | 'match_end';
+  round: number;
+  maxRounds: number;
+  winsNeeded: number;
+  countdownSec: number;
+  roundWinnerId: string | null;
+  matchWinnerId: string | null;
+  players: [DuelPlayerSnapshot, DuelPlayerSnapshot];
+}
+
+export interface DuelTransformPacket {
+  roomId: string;
+  idNumber: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  crouch: boolean;
+  aiming: boolean;
+  walkSpeed: number;
+  weaponId: PrimaryWeaponId;
+}
+

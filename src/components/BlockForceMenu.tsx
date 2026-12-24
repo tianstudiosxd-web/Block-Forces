@@ -9,17 +9,20 @@ import {
   User,
 } from 'lucide-react';
 import type {
+  FriendRequestItem,
   GameModeId,
   GameSettings,
   LoadoutConfig,
+  LobbyMember,
   PlayerAccount,
+  PublicPlayerSummary,
+  TeamLobbyState,
   WardrobeConfig,
 } from '../types/blockForce';
-import { createMinecraftEnvironment } from '../lib/environment';
+import { createBunkerWarehouseLobby } from '../lib/bunkerWarehouseLobby';
 import {
   type OperatorCharacterRig,
   applyStudioEnvironment,
-  createBlockForceArena,
   createOperatorCharacter,
   createStudioRenderer,
   detectSoftwareWebGL,
@@ -35,6 +38,7 @@ import {
   SettingsModal,
   WardrobeModal,
 } from './BlockForceModals';
+import { FriendsDrawer } from './FriendsDrawer';
 
 type ActiveModal = null | 'modes' | 'loadout' | 'wardrobe' | 'mail' | 'settings' | 'profile';
 
@@ -90,6 +94,16 @@ function BlockCoinIcon({ className }: { className?: string }) {
   );
 }
 
+interface TeammateRigEntry {
+  idNumber: string;
+  name: string;
+  level: number;
+  isHost: boolean;
+  rig: OperatorCharacterRig;
+  baseYaw: number;
+  headAnchor: THREE.Vector3;
+}
+
 interface BlockForceMenuProps {
   account: PlayerAccount;
   onUpdateLoadout: (loadout: LoadoutConfig) => void;
@@ -103,6 +117,22 @@ interface BlockForceMenuProps {
   onLaunchMode: (mode: GameModeId) => void;
   onReplayIntro: () => void;
   onResetAccount: () => void;
+  wsConnected: boolean;
+  googleEmail: string | null;
+  onGoogleSync: () => void;
+  team: TeamLobbyState | null;
+  friends: PublicPlayerSummary[];
+  incomingRequests: FriendRequestItem[];
+  outgoingRequests: FriendRequestItem[];
+  searchResults: PublicPlayerSummary[];
+  socialNotice: string;
+  onSearchPlayers: (query: string) => void;
+  onSendFriendRequest: (target: PublicPlayerSummary) => void;
+  onRespondRequest: (req: FriendRequestItem, accept: boolean) => void;
+  onRemoveFriend: (friendIdNumber: string) => void;
+  onJoinTeamCode: (code: string) => void;
+  onInviteFriend: (friendIdNumber: string) => void;
+  onLeaveTeam: () => void;
 }
 
 export function BlockForceMenu({
@@ -118,20 +148,51 @@ export function BlockForceMenu({
   onLaunchMode,
   onReplayIntro,
   onResetAccount,
+  wsConnected,
+  googleEmail,
+  onGoogleSync,
+  team,
+  friends,
+  incomingRequests,
+  outgoingRequests,
+  searchResults,
+  socialNotice,
+  onSearchPlayers,
+  onSendFriendRequest,
+  onRespondRequest,
+  onRemoveFriend,
+  onJoinTeamCode,
+  onInviteFriend,
+  onLeaveTeam,
 }: BlockForceMenuProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const heroRigRef = useRef<OperatorCharacterRig | null>(null);
+  const teammateRigsRef = useRef<TeammateRigEntry[]>([]);
+  const teammateTagRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const heroYawRef = useRef(Math.PI + 0.32);
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [friendsOpen, setFriendsOpen] = useState(false);
 
   const unreadCount = account.mails.filter((m) => !m.read || (m.reward && !m.claimed)).length;
   const neededXp = xpRequiredForLevel(account.level);
   const xpPct = Math.min(100, Math.round((account.xp / neededXp) * 100));
 
-  // Mount live 3D Minecraft island + bastion + animated hero once
+  const teammates: LobbyMember[] = (team?.members ?? []).filter(
+    (m) => m.idNumber !== account.idNumber,
+  );
+  const teammateSignature = teammates
+    .map(
+      (m) =>
+        `${m.idNumber}:${m.name}:${m.level}:${m.isHost}:${m.wardrobe.skin}:${m.wardrobe.headgear}:${m.wardrobe.weaponFinish}:${m.primaryWeapon}`,
+    )
+    .join('|');
+  const teammateCountRef = useRef(teammates.length);
+  teammateCountRef.current = teammates.length;
+
+  // Mount live 3D underground bunker warehouse + animated hero once
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -141,49 +202,66 @@ export function BlockForceMenu({
     const scene = new THREE.Scene();
     sceneRef.current = scene;
 
-    const horizon = new THREE.Color('#a4cef5');
-    scene.fog = new THREE.Fog(horizon, 60, 195);
+    const bunkerBackdrop = new THREE.Color('#0d1016');
+    scene.background = bunkerBackdrop;
+    scene.fog = new THREE.Fog(bunkerBackdrop, 11, 32);
     const envTex = applyStudioEnvironment(renderer, scene);
+    scene.environmentIntensity = 0.45;
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
     const camera = new THREE.PerspectiveCamera(
       46,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.2,
-      460,
+      80,
     );
 
-    const sunDir = new THREE.Vector3(0.48, 0.44, 0.76).normalize();
-    const hemi = new THREE.HemisphereLight('#c4e2ff', '#4b5f3d', 0.96);
+    const hemi = new THREE.HemisphereLight('#8cb4db', '#29231d', 0.68);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight('#fff2d1', 2.25);
-    sun.position.copy(sunDir).multiplyScalar(36);
-    sun.castShadow = !isSoftwareGl && account.settings.graphics !== 'performance';
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -22;
-    sun.shadow.camera.right = 22;
-    sun.shadow.camera.top = 22;
-    sun.shadow.camera.bottom = -22;
-    scene.add(sun);
 
-    const rim = new THREE.DirectionalLight('#8bc5ff', 0.85);
-    rim.position.set(-14, 10, -14);
-    scene.add(rim);
+    const keyLight = new THREE.DirectionalLight('#e8f1ff', 1.85);
+    keyLight.position.set(3.2, 8.2, 5.8);
+    keyLight.castShadow = !isSoftwareGl && account.settings.graphics !== 'performance';
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.left = -12;
+    keyLight.shadow.camera.right = 12;
+    keyLight.shadow.camera.top = 12;
+    keyLight.shadow.camera.bottom = -12;
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 28;
+    scene.add(keyLight);
+
+    const frontFill = new THREE.DirectionalLight('#9ac7ff', 0.55);
+    frontFill.position.set(-4.5, 3.0, 6.2);
+    scene.add(frontFill);
+
+    // Warm overhead bunker cage lights + blast-door rim light separating hero & back-slung weapon
+    const centerRimLight = new THREE.PointLight('#ffb14d', 28, 22, 1.5);
+    centerRimLight.position.set(0, 5.2, -5.5);
+    scene.add(centerRimLight);
+
+    const leftBayLight = new THREE.PointLight('#ffbe66', 16, 16, 1.6);
+    leftBayLight.position.set(-6.8, 6.2, -4.5);
+    scene.add(leftBayLight);
+
+    const rightBayLight = new THREE.PointLight('#ffbe66', 16, 16, 1.6);
+    rightBayLight.position.set(6.8, 6.2, -4.5);
+    scene.add(rightBayLight);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const env = createMinecraftEnvironment(24, maxAniso, sunDir, {
-      horizonColor: horizon,
-      fogNear: 60,
-      fogFar: 195,
+    const bunkerLobby = createBunkerWarehouseLobby(maxAniso, {
       isMobile: window.innerWidth < 900,
+      allowShadows: !isSoftwareGl && account.settings.graphics !== 'performance',
     });
-    scene.add(env.group);
+    scene.add(bunkerLobby.group);
 
-    const arena = createBlockForceArena(maxAniso);
-    scene.add(arena.group);
-
-    // Build initial hero operator on top of central citadel dais (y = 0.95)
+    // Build initial hero operator standing directly on the bunker warehouse floor (y = 0)
     const initialHero = createOperatorCharacter(account.wardrobe, account.loadout.primary);
-    initialHero.root.position.set(0, 0.95, 0);
+    initialHero.root.position.set(0, 0, 0);
     initialHero.root.rotation.y = heroYawRef.current;
     scene.add(initialHero.root);
     heroRigRef.current = initialHero;
@@ -203,20 +281,35 @@ export function BlockForceMenu({
     let timerId = 0;
     let isTimeout = false;
 
+    const projVec = new THREE.Vector3();
+
     const tick = () => {
       if (disposed) return;
       const dt = Math.min(clock.getDelta(), 0.05);
       elapsed += dt;
 
-      // Heroic low-angle camera framing soldier and towering upward AK-47
+      // Low-angle framing inside the bunker warehouse showcasing grounded operator(s) and back-slung weapons
       const aspect = camera.aspect;
-      const dist = aspect < 1.1 ? 6.4 : 4.95;
+      const hasTeammates = teammateCountRef.current > 0;
+      const dist =
+        aspect < 0.85
+          ? hasTeammates
+            ? 7.5
+            : 6.4
+          : aspect < 1.15
+            ? hasTeammates
+              ? 6.6
+              : 6.0
+            : hasTeammates
+              ? 5.85
+              : 4.95;
       camera.position.set(
         Math.sin(elapsed * 0.22) * 0.36,
-        2.26 + Math.sin(elapsed * 0.35) * 0.07,
+        1.31 + Math.sin(elapsed * 0.35) * 0.07,
         dist,
       );
-      camera.lookAt(0, 1.98, 0);
+      camera.lookAt(0, 1.03, 0);
+      camera.updateMatrixWorld();
 
       if (heroRigRef.current) {
         // Gentle idle turn back if not dragged
@@ -232,7 +325,28 @@ export function BlockForceMenu({
         heroRigRef.current.update(elapsed, 0, 0);
       }
 
-      env.update(elapsed, camera, false);
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      for (let i = 0; i < teammateRigsRef.current.length; i++) {
+        const entry = teammateRigsRef.current[i];
+        entry.rig.root.rotation.y = entry.baseYaw + Math.sin(elapsed * 0.42 + i * 1.4) * 0.04;
+        entry.rig.update(elapsed + i * 0.85, 0, 0);
+
+        const tagEl = teammateTagRefs.current[entry.idNumber];
+        if (tagEl) {
+          projVec.copy(entry.headAnchor).project(camera);
+          if (projVec.z >= -1 && projVec.z <= 1) {
+            const sx = (projVec.x * 0.5 + 0.5) * w;
+            const sy = (-projVec.y * 0.5 + 0.5) * h;
+            tagEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+            tagEl.style.opacity = '1';
+          } else {
+            tagEl.style.opacity = '0';
+          }
+        }
+      }
+
+      bunkerLobby.update(elapsed);
       renderer.render(scene, camera);
 
       scheduleNextFrame(renderer, isSoftwareGl, tick, (id, t) => {
@@ -251,12 +365,17 @@ export function BlockForceMenu({
       if (isTimeout) clearTimeout(timerId);
       else cancelAnimationFrame(timerId);
       window.removeEventListener('resize', onResize);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       if (heroRigRef.current) {
         heroRigRef.current.dispose();
         heroRigRef.current = null;
       }
-      env.dispose();
-      arena.dispose();
+      for (const entry of teammateRigsRef.current) {
+        scene.remove(entry.rig.root);
+        entry.rig.dispose();
+      }
+      teammateRigsRef.current = [];
+      bunkerLobby.dispose();
       envTex.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -275,11 +394,47 @@ export function BlockForceMenu({
       heroRigRef.current.dispose();
     }
     const nextHero = createOperatorCharacter(account.wardrobe, account.loadout.primary);
-    nextHero.root.position.set(0, 0.95, 0);
+    nextHero.root.position.set(0, 0, 0);
     nextHero.root.rotation.y = heroYawRef.current;
     scene.add(nextHero.root);
     heroRigRef.current = nextHero;
   }, [account.wardrobe, account.loadout.primary]);
+
+  // Spawn teammates standing side-by-side in the bunker lobby (1.58m spacing ensures zero player contact)
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+
+    for (const old of teammateRigsRef.current) {
+      scene.remove(old.rig.root);
+      old.rig.dispose();
+    }
+    teammateRigsRef.current = [];
+
+    // Slot 0 stands on right side (+X), Slot 1 stands on left side (-X), slightly back (-Z)
+    const slots: Array<{ x: number; z: number; yaw: number }> = [
+      { x: 1.58, z: -0.35, yaw: Math.PI - 0.28 },
+      { x: -1.58, z: -0.35, yaw: Math.PI + 0.08 },
+    ];
+
+    teammates.slice(0, 2).forEach((member, idx) => {
+      const slot = slots[idx];
+      const rig = createOperatorCharacter(member.wardrobe, member.primaryWeapon);
+      rig.root.position.set(slot.x, 0, slot.z);
+      rig.root.rotation.y = slot.yaw;
+      scene.add(rig.root);
+      teammateRigsRef.current.push({
+        idNumber: member.idNumber,
+        name: member.name,
+        level: member.level,
+        isHost: member.isHost,
+        rig,
+        baseYaw: slot.yaw,
+        headAnchor: new THREE.Vector3(slot.x, 2.08, slot.z),
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [teammateSignature]);
 
   const openModal = (modal: ActiveModal) => {
     soundEngine.unlock();
@@ -289,7 +444,7 @@ export function BlockForceMenu({
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden bg-[#5c94d6] select-none"
+      className="relative h-full w-full overflow-hidden bg-[#0d1016] select-none"
       onPointerDown={(e) => {
         if ((e.target as HTMLElement).closest('button, [role="dialog"]')) return;
         dragRef.current = { active: true, lastX: e.clientX };
@@ -454,9 +609,55 @@ export function BlockForceMenu({
         </button>
       </div>
 
+      {/* Floating 3D-projected Nameplates above joined teammates in lobby */}
+      <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+        {teammates.slice(0, 2).map((m) => (
+          <div
+            key={m.idNumber}
+            ref={(el) => {
+              teammateTagRefs.current[m.idNumber] = el;
+            }}
+            style={{ opacity: 0 }}
+            className="ore-inset absolute top-0 left-0 px-2 py-1 text-center whitespace-nowrap"
+          >
+            <div className="font-mc-ten text-[11px] leading-none text-white [text-shadow:0_1px_0_#141516]">
+              {m.name} {m.isHost && <span className="text-[#ffd24d]">★</span>}
+            </div>
+            <div className="font-mc-ten mt-0.5 text-[9px] leading-none text-[#8fe06a] tabular-nums">
+              LV.{m.level} · {m.primaryWeapon === 'awp' ? 'AWP' : 'AK-47'}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Collapsible Right-Side Friends Menu */}
+      <FriendsDrawer
+        open={friendsOpen}
+        onToggleOpen={() => setFriendsOpen((prev) => !prev)}
+        account={account}
+        wsConnected={wsConnected}
+        googleEmail={googleEmail}
+        onGoogleSync={onGoogleSync}
+        team={team}
+        friends={friends}
+        incomingRequests={incomingRequests}
+        outgoingRequests={outgoingRequests}
+        searchResults={searchResults}
+        notice={socialNotice}
+        onSearch={onSearchPlayers}
+        onSendFriendRequest={onSendFriendRequest}
+        onRespondRequest={onRespondRequest}
+        onRemoveFriend={onRemoveFriend}
+        onJoinTeamCode={onJoinTeamCode}
+        onInviteFriend={onInviteFriend}
+        onLeaveTeam={onLeaveTeam}
+        onStartDuel={() => onLaunchMode('duel')}
+      />
+
       {/* ────────── MODALS ────────── */}
       {activeModal === 'modes' && (
         <ModeSelectModal
+          teammateCount={teammates.length}
           onSelectMode={(mode) => {
             setActiveModal(null);
             onLaunchMode(mode);

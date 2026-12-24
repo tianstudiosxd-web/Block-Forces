@@ -10,6 +10,8 @@ const REAL_TEX_MAP: Record<string, string> = {
   ex_sp_barrel_top: 'barrel_top',
   grass_side: 'grass_block_side',
   grass_top: 'grass_block_top',
+  hay_block_side: 'hay_block_side',
+  hay_block_top: 'hay_block_top',
   iron_block: 'iron_block',
   mossy_stone_bricks: 'mossy_stone_bricks',
   oak_leaves: 'oak_leaves',

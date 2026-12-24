@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Dices, Lock, User, X } from 'lucide-react';
+import { Dices, User, X } from 'lucide-react';
 import { createMinecraftEnvironment } from '../lib/environment';
 import {
   applyStudioEnvironment,
@@ -14,13 +14,16 @@ import { soundEngine } from '../lib/soundEngine';
 
 interface BlockForceLoginProps {
   onCreateGuest: (name: string) => void;
+  onGoogleLogin: () => Promise<void> | void;
 }
 
-export function BlockForceLogin({ onCreateGuest }: BlockForceLoginProps) {
+export function BlockForceLogin({ onCreateGuest, onGoogleLogin }: BlockForceLoginProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [nameModalOpen, setNameModalOpen] = useState(false);
   const [playerName, setPlayerName] = useState(() => randomGuestName());
   const [errorMsg, setErrorMsg] = useState('');
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleError, setGoogleError] = useState('');
 
   useEffect(() => {
     const container = mountRef.current;
@@ -125,6 +128,20 @@ export function BlockForceLogin({ onCreateGuest }: BlockForceLoginProps) {
     setNameModalOpen(true);
   };
 
+  const handleGoogleSignIn = async () => {
+    soundEngine.unlock();
+    soundEngine.playClick();
+    setGoogleError('');
+    setGoogleBusy(true);
+    try {
+      await onGoogleLogin();
+    } catch {
+      setGoogleError('Google sign-in dibatalkan atau terblokir popup.');
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
   const handleConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = sanitizePlayerName(playerName);
@@ -161,7 +178,7 @@ export function BlockForceLogin({ onCreateGuest }: BlockForceLoginProps) {
               Sign In
             </h2>
             <p className="font-mc-ten mt-1 text-xs leading-snug text-[#c6cbd1]">
-              Guest mode only during development
+              Guest or Google Cloud Sync for Mabar &amp; Duel
             </p>
           </div>
 
@@ -179,19 +196,25 @@ export function BlockForceLogin({ onCreateGuest }: BlockForceLoginProps) {
 
             <button
               type="button"
-              disabled
-              className="ore-btn-locked flex min-h-[44px] w-full cursor-not-allowed items-center justify-center gap-2 px-4 py-2"
+              disabled={googleBusy}
+              onClick={() => void handleGoogleSignIn()}
+              className="ore-btn-stone flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 px-4 py-2 disabled:opacity-60"
             >
-              <Lock className="h-4 w-4 shrink-0 text-[#8b9096]" />
-              <span className="font-mc-ten text-sm tracking-wider text-[#9ea4ab] uppercase">
-                Account Sync Soon
+              <span className="font-mc-ten text-sm tracking-wider uppercase">
+                {googleBusy ? 'Connecting...' : 'Google Account Sync'}
               </span>
             </button>
           </div>
 
+          {googleError && (
+            <p className="font-mc-ten mt-2.5 text-center text-[11px] text-[#ffb4a2]">
+              {googleError}
+            </p>
+          )}
+
           <div className="ore-inset mt-4 px-3 py-2 text-center">
             <p className="font-mc-ten text-[11px] leading-snug text-[#d0d5dc]">
-              Creates your local Player Name &amp; ID Number
+              Creates your Player Name, ID Number &amp; Team Code for Mabar
             </p>
           </div>
         </section>

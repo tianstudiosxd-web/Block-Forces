@@ -131,9 +131,17 @@ export type BlockTexKind =
   | 'grass_trim'
   | 'oak_leaves'
   | 'spruce_log_top'
-  | 'crate_top';
+  | 'crate_top'
+  | 'hazard_stripe'
+  | 'steel_grate'
+  | 'bunker_lamp'
+  | 'ammo_crate'
+  | 'blast_door'
+  | 'bunker_steel'
+  | 'hay_block_side'
+  | 'hay_block_top';
 
-const REAL_BLOCK_TEX_KEY: Record<BlockTexKind, string> = {
+const REAL_BLOCK_TEX_KEY: Partial<Record<BlockTexKind, string>> = {
   stone_bricks: 'stone_bricks',
   mossy_bricks: 'mossy_stone_bricks',
   cobblestone: 'cobblestone',
@@ -152,6 +160,8 @@ const REAL_BLOCK_TEX_KEY: Record<BlockTexKind, string> = {
   deepslate_tiles: 'deepslate_tiles',
   grass_trim: 'grass_side',
   oak_leaves: 'oak_leaves',
+  hay_block_side: 'hay_block_side',
+  hay_block_top: 'hay_block_top',
 };
 
 export function createPixelBlockTexture(
@@ -277,6 +287,86 @@ export function createPixelBlockTexture(
         if (border) put(x, y, '#4e3924');
         else if (plank) put(x, y, '#59422b');
         else put(x, y, h > 0.5 ? '#8a6946' : '#785a3b');
+      } else if (kind === 'hazard_stripe') {
+        const band = (x + y) % 8 < 4;
+        if (band) {
+          put(x, y, h > 0.65 ? '#f2bd33' : h < 0.25 ? '#cf9817' : '#e0aa22');
+        } else {
+          put(x, y, h > 0.7 ? '#2c3036' : '#1b1e22');
+        }
+      } else if (kind === 'steel_grate') {
+        const hole = x % 4 >= 1 && x % 4 <= 2 && y % 4 >= 1 && y % 4 <= 2;
+        if (hole) {
+          put(x, y, '#14171c');
+        } else if (x % 4 === 0 || y % 4 === 0) {
+          put(x, y, h > 0.5 ? '#525b68' : '#464e59');
+        } else {
+          put(x, y, h > 0.55 ? '#3b424d' : '#2f353f');
+        }
+      } else if (kind === 'bunker_lamp') {
+        const frame = x <= 1 || x >= 14 || y <= 1 || y >= 14;
+        const bar = x === 7 || x === 8 || y === 7 || y === 8;
+        if (frame) {
+          put(x, y, '#262a30');
+        } else if (bar && (x === 0 || y === 0 || x % 7 === 0 || y % 7 === 0)) {
+          put(x, y, '#3f454f');
+        } else {
+          const dist = Math.hypot(x - 7.5, y - 7.5);
+          put(x, y, dist < 3.6 ? '#fff6d6' : dist < 5.8 ? '#ffe094' : '#f2bd5c');
+        }
+      } else if (kind === 'ammo_crate') {
+        const rim = x === 0 || x === 15 || y === 0 || y === 15;
+        const latch = y >= 5 && y <= 7 && x >= 6 && x <= 9;
+        const band = y === 4 || y === 11;
+        if (rim) {
+          put(x, y, '#28301c');
+        } else if (latch) {
+          put(x, y, h > 0.5 ? '#e0ba51' : '#b89235');
+        } else if (band) {
+          put(x, y, '#313b22');
+        } else {
+          put(x, y, h > 0.72 ? '#596b42' : h < 0.25 ? '#3c492b' : '#4a5a36');
+        }
+      } else if (kind === 'blast_door') {
+        const rivet = (x === 3 || x === 11) && (y === 3 || y === 11);
+        const subtleGrain = hash2(x, Math.floor(y / 2), 97);
+        if (rivet) {
+          put(x, y, '#5e6878');
+        } else if (y % 8 === 0 && h > 0.35) {
+          put(x, y, '#333a46');
+        } else {
+          const v = Math.round(58 + subtleGrain * 10 + h * 6);
+          put(x, y, `rgb(${v},${v + 4},${v + 10})`);
+        }
+      } else if (kind === 'bunker_steel') {
+        const streak = hash2(Math.floor(x / 2), y, 53);
+        const v = Math.round(142 + streak * 16 + h * 10);
+        put(x, y, `rgb(${v},${v + 3},${v + 8})`);
+      } else if (kind === 'hay_block_side') {
+        if (y === 4 || y === 11) {
+          put(x, y, h > 0.4 ? '#9e3322' : '#7d2417');
+        } else {
+          const strand = hash2(x, Math.floor(y / 3), 89);
+          put(
+            x,
+            y,
+            strand > 0.65
+              ? '#c9a634'
+              : strand < 0.28
+                ? '#9c7b1e'
+                : h > 0.5
+                  ? '#b89428'
+                  : '#ab8720',
+          );
+        }
+      } else if (kind === 'hay_block_top') {
+        const edge = x === 0 || x === 15 || y === 0 || y === 15;
+        const ring = x === 4 || x === 11 || y === 4 || y === 11;
+        if (edge || ring) {
+          put(x, y, h > 0.5 ? '#96761c' : '#856717');
+        } else {
+          put(x, y, h > 0.55 ? '#ccaa39' : '#b59227');
+        }
       } else {
         // grass_trim
         if (y < 4) put(x, y, h > 0.5 ? '#4da332' : '#3d8726');
@@ -296,19 +386,21 @@ export function createPixelBlockTexture(
   tex.wrapT = THREE.RepeatWrapping;
 
   const realKey = REAL_BLOCK_TEX_KEY[kind];
-  const applyRealTexture = () => {
-    ctx.imageSmoothingEnabled = false;
-    ctx.clearRect(0, 0, size, size);
-    const drawn = tryDrawRealTex(ctx, realKey);
-    if (drawn) {
-      tex.needsUpdate = true;
+  if (realKey) {
+    const applyRealTexture = () => {
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, size, size);
+      const drawn = tryDrawRealTex(ctx, realKey);
+      if (drawn) {
+        tex.needsUpdate = true;
+      }
+      return drawn;
+    };
+    if (!applyRealTexture()) {
+      ensureRealTexLoaded(realKey, () => {
+        applyRealTexture();
+      });
     }
-    return drawn;
-  };
-  if (!applyRealTexture()) {
-    ensureRealTexLoaded(realKey, () => {
-      applyRealTexture();
-    });
   }
 
   tex.needsUpdate = true;
@@ -415,14 +507,15 @@ export function createOperatorCharacter(
   // Authentic Minecraft helmet/visor proportions (in humanoid pixel units on 8x8x8 head)
   attachHeadgearMeshes(humanoid.head, wardrobe.headgear, geos, mats);
 
-  // Mount selected primary weapon Bedrock model in epic one-handed upward hero pose
+  // Mount selected primary weapon diagonally slung across the player's back (flush against back jacket, zero clipping)
   const isAwp = weaponId === 'awp';
-  const WEAPON_SCALE_MULTIPLIER = isAwp ? 6.6 : 7.6;
-  const WEAPON_SCALE = WEAPON_SCALE_MULTIPLIER / 16;
+  const WEAPON_SCALE_MULTIPLIER = isAwp ? 5.8 : 6.8;
   const weaponMount = new THREE.Group();
-  weaponMount.rotation.order = 'YXZ';
-  const baseMountPos = new THREE.Vector3(7.4, 0.6, -7.3);
-  const baseMountRot = new THREE.Vector3(0.96, 0.0, 0.0);
+  weaponMount.rotation.order = 'ZYX';
+  const baseMountPos = isAwp
+    ? new THREE.Vector3(0.95, -5.70, 3.22)
+    : new THREE.Vector3(1.35, -5.85, 3.08);
+  const baseMountRot = new THREE.Vector3(0, -Math.PI / 2, isAwp ? 0.88 : 0.82);
   weaponMount.position.copy(baseMountPos);
   weaponMount.rotation.set(baseMountRot.x, baseMountRot.y, baseMountRot.z);
   humanoid.body.add(weaponMount);
@@ -440,11 +533,11 @@ export function createOperatorCharacter(
         rig.dispose();
         return;
       }
-      // Seat pistol grip center inside the Minecraft fist
+      // Center Bedrock rig bounding box onto the back-sling pivot so it rests flush on the torso back
       rig.root.position.set(
-        -3.0 * WEAPON_SCALE,
-        (isAwp ? -18.5 : -19.5) * WEAPON_SCALE,
-        (isAwp ? 5.6 : 4.4) * WEAPON_SCALE,
+        isAwp ? -1.40 : -1.47,
+        isAwp ? -8.17 : -8.68,
+        isAwp ? 7.51 : 5.47,
       );
       loadedWeapon = rig;
       weaponMount.add(rig.root);
@@ -454,7 +547,7 @@ export function createOperatorCharacter(
       // Ignore asset load failure gracefully
     });
 
-  // Epic tactical poster stance: wide planted boots, weapon shoulder forward, chin slightly raised
+  // Balanced tactical poster stance: wide planted boots, relaxed arms at sides, rifle slung on back
   const stanceDropY = 11.62;
   humanoid.waist.position.y = stanceDropY;
   humanoid.waist.rotation.order = 'YXZ';
@@ -468,13 +561,14 @@ export function createOperatorCharacter(
   humanoid.head.rotation.order = 'YXZ';
   humanoid.head.rotation.set(-0.05, -0.14, 0);
 
-  // Pre-allocated scratch math for zero-allocation analytic hand-to-grip IK
+  // Pre-allocated scratch math for natural combat-ready arm placement
   const rightShoulderPos = new THREE.Vector3(5, -2, 0);
   const leftShoulderPos = new THREE.Vector3(-5, -2, 0);
   const rightArmPalmDir = new THREE.Vector3(1, -8.5, 0).normalize();
   const leftArmPalmDir = new THREE.Vector3(-1, -8.5, 0).normalize();
-  const fallbackRightPalm = baseMountPos.clone();
+  const freeRightHandTarget = new THREE.Vector3(7.5, -9.8, -1.2);
   const freeLeftHandTarget = new THREE.Vector3(-7.6, -9.8, -1.6);
+  const _rightHandTarget = new THREE.Vector3();
   const _leftHandTarget = new THREE.Vector3();
   const _armDir = new THREE.Vector3();
   const _ikQuat = new THREE.Quaternion();
@@ -500,11 +594,11 @@ export function createOperatorCharacter(
     arm.scale.set(1, THREE.MathUtils.clamp(dist / 8.56, 0.88, 1.10), 1);
   };
 
-  // Apply initial hero grip pose immediately so frame 0 has zero T-pose flash
-  aimArmToPalm(humanoid.rightArm, rightShoulderPos, rightArmPalmDir, fallbackRightPalm, 0.18);
+  // Apply initial relaxed stance immediately so frame 0 has zero T-pose flash
+  aimArmToPalm(humanoid.rightArm, rightShoulderPos, rightArmPalmDir, freeRightHandTarget, 0.14);
   aimArmToPalm(humanoid.leftArm, leftShoulderPos, leftArmPalmDir, freeLeftHandTarget, -0.18);
 
-  const update = (timeSec: number, walkSpeed = 0, recoil = 0) => {
+  const update = (timeSec: number, walkSpeed = 0, _recoil = 0) => {
     const dt = lastTimeSec > 0 ? THREE.MathUtils.clamp(timeSec - lastTimeSec, 0, 0.05) : 0;
     lastTimeSec = timeSec;
 
@@ -520,40 +614,45 @@ export function createOperatorCharacter(
       0,
     );
 
-    // Epic subtle lift-and-settle idle motion on raised one-handed AK-47
-    weaponMount.position.set(
-      baseMountPos.x + sway * 0.18,
-      baseMountPos.y + breath * 0.26,
-      baseMountPos.z - recoil * 0.35,
-    );
-    weaponMount.rotation.set(
-      baseMountRot.x + breath * 0.028 + recoil * 0.12,
-      baseMountRot.y + sway * 0.022,
-      baseMountRot.z + sway * 0.012,
-    );
+    // Keep weapon anchored solidly against the character's back (inherits torso breath & twist)
+    weaponMount.position.copy(baseMountPos);
+    weaponMount.rotation.set(baseMountRot.x, baseMountRot.y, baseMountRot.z);
 
     if (walkSpeed > 0.1) {
       const swing = Math.sin(timeSec * 10.5) * 0.58 * Math.min(1, walkSpeed);
       humanoid.leftLeg.rotation.set(swing, 0, -0.02);
       humanoid.rightLeg.rotation.set(-swing, 0, 0.02);
+      _rightHandTarget.set(
+        freeRightHandTarget.x,
+        freeRightHandTarget.y,
+        freeRightHandTarget.z + Math.sin(timeSec * 10.5) * 4.5 * Math.min(1, walkSpeed),
+      );
+      _leftHandTarget.set(
+        freeLeftHandTarget.x,
+        freeLeftHandTarget.y,
+        freeLeftHandTarget.z - Math.sin(timeSec * 10.5) * 4.5 * Math.min(1, walkSpeed),
+      );
     } else {
       humanoid.leftLeg.rotation.set(0.20, 0.12, -0.10);
       humanoid.rightLeg.rotation.set(-0.24, -0.16, 0.09);
+      _rightHandTarget.set(
+        freeRightHandTarget.x + breath * 0.12,
+        freeRightHandTarget.y + breath * 0.14,
+        freeRightHandTarget.z - sway * 0.22,
+      );
+      _leftHandTarget.set(
+        freeLeftHandTarget.x - breath * 0.12,
+        freeLeftHandTarget.y + breath * 0.14,
+        freeLeftHandTarget.z + sway * 0.22,
+      );
     }
 
-    // Free left arm sways subtly at combat-ready swagger position
-    _leftHandTarget.set(
-      freeLeftHandTarget.x - breath * 0.12,
-      freeLeftHandTarget.y + breath * 0.14,
-      freeLeftHandTarget.z + sway * 0.22,
-    );
+    aimArmToPalm(humanoid.rightArm, rightShoulderPos, rightArmPalmDir, _rightHandTarget, 0.14);
     aimArmToPalm(humanoid.leftArm, leftShoulderPos, leftArmPalmDir, _leftHandTarget, -0.18);
 
-    // Advance unmodified AK-47 idle clip and lock right fist dead-center on the wooden pistol grip
     if (loadedWeapon) {
       loadedWeapon.update(dt);
     }
-    aimArmToPalm(humanoid.rightArm, rightShoulderPos, rightArmPalmDir, weaponMount.position, 0.08);
   };
 
   const dispose = () => {
@@ -657,6 +756,156 @@ export function createEnemyBot(variant: 'raider' | 'heavy' = 'raider'): EnemyBot
     },
   };
 }
+
+export interface DuelOpponentRig {
+  group: THREE.Group;
+  weaponId: PrimaryWeaponId;
+  setPose: (params: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+    crouch: boolean;
+    walkSpeed: number;
+    dt: number;
+  }) => void;
+  triggerRecoil: () => void;
+  dispose: () => void;
+}
+
+export function createDuelOpponentRig(
+  wardrobe: WardrobeConfig,
+  weaponId: PrimaryWeaponId = 'ak47',
+): DuelOpponentRig {
+  const group = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+
+  const skin = getSkinSpec(wardrobe.skin);
+  const skinTex = createPlayerSkinTexture(skin);
+  const humanoid = createMinecraftHumanoid(skinTex, {
+    castShadow: true,
+    receiveShadow: true,
+    scaleMultiplier: 1.0,
+  });
+
+  // Rotate humanoid so its local -Z front turns into +Z, matching game yaw (+PI)
+  humanoid.root.rotation.y = Math.PI;
+  group.add(humanoid.root);
+
+  attachHeadgearMeshes(humanoid.head, wardrobe.headgear, geos, mats);
+
+  const isAwp = weaponId === 'awp';
+  const baseRightArmX = Math.PI / 2 - 0.08;
+  const baseRightArmY = 0.12;
+  const baseLeftArmX = Math.PI / 2 - 0.16;
+  humanoid.rightArm.rotation.order = 'YXZ';
+  humanoid.leftArm.rotation.order = 'YXZ';
+  humanoid.head.rotation.order = 'YXZ';
+  humanoid.rightArm.rotation.set(baseRightArmX, baseRightArmY, 0);
+  humanoid.leftArm.rotation.set(baseLeftArmX, -0.58, 0);
+
+  const weaponSocket = new THREE.Group();
+  weaponSocket.rotation.order = 'XYZ';
+  weaponSocket.rotation.set(-baseRightArmX, -baseRightArmY, 0);
+  weaponSocket.position.set(isAwp ? -0.45 : -0.6, -1.0, isAwp ? -0.8 : -0.5);
+  humanoid.rightItem.add(weaponSocket);
+
+  let disposed = false;
+  let loadedWeapon: Ak47Rig | null = null;
+  void loadWeaponRig(weaponId, {
+    showHands: false,
+    scaleMultiplier: isAwp ? 7.6 : 8.2,
+    castShadow: true,
+    receiveShadow: false,
+  })
+    .then((rig) => {
+      if (disposed) {
+        rig.dispose();
+        return;
+      }
+      rig.root.position.set(
+        isAwp ? -1.45 : -1.54,
+        isAwp ? -10.8 : -11.3,
+        isAwp ? 4.4 : 3.3,
+      );
+      loadedWeapon = rig;
+      weaponSocket.add(rig.root);
+    })
+    .catch(() => {
+      // Ignore asset load failure gracefully
+    });
+
+  let walkPhase = 0;
+  let crouchBlend = 0;
+  let recoilAmt = 0;
+
+  const setPose: DuelOpponentRig['setPose'] = ({
+    x,
+    y,
+    z,
+    yaw,
+    pitch,
+    crouch,
+    walkSpeed,
+    dt,
+  }) => {
+    crouchBlend = THREE.MathUtils.damp(crouchBlend, crouch ? 1 : 0, 14, dt);
+    recoilAmt = THREE.MathUtils.damp(recoilAmt, 0, 16, dt);
+
+    group.position.set(x, y, z);
+    group.rotation.y = yaw + Math.PI;
+
+    // Subtle Minecraft-style crouch drop on torso & legs
+    humanoid.waist.position.y = 12 - crouchBlend * 3.4;
+    humanoid.waist.rotation.x = crouchBlend * 0.38;
+    humanoid.leftLeg.position.y = 12 - crouchBlend * 1.6;
+    humanoid.rightLeg.position.y = 12 - crouchBlend * 1.6;
+
+    if (walkSpeed > 0.15) {
+      walkPhase += dt * Math.min(2.4, walkSpeed / 5.2) * 8.5;
+    }
+    const legAmp = Math.min(0.55, (walkSpeed / 7.5) * 0.55);
+    const swing = Math.sin(walkPhase) * legAmp;
+    humanoid.leftLeg.rotation.x = swing;
+    humanoid.rightLeg.rotation.x = -swing;
+
+    const clampedPitch = THREE.MathUtils.clamp(pitch, -0.85, 0.85);
+    humanoid.head.rotation.x = -clampedPitch * 0.85;
+    humanoid.rightArm.rotation.x = baseRightArmX - clampedPitch * 0.75 + recoilAmt * 0.14;
+    humanoid.leftArm.rotation.x = baseLeftArmX - clampedPitch * 0.75 + recoilAmt * 0.14;
+    if (loadedWeapon) {
+      loadedWeapon.update(dt);
+    }
+  };
+
+  const triggerRecoil = () => {
+    recoilAmt = 1;
+  };
+
+  const dispose = () => {
+    disposed = true;
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    if (loadedWeapon) {
+      weaponSocket.remove(loadedWeapon.root);
+      loadedWeapon.dispose();
+      loadedWeapon = null;
+    }
+    humanoid.dispose();
+    skinTex.dispose();
+  };
+
+  return {
+    group,
+    weaponId,
+    setPose,
+    triggerRecoil,
+    dispose,
+  };
+}
+
 
 export type BlockSurfaceKind = 'stone' | 'cobble' | 'wood' | 'obsidian' | 'metal' | 'leaves';
 

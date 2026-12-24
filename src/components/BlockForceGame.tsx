@@ -9,15 +9,25 @@ import {
   RefreshCw,
   RotateCcw,
 } from 'lucide-react';
-import type { GameResult, PlayerAccount } from '../types/blockForce';
+import type {
+  DuelRoomSnapshot,
+  DuelTransformPacket,
+  GameModeId,
+  GameResult,
+  PlayerAccount,
+  PrimaryWeaponId,
+  WardrobeConfig,
+} from '../types/blockForce';
 import { createMinecraftEnvironment } from '../lib/environment';
 import {
   type ArenaCollider,
   type BlockSurfaceKind,
+  type DuelOpponentRig,
   type EnemyBotRig,
   applyStudioEnvironment,
   createBlockForceArena,
   createBulletHoleTexture,
+  createDuelOpponentRig,
   createEnemyBot,
   createMinecraftLeafTexture,
   createPixelBlockTexture,
@@ -26,8 +36,14 @@ import {
   scheduleNextFrame,
 } from '../lib/blockForceScene';
 import { type WeaponRig, loadWeaponRig } from '../lib/bedrockModel';
-import { getSkinSpec, getTacticalSpec, getWeaponSpec } from '../lib/blockForceStore';
+import {
+  createDefaultWardrobe,
+  getSkinSpec,
+  getTacticalSpec,
+  getWeaponSpec,
+} from '../lib/blockForceStore';
 import { createPlayerSkinTexture } from '../lib/minecraftHumanoid';
+import { multiplayerClient } from '../lib/multiplayerClient';
 import { soundEngine } from '../lib/soundEngine';
 import {
   clampTouchControlToViewport,
@@ -38,8 +54,9 @@ import { BlockKitIcon3D } from './BlockKitIcon3D';
 import { MedkitIcon3D } from './MedkitIcon3D';
 
 interface BlockForceGameProps {
-  mode: 'skirmish' | 'target_range';
+  mode: GameModeId;
   account: PlayerAccount;
+  duelRoom?: DuelRoomSnapshot | null;
   onFinishMatch: (result: Omit<GameResult, 'leveledUp' | 'newLevel'>) => GameResult;
   onExitMenu: () => void;
 }
@@ -66,6 +83,14 @@ interface HudState {
   aiming: boolean;
   enemyAimed: boolean;
   crosshairSpread: number;
+  duelRound: number;
+  duelMaxRounds: number;
+  duelMyWins: number;
+  duelOppWins: number;
+  duelOppHp: number;
+  duelOppName: string;
+  duelPhase: 'countdown' | 'fighting' | 'round_end' | 'match_end';
+  duelCountdown: number;
 }
 
 interface EnemyEntity {
@@ -152,6 +177,7 @@ const MEDKIT_COOLDOWN = 0.85;
 export function BlockForceGame({
   mode,
   account,
+  duelRoom = null,
   onFinishMatch,
   onExitMenu,
 }: BlockForceGameProps) {
@@ -168,6 +194,9 @@ export function BlockForceGame({
 
   const primaryWeapon = getWeaponSpec(account.loadout.primary);
   const tacticalKit = getTacticalSpec(account.loadout.tactical);
+
+  const initialDuelMe = duelRoom?.players.find((p) => p.idNumber === account.idNumber);
+  const initialDuelOpp = duelRoom?.players.find((p) => p.idNumber !== account.idNumber);
 
   const inputRef = useRef({
     moveX: 0,
@@ -217,10 +246,23 @@ export function BlockForceGame({
     killFlash: false,
     damageFlash: 0,
     paused: false,
-    banner: mode === 'skirmish' ? 'Wave 1' : 'Target Range',
+    banner:
+      mode === 'duel'
+        ? `Duel Ronde ${duelRoom?.round ?? 1}`
+        : mode === 'skirmish'
+          ? 'Wave 1'
+          : 'Target Range',
     aiming: false,
     enemyAimed: false,
     crosshairSpread: 6,
+    duelRound: duelRoom?.round ?? 1,
+    duelMaxRounds: duelRoom?.maxRounds ?? 5,
+    duelMyWins: initialDuelMe?.roundWins ?? 0,
+    duelOppWins: initialDuelOpp?.roundWins ?? 0,
+    duelOppHp: initialDuelOpp?.hp ?? 100,
+    duelOppName: initialDuelOpp?.name ?? 'Opponent',
+    duelPhase: duelRoom?.phase ?? 'countdown',
+    duelCountdown: duelRoom?.countdownSec ?? 3,
   });
 
   useEffect(() => {
@@ -680,6 +722,7 @@ export function BlockForceGame({
     let pendingAwpShell = false;
     let fireCooldown = 0;
     let boltDelayTimer = -1;
+    let pendingEmptyReloadTimer = -1;
     let recoilKick = 0;
     let sprayHeat = 0;
     let sprayPauseTimer = 0;
@@ -704,10 +747,59 @@ export function BlockForceGame({
     let hitTimer = 0;
     let killTimer = 0;
     let damageFlash = 0;
-    let banner = mode === 'skirmish' ? 'Wave 1' : 'Target Range';
+    let banner =
+      mode === 'duel'
+        ? `Duel Ronde ${duelRoom?.round ?? 1}`
+        : mode === 'skirmish'
+          ? 'Wave 1'
+          : 'Target Range';
     let bannerTimer = 2.0;
     let nextId = 1;
     let waveTransitionTimer = 0;
+
+    // 1v1 Duel PvP runtime state
+    const duelRoomId = duelRoom?.roomId ?? '';
+    const duelMySlot = initialDuelMe?.slot ?? 0;
+    let duelRound = duelRoom?.round ?? 1;
+    const duelMaxRounds = duelRoom?.maxRounds ?? 5;
+    let duelMyWins = initialDuelMe?.roundWins ?? 0;
+    let duelOppWins = initialDuelOpp?.roundWins ?? 0;
+    let duelOppHp = initialDuelOpp?.hp ?? 100;
+    let duelOppAlive = initialDuelOpp?.alive ?? true;
+    const duelOppName = initialDuelOpp?.name ?? 'Opponent';
+    let duelOppWardrobe: WardrobeConfig = initialDuelOpp?.wardrobe ?? createDefaultWardrobe();
+    let duelOppWeaponId: PrimaryWeaponId = initialDuelOpp?.primaryWeapon ?? 'ak47';
+    let duelPhase: 'countdown' | 'fighting' | 'round_end' | 'match_end' =
+      duelRoom?.phase ?? 'countdown';
+    let duelCountdown = duelRoom?.countdownSec ?? 3;
+    const duelOppStartZ = duelMySlot === 0 ? -18 : 18;
+    const duelOppStartYaw = duelMySlot === 0 ? Math.PI : 0;
+    const oppPos = new THREE.Vector3(0, 0, duelOppStartZ);
+    const oppTarget = {
+      x: 0,
+      y: 0,
+      z: duelOppStartZ,
+      yaw: duelOppStartYaw,
+      pitch: 0,
+      crouch: false,
+      aiming: false,
+      walkSpeed: 0,
+    };
+    let oppRig: DuelOpponentRig | null = null;
+    let duelMoveSyncTimer = 0;
+
+    const ensureDuelOpponentRig = (wardrobe: WardrobeConfig, weaponId: PrimaryWeaponId) => {
+      if (mode !== 'duel') return;
+      if (oppRig && oppRig.weaponId === weaponId) return;
+      if (oppRig) {
+        dynamicGroup.remove(oppRig.group);
+        oppRig.dispose();
+        oppRig = null;
+      }
+      oppRig = createDuelOpponentRig(wardrobe, weaponId);
+      oppRig.group.position.copy(oppPos);
+      dynamicGroup.add(oppRig.group);
+    };
 
     const getCurrentWeapon = () => primaryWeapon;
 
@@ -1394,11 +1486,71 @@ export function BlockForceGame({
       });
     };
 
+    const resetDuelSpawn = (roundNum: number) => {
+      clearDynamicEntities();
+      const mySpawnZ = duelMySlot === 0 ? 18 : -18;
+      const mySpawnYaw = duelMySlot === 0 ? 0 : Math.PI;
+      const oppSpawnZ = duelMySlot === 0 ? -18 : 18;
+      const oppSpawnYaw = duelMySlot === 0 ? Math.PI : 0;
+
+      playerPos.set(0, PLAYER_HEIGHT, mySpawnZ);
+      playerVel.set(0, 0, 0);
+      yaw = mySpawnYaw;
+      pitch = 0;
+      grounded = true;
+      hp = 100;
+      ammo = primaryWeapon.magSize;
+      reloading = false;
+      reloadTimer = 0;
+      boltDelayTimer = -1;
+      pendingEmptyReloadTimer = -1;
+      recoilCamPitch = 0;
+      recoilCamYaw = 0;
+      weaponRecoilZ = 0;
+      sprayHeat = 0;
+      shotsInBurst = 0;
+      medkits = MEDKIT_START_CHARGES;
+      kitCharges = tacticalKit.charges;
+      duelOppHp = 100;
+      duelOppAlive = true;
+      duelRound = roundNum;
+
+      oppPos.set(0, 0, oppSpawnZ);
+      oppTarget.x = 0;
+      oppTarget.y = 0;
+      oppTarget.z = oppSpawnZ;
+      oppTarget.yaw = oppSpawnYaw;
+      oppTarget.pitch = 0;
+      oppTarget.crouch = false;
+      oppTarget.walkSpeed = 0;
+      ensureDuelOpponentRig(duelOppWardrobe, duelOppWeaponId);
+      if (oppRig) {
+        oppRig.group.visible = true;
+        oppRig.setPose({
+          x: oppPos.x,
+          y: oppPos.y,
+          z: oppPos.z,
+          yaw: oppTarget.yaw,
+          pitch: 0,
+          crouch: false,
+          walkSpeed: 0,
+          dt: 0,
+        });
+      }
+      ak47Rig?.playAction(`animation.${weaponAnimPrefix}.draw`);
+      banner = `Duel Ronde ${roundNum}`;
+      bannerTimer = 2.0;
+    };
+
     const resetMatch = () => {
       clearDynamicEntities();
-      playerPos.set(0, PLAYER_HEIGHT, mode === 'target_range' ? 6 : 16);
+      playerPos.set(
+        0,
+        PLAYER_HEIGHT,
+        mode === 'duel' ? (duelMySlot === 0 ? 18 : -18) : mode === 'target_range' ? 6 : 16,
+      );
       playerVel.set(0, 0, 0);
-      yaw = 0;
+      yaw = mode === 'duel' && duelMySlot === 1 ? Math.PI : 0;
       pitch = 0;
       grounded = true;
       hp = 100;
@@ -1410,6 +1562,7 @@ export function BlockForceGame({
       pendingAwpShell = false;
       fireCooldown = 0;
       boltDelayTimer = -1;
+      pendingEmptyReloadTimer = -1;
       recoilKick = 0;
       sprayHeat = 0;
       sprayPauseTimer = 0;
@@ -1465,7 +1618,9 @@ export function BlockForceGame({
       ak47Rig?.playAction(`animation.${weaponAnimPrefix}.draw`);
       setResult(null);
 
-      if (mode === 'skirmish') {
+      if (mode === 'duel') {
+        resetDuelSpawn(duelRound);
+      } else if (mode === 'skirmish') {
         spawnWave(1);
       } else {
         spawnRangeTargets();
@@ -1504,19 +1659,23 @@ export function BlockForceGame({
       document.exitPointerLock?.();
       const accuracy = shotsFired > 0 ? Math.min(100, Math.round((shotsHit / shotsFired) * 100)) : 0;
       const xpEarned =
-        mode === 'skirmish'
-          ? (victory ? 120 : 45) + kills * 18
-          : 0;
+        mode === 'duel'
+          ? (victory ? 160 : 65) + kills * 24
+          : mode === 'skirmish'
+            ? (victory ? 120 : 45) + kills * 18
+            : 0;
       const coinsEarned =
-        mode === 'skirmish'
-          ? (victory ? 180 : 60) + kills * 20
-          : 0;
+        mode === 'duel'
+          ? (victory ? 240 : 80) + kills * 30
+          : mode === 'skirmish'
+            ? (victory ? 180 : 60) + kills * 20
+            : 0;
       const full = onFinishMatch({
         mode,
         victory,
-        score: mode === 'target_range' ? 0 : score,
+        score: mode === 'target_range' ? 0 : mode === 'duel' ? duelMyWins * 250 + kills * 100 : score,
         kills,
-        wave,
+        wave: mode === 'duel' ? duelRound : wave,
         accuracy,
         xpEarned,
         coinsEarned,
@@ -1524,6 +1683,180 @@ export function BlockForceGame({
       setResult(full);
       soundEngine.playClaim();
     };
+
+    const unsubscribeDuel =
+      mode === 'duel'
+        ? multiplayerClient.subscribe((msgType, payload) => {
+            if (disposed) return;
+            if (
+              msgType === 'duel:round_start' ||
+              msgType === 'duel:state' ||
+              msgType === 'duel:round_end' ||
+              msgType === 'duel:match_end'
+            ) {
+              const snap = payload as DuelRoomSnapshot;
+              if (!snap || (duelRoomId && snap.roomId !== duelRoomId)) return;
+              const meSnap = snap.players.find((pl) => pl.idNumber === account.idNumber);
+              const oppSnap = snap.players.find((pl) => pl.idNumber !== account.idNumber);
+              const prevPhase = duelPhase;
+              duelPhase = snap.phase;
+              duelCountdown = snap.countdownSec;
+              duelRound = snap.round;
+
+              if (oppSnap) {
+                duelOppHp = oppSnap.hp;
+                duelOppAlive = oppSnap.alive;
+                duelOppWins = oppSnap.roundWins;
+                duelOppWardrobe = oppSnap.wardrobe;
+                duelOppWeaponId = oppSnap.primaryWeapon;
+                ensureDuelOpponentRig(duelOppWardrobe, duelOppWeaponId);
+                if (oppRig) {
+                  oppRig.group.visible = oppSnap.alive;
+                }
+              }
+              if (meSnap) {
+                duelMyWins = meSnap.roundWins;
+                if (msgType !== 'duel:round_start' && meSnap.hp < hp) {
+                  damageFlash = 0.58;
+                  soundEngine.playHit(false);
+                }
+                hp = meSnap.hp;
+              }
+
+              if (msgType === 'duel:round_start') {
+                resetDuelSpawn(snap.round);
+              } else if (
+                msgType === 'duel:state' &&
+                prevPhase === 'countdown' &&
+                snap.phase === 'fighting'
+              ) {
+                banner = 'DUEL!';
+                bannerTimer = 1.25;
+                soundEngine.playShot('awp');
+              } else if (msgType === 'duel:round_end') {
+                const iWonRound = snap.roundWinnerId === account.idNumber;
+                if (iWonRound) {
+                  kills += 1;
+                  score += 250;
+                  killTimer = 0.35;
+                  soundEngine.playHit(true);
+                  spawnParticles(
+                    oppPos.clone().add(new THREE.Vector3(0, 1.1, 0)),
+                    '#ff453a',
+                    14,
+                    6.5,
+                  );
+                }
+                banner = iWonRound ? 'Ronde Menang!' : 'Ronde Kalah!';
+                bannerTimer = 2.4;
+              } else if (msgType === 'duel:match_end') {
+                const iWonMatch = snap.matchWinnerId === account.idNumber;
+                if (iWonMatch && snap.roundWinnerId === account.idNumber && oppRig?.group.visible) {
+                  kills += 1;
+                  score += 250;
+                  oppRig.group.visible = false;
+                }
+                finishGame(iWonMatch);
+              }
+              return;
+            }
+
+            if (msgType === 'duel:opponent_move') {
+              const pkt = payload as DuelTransformPacket;
+              if (!pkt) return;
+              oppTarget.x = pkt.x;
+              oppTarget.y = pkt.y;
+              oppTarget.z = pkt.z;
+              oppTarget.yaw = pkt.yaw;
+              oppTarget.pitch = pkt.pitch;
+              oppTarget.crouch = pkt.crouch;
+              oppTarget.aiming = pkt.aiming;
+              oppTarget.walkSpeed = pkt.walkSpeed;
+              if (pkt.weaponId && pkt.weaponId !== duelOppWeaponId) {
+                duelOppWeaponId = pkt.weaponId;
+                ensureDuelOpponentRig(duelOppWardrobe, duelOppWeaponId);
+              }
+              return;
+            }
+
+            if (msgType === 'duel:opponent_shoot') {
+              const pkt = payload as {
+                origin?: [number, number, number];
+                dir?: [number, number, number];
+                weaponId?: PrimaryWeaponId;
+              };
+              const dist = oppPos.distanceTo(playerPos);
+              soundEngine.playEnemyShot(dist);
+              oppRig?.triggerRecoil();
+              if (pkt.origin && pkt.dir) {
+                const start = new THREE.Vector3(pkt.origin[0], pkt.origin[1], pkt.origin[2]);
+                const dir = new THREE.Vector3(pkt.dir[0], pkt.dir[1], pkt.dir[2]).normalize();
+                const mesh = createBulletObject(false);
+                mesh.position.copy(start);
+                _projTarget.copy(start).add(dir);
+                mesh.lookAt(_projTarget);
+                dynamicGroup.add(mesh);
+                projectiles.push({
+                  mesh,
+                  pos: start,
+                  vel: dir.multiplyScalar(pkt.weaponId === 'awp' ? 210 : 120),
+                  life: 1.5,
+                  fromPlayer: false,
+                  damage: 0,
+                  hitLeaves: new Set<ArenaCollider>(),
+                });
+              }
+              return;
+            }
+
+            if (msgType === 'duel:opponent_block') {
+              const pkt = payload as {
+                kind?: string;
+                x: number;
+                y: number;
+                z: number;
+                vx: number;
+                vy: number;
+                vz: number;
+              };
+              if (pkt.kind === 'tnt_charge') {
+                const bombMats = tntMats.map((m) => m.clone());
+                const mesh = new THREE.Mesh(tntGeo, bombMats);
+                const start = new THREE.Vector3(pkt.x, pkt.y, pkt.z);
+                mesh.position.copy(start);
+                mesh.castShadow = true;
+                dynamicGroup.add(mesh);
+                tntBombs.push({
+                  mesh,
+                  pos: start,
+                  vel: new THREE.Vector3(pkt.vx, pkt.vy, pkt.vz),
+                  fuse: 1.45,
+                  smokeAccum: 0,
+                });
+                soundEngine.playBlockDrop(2);
+              } else {
+                const mesh = new THREE.Mesh(blockGeo, placedMat);
+                mesh.position.set(pkt.x, 0.8, pkt.z);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                dynamicGroup.add(mesh);
+                placedMeshes.push(mesh);
+                colliders.push({
+                  minX: pkt.x - 0.9,
+                  maxX: pkt.x + 0.9,
+                  minY: 0,
+                  maxY: 1.6,
+                  minZ: pkt.z - 0.9,
+                  maxZ: pkt.z + 0.9,
+                  mesh,
+                  surface: 'cobble',
+                  walkSolid: true,
+                });
+                soundEngine.playBlockDrop(0);
+              }
+            }
+          })
+        : null;
 
     const raycastColliders = (
       origin: THREE.Vector3,
@@ -1650,11 +1983,18 @@ export function BlockForceGame({
     const triggerReload = () => {
       const w = getCurrentWeapon();
       const activeAnim = ak47Rig?.getActiveAction() ?? null;
-      // Lock out reload if already reloading or if inspect animation has not ended
-      if (reloading || isReloadAction(activeAnim) || isInspectAction(activeAnim) || ammo >= w.magSize) {
+      // Lock out reload if already reloading, waiting for AWP last-shot recoil to settle, or if inspect animation has not ended
+      if (
+        reloading ||
+        pendingEmptyReloadTimer >= 0 ||
+        isReloadAction(activeAnim) ||
+        isInspectAction(activeAnim) ||
+        ammo >= w.magSize
+      ) {
         return;
       }
       boltDelayTimer = -1;
+      pendingEmptyReloadTimer = -1;
       const isEmpty = ammo <= 0;
       reloadWasEmpty = isEmpty;
       magDroppedThisReload = false;
@@ -1687,7 +2027,25 @@ export function BlockForceGame({
         }
       }
 
-      if (mode === 'skirmish') {
+      if (mode === 'duel') {
+        if (duelOppAlive) {
+          const ex = oppPos.x - origin.x;
+          const ey = oppPos.y + (oppTarget.crouch ? 0.82 : 1.15) - origin.y;
+          const ez = oppPos.z - origin.z;
+          const along = ex * dir.x + ey * dir.y + ez * dir.z;
+          if (along > 0.35 && along < best) {
+            const px = origin.x + dir.x * along;
+            const py = origin.y + dir.y * along;
+            const pz = origin.z + dir.z * along;
+            const dx = px - oppPos.x;
+            const dz = pz - oppPos.z;
+            const oppTopY = oppTarget.crouch ? 1.48 : 2.22;
+            if (dx * dx + dz * dz <= 0.62 * 0.62 && py >= oppPos.y - 0.05 && py <= oppPos.y + oppTopY) {
+              best = along;
+            }
+          }
+        }
+      } else if (mode === 'skirmish') {
         for (let ei = 0; ei < enemies.length; ei++) {
           const e = enemies[ei];
           const ex = e.pos.x - origin.x;
@@ -1841,9 +2199,24 @@ export function BlockForceGame({
           damage: w.damage,
           hitLeaves: new Set<ArenaCollider>(),
         });
+
+        if (mode === 'duel' && duelRoomId) {
+          multiplayerClient.sendDuelShoot(
+            duelRoomId,
+            [_tmpV2.x, _tmpV2.y, _tmpV2.z],
+            [_bulletDir.x, _bulletDir.y, _bulletDir.z],
+            w.id,
+          );
+        }
       }
 
-      if (ammo === 0) triggerReload();
+      if (ammo === 0) {
+        if (w.id === 'awp') {
+          pendingEmptyReloadTimer = 0.56;
+        } else {
+          triggerReload();
+        }
+      }
     };
 
     const useTacticalKit = () => {
@@ -1859,13 +2232,26 @@ export function BlockForceGame({
         mesh.position.copy(start);
         mesh.castShadow = true;
         dynamicGroup.add(mesh);
+        const vel = _aimDir.clone().multiplyScalar(14).add(new THREE.Vector3(0, 4.5, 0));
         tntBombs.push({
           mesh,
           pos: start,
-          vel: _aimDir.clone().multiplyScalar(14).add(new THREE.Vector3(0, 4.5, 0)),
+          vel,
           fuse: 1.45,
           smokeAccum: 0,
         });
+        if (mode === 'duel' && duelRoomId) {
+          multiplayerClient.sendDuelPlaceBlock(
+            duelRoomId,
+            'tnt_charge',
+            start.x,
+            start.y,
+            start.z,
+            vel.x,
+            vel.y,
+            vel.z,
+          );
+        }
         soundEngine.playBlockDrop(2);
       } else {
         const horiz = new THREE.Vector3(_aimDir.x, 0, _aimDir.z).normalize();
@@ -1898,6 +2284,9 @@ export function BlockForceGame({
           surface: placedSurface,
           walkSolid: true,
         });
+        if (mode === 'duel' && duelRoomId) {
+          multiplayerClient.sendDuelPlaceBlock(duelRoomId, tacticalKit.id, bx, 0.8, bz);
+        }
         soundEngine.playBlockDrop(0);
       }
     };
@@ -2130,20 +2519,22 @@ export function BlockForceGame({
       }
 
       let isAdsReload = false;
-      if (!pausedRef.current && !gameOver) {
+      const duelFrozen = mode === 'duel' && duelPhase !== 'fighting';
+      if ((!pausedRef.current || mode === 'duel') && !gameOver) {
+        const allowCombatInput = !pausedRef.current && !duelFrozen;
         // Discrete action triggers
         if (inputRef.current.wantReload) {
           inputRef.current.wantReload = false;
-          triggerReload();
+          if (allowCombatInput) triggerReload();
         }
         if (inputRef.current.wantKit) {
           inputRef.current.wantKit = false;
-          useTacticalKit();
+          if (allowCombatInput) useTacticalKit();
         }
         medkitCooldown = Math.max(0, medkitCooldown - dt);
         if (inputRef.current.wantMedkit) {
           inputRef.current.wantMedkit = false;
-          if (medkitCooldown <= 0) {
+          if (allowCombatInput && mode !== 'duel' && medkitCooldown <= 0) {
             if (medkits <= 0) {
               banner = 'No Medkits';
               bannerTimer = 1.0;
@@ -2173,8 +2564,10 @@ export function BlockForceGame({
             isFireAction(activeAnim);
           // Lock out inspect while firing or shooting, during reload, or while inspect/reload animation has not ended
           if (
+            !pausedRef.current &&
             !isShootingActive &&
             !reloading &&
+            pendingEmptyReloadTimer < 0 &&
             boltDelayTimer < 0 &&
             activeAnim !== `animation.${weaponAnimPrefix}.bolt` &&
             !isReloadAction(activeAnim) &&
@@ -2191,21 +2584,29 @@ export function BlockForceGame({
 
         // Camera rotation from keyboard arrows fallback
         const keyTurn = 1.9 * account.settings.sensitivity * dt;
-        if (inputRef.current.keys.has('ArrowLeft')) yaw += keyTurn;
-        if (inputRef.current.keys.has('ArrowRight')) yaw -= keyTurn;
+        if (!pausedRef.current) {
+          if (inputRef.current.keys.has('ArrowLeft')) yaw += keyTurn;
+          if (inputRef.current.keys.has('ArrowRight')) yaw -= keyTurn;
+        }
 
         // Movement input (WASD + virtual joystick)
-        let mx = inputRef.current.moveX;
-        let mz = inputRef.current.moveZ;
-        if (inputRef.current.keys.has('KeyA')) mx -= 1;
-        if (inputRef.current.keys.has('KeyD')) mx += 1;
-        if (inputRef.current.keys.has('KeyW')) mz -= 1;
-        if (inputRef.current.keys.has('KeyS')) mz += 1;
+        let mx = pausedRef.current ? 0 : inputRef.current.moveX;
+        let mz = pausedRef.current ? 0 : inputRef.current.moveZ;
+        if (!pausedRef.current) {
+          if (inputRef.current.keys.has('KeyA')) mx -= 1;
+          if (inputRef.current.keys.has('KeyD')) mx += 1;
+          if (inputRef.current.keys.has('KeyW')) mz -= 1;
+          if (inputRef.current.keys.has('KeyS')) mz += 1;
+        }
 
         _fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
         _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
         _moveVec.set(0, 0, 0).addScaledVector(_fwd, -mz).addScaledVector(_right, mx);
-        if (_moveVec.lengthSq() > 1) _moveVec.normalize();
+        if (duelFrozen) {
+          _moveVec.set(0, 0, 0);
+        } else if (_moveVec.lengthSq() > 1) {
+          _moveVec.normalize();
+        }
 
         const wantCrouch =
           inputRef.current.crouching ||
@@ -2223,7 +2624,7 @@ export function BlockForceGame({
         playerPos.x += _moveVec.x * speed * dt;
         playerPos.z += _moveVec.z * speed * dt;
 
-        if (inputRef.current.wantJump && grounded) {
+        if (!duelFrozen && inputRef.current.wantJump && grounded) {
           playerVel.y = 8.6;
           grounded = false;
         }
@@ -2287,6 +2688,15 @@ export function BlockForceGame({
             boltDelayTimer = -1;
             if (!reloading && ammo > 0 && wActive.id === 'awp') {
               ak47Rig?.playAction('animation.ai_awp.bolt');
+            }
+          }
+        }
+        if (pendingEmptyReloadTimer >= 0) {
+          pendingEmptyReloadTimer -= dt;
+          if (pendingEmptyReloadTimer <= 0) {
+            pendingEmptyReloadTimer = -1;
+            if (!reloading && ammo === 0) {
+              triggerReload();
             }
           }
         }
@@ -2449,27 +2859,39 @@ export function BlockForceGame({
         camera.getWorldDirection(_aimDir);
 
         let shouldAutoFire = false;
-        if (account.settings.autoFire && !reloading) {
-          for (let ei = 0; ei < enemies.length; ei++) {
-            const e = enemies[ei];
-            _tmpV1.set(e.pos.x, e.pos.y + 1.15, e.pos.z).sub(camera.position).normalize();
-            if (_tmpV1.dot(_aimDir) > 0.965) {
-              shouldAutoFire = true;
-              break;
+        if (account.settings.autoFire && !reloading && !duelFrozen && !pausedRef.current) {
+          if (mode === 'duel') {
+            if (duelOppAlive) {
+              _tmpV1
+                .set(oppPos.x, oppPos.y + (oppTarget.crouch ? 0.8 : 1.15), oppPos.z)
+                .sub(camera.position)
+                .normalize();
+              if (_tmpV1.dot(_aimDir) > 0.965) {
+                shouldAutoFire = true;
+              }
             }
-          }
-          if (!shouldAutoFire) {
-            for (let ti = 0; ti < targets.length; ti++) {
-              _tmpV1.copy(targets[ti].mesh.position).sub(camera.position).normalize();
+          } else {
+            for (let ei = 0; ei < enemies.length; ei++) {
+              const e = enemies[ei];
+              _tmpV1.set(e.pos.x, e.pos.y + 1.15, e.pos.z).sub(camera.position).normalize();
               if (_tmpV1.dot(_aimDir) > 0.965) {
                 shouldAutoFire = true;
                 break;
               }
             }
+            if (!shouldAutoFire) {
+              for (let ti = 0; ti < targets.length; ti++) {
+                _tmpV1.copy(targets[ti].mesh.position).sub(camera.position).normalize();
+                if (_tmpV1.dot(_aimDir) > 0.965) {
+                  shouldAutoFire = true;
+                  break;
+                }
+              }
+            }
           }
         }
 
-        if (inputRef.current.firing || shouldAutoFire) {
+        if (!duelFrozen && !pausedRef.current && (inputRef.current.firing || shouldAutoFire)) {
           fireWeapon();
         }
 
@@ -2477,7 +2899,25 @@ export function BlockForceGame({
         const wallSightHit = raycastColliders(camera.position, _aimDir, 65, false);
         const maxSightDist = wallSightHit ? wallSightHit.dist : 65;
         enemyAimedNow = false;
-        if (mode === 'skirmish') {
+        if (mode === 'duel') {
+          if (duelOppAlive) {
+            const ex = oppPos.x - camera.position.x;
+            const ey = oppPos.y + (oppTarget.crouch ? 0.82 : 1.15) - camera.position.y;
+            const ez = oppPos.z - camera.position.z;
+            const along = ex * _aimDir.x + ey * _aimDir.y + ez * _aimDir.z;
+            if (along > 0.5 && along < maxSightDist) {
+              const px = camera.position.x + _aimDir.x * along;
+              const py = camera.position.y + _aimDir.y * along;
+              const pz = camera.position.z + _aimDir.z * along;
+              const dx = px - oppPos.x;
+              const dz = pz - oppPos.z;
+              const oppTopY = oppTarget.crouch ? 1.48 : 2.22;
+              if (dx * dx + dz * dz <= 0.62 * 0.62 && py >= oppPos.y && py <= oppPos.y + oppTopY) {
+                enemyAimedNow = true;
+              }
+            }
+          }
+        } else if (mode === 'skirmish') {
           for (let ei = 0; ei < enemies.length; ei++) {
             const e = enemies[ei];
             const ex = e.pos.x - camera.position.x;
@@ -2602,6 +3042,14 @@ export function BlockForceGame({
 
           if (b.fuse <= 0) {
             spawnExplosion(b.pos);
+            if (mode === 'duel' && duelOppAlive && duelPhase === 'fighting' && duelRoomId) {
+              const distOpp = oppPos.distanceTo(b.pos);
+              if (distOpp < 6.4) {
+                multiplayerClient.sendDuelHit(duelRoomId, 'awp', true);
+                hitTimer = 0.2;
+                soundEngine.playHit(true);
+              }
+            }
             // AoE blast damage & knockback
             for (let eIdx = enemies.length - 1; eIdx >= 0; eIdx--) {
               const e = enemies[eIdx];
@@ -2633,7 +3081,39 @@ export function BlockForceGame({
         }
 
         // Mode-specific simulation
-        if (mode === 'skirmish') {
+        if (mode === 'duel') {
+          oppPos.x = THREE.MathUtils.damp(oppPos.x, oppTarget.x, 18, dt);
+          oppPos.y = THREE.MathUtils.damp(oppPos.y, oppTarget.y, 18, dt);
+          oppPos.z = THREE.MathUtils.damp(oppPos.z, oppTarget.z, 18, dt);
+          if (oppRig) {
+            oppRig.setPose({
+              x: oppPos.x,
+              y: oppPos.y,
+              z: oppPos.z,
+              yaw: oppTarget.yaw,
+              pitch: oppTarget.pitch,
+              crouch: oppTarget.crouch,
+              walkSpeed: oppTarget.walkSpeed,
+              dt,
+            });
+          }
+          duelMoveSyncTimer += dt;
+          if (duelRoomId && duelMoveSyncTimer >= 0.04) {
+            duelMoveSyncTimer = 0;
+            multiplayerClient.sendDuelMove({
+              roomId: duelRoomId,
+              x: playerPos.x,
+              y: Math.max(0, playerPos.y - targetEyeHeight),
+              z: playerPos.z,
+              yaw,
+              pitch,
+              crouch: wantCrouch,
+              aiming: adsBlend > 0.35,
+              walkSpeed: actualSpeed,
+              weaponId: primaryWeapon.id,
+            });
+          }
+        } else if (mode === 'skirmish') {
           for (let i = enemies.length - 1; i >= 0; i--) {
             const e = enemies[i];
             _tmpV1.set(playerPos.x - e.pos.x, 0, playerPos.z - e.pos.z);
@@ -2785,9 +3265,59 @@ export function BlockForceGame({
             }
           }
 
-          // Check player projectile against enemies / targets BEFORE solid cover behind them
+          // Check player projectile against enemies / targets / duel opponent BEFORE solid cover behind them
           if (p.fromPlayer && segLen > 1e-4) {
-            if (mode === 'skirmish') {
+            if (mode === 'duel') {
+              if (duelOppAlive && duelPhase === 'fighting') {
+                const segXZx = p.pos.x - _tmpPrevPos.x;
+                const segXZz = p.pos.z - _tmpPrevPos.z;
+                const segXZLenSq = segXZx * segXZx + segXZz * segXZz;
+                const oppTopY = oppTarget.crouch ? 1.45 : 2.25;
+                let hitU = -1;
+                let cy = _tmpPrevPos.y;
+                if (segXZLenSq <= 1e-6) {
+                  const dx = _tmpPrevPos.x - oppPos.x;
+                  const dz = _tmpPrevPos.z - oppPos.z;
+                  if (dx * dx + dz * dz <= 0.68 * 0.68) {
+                    hitU = 0;
+                  }
+                } else {
+                  const u = THREE.MathUtils.clamp(
+                    ((oppPos.x - _tmpPrevPos.x) * segXZx + (oppPos.z - _tmpPrevPos.z) * segXZz) / segXZLenSq,
+                    0,
+                    1,
+                  );
+                  if (u * segLen <= solidDist) {
+                    const cx = _tmpPrevPos.x + segXZx * u;
+                    const cz = _tmpPrevPos.z + segXZz * u;
+                    cy = _tmpPrevPos.y + (p.pos.y - _tmpPrevPos.y) * u;
+                    const dx = cx - oppPos.x;
+                    const dz = cz - oppPos.z;
+                    if (
+                      dx * dx + dz * dz <= 0.68 * 0.68 &&
+                      cy >= oppPos.y - 0.05 &&
+                      cy <= oppPos.y + oppTopY
+                    ) {
+                      hitU = u;
+                    }
+                  }
+                }
+                if (hitU >= 0) {
+                  const hitDist = hitU * segLen;
+                  _tmpV2.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, hitDist);
+                  const headshot = cy - oppPos.y >= (oppTarget.crouch ? 0.96 : 1.42);
+                  shotsHit += 1;
+                  hitTimer = 0.16;
+                  remove = true;
+                  solidHit = null;
+                  soundEngine.playHit(headshot);
+                  spawnParticles(_tmpV2, headshot ? '#ff3b30' : '#ffd24d', headshot ? 9 : 4, 4.2);
+                  if (duelRoomId) {
+                    multiplayerClient.sendDuelHit(duelRoomId, primaryWeapon.id, headshot);
+                  }
+                }
+              }
+            } else if (mode === 'skirmish') {
               let bestEnemyIdx = -1;
               let bestT = solidDist;
               const segXZx = p.pos.x - _tmpPrevPos.x;
@@ -2877,7 +3407,7 @@ export function BlockForceGame({
                 solidHit = null;
               }
             }
-          } else if (!p.fromPlayer && segLen > 1e-4) {
+          } else if (!p.fromPlayer && p.damage > 0 && segLen > 1e-4) {
             _tmpV2.copy(playerPos).sub(_tmpPrevPos);
             const proj = THREE.MathUtils.clamp(_tmpV2.dot(_tmpSegDir), 0, solidDist);
             _tmpV3.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, proj);
@@ -3162,7 +3692,7 @@ export function BlockForceGame({
         const w = getCurrentWeapon();
         const activeBanner = bannerTimer > 0 ? banner : '';
         const tLeft = Math.ceil(timeLeft);
-        const key = `${hp}|${ammo}|${reloading}|${kitCharges}|${medkits}|${score}|${kills}|${wave}|${enemies.length}|${tLeft}|${fpsDisplay}|${pausedRef.current}|${activeBanner}`;
+        const key = `${hp}|${ammo}|${reloading}|${kitCharges}|${medkits}|${score}|${kills}|${wave}|${enemies.length}|${tLeft}|${fpsDisplay}|${pausedRef.current}|${activeBanner}|${duelRound}|${duelMyWins}|${duelOppWins}|${duelOppHp}|${duelPhase}|${duelCountdown}`;
         if (key !== lastHudKey) {
           lastHudKey = key;
           setHud({
@@ -3187,6 +3717,14 @@ export function BlockForceGame({
             aiming: isAimingNow,
             enemyAimed: enemyAimedNow,
             crosshairSpread: crosshairSpreadNow,
+            duelRound,
+            duelMaxRounds,
+            duelMyWins,
+            duelOppWins,
+            duelOppHp,
+            duelOppName,
+            duelPhase,
+            duelCountdown,
           });
         }
       }
@@ -3207,6 +3745,12 @@ export function BlockForceGame({
 
     return () => {
       disposed = true;
+      unsubscribeDuel?.();
+      if (oppRig) {
+        dynamicGroup.remove(oppRig.group);
+        oppRig.dispose();
+        oppRig = null;
+      }
       if (isTimeout) clearTimeout(timerId);
       else cancelAnimationFrame(timerId);
       window.removeEventListener('keydown', onKeyDown);
@@ -3404,7 +3948,19 @@ export function BlockForceGame({
 
         <div className="ore-dock-panel ore-skew-left -ml-[3px] flex min-h-[44px] items-center border-t-0 px-4 sm:min-h-[48px] sm:px-5">
           <div className="ore-unskew-left flex items-center gap-3 text-xs sm:text-sm">
-            {mode === 'skirmish' ? (
+            {mode === 'duel' ? (
+              <>
+                <span className="font-mc-ten text-[#ffd24d] uppercase">
+                  Duel R{hud.duelRound}/{hud.duelMaxRounds}
+                </span>
+                <span className="font-mc-ten text-[#8fe06a] tabular-nums">
+                  {hud.duelMyWins} - {hud.duelOppWins}
+                </span>
+                <span className="font-mc-ten hidden text-[#cfd4dc] sm:inline">
+                  vs {hud.duelOppName}
+                </span>
+              </>
+            ) : mode === 'skirmish' ? (
               <>
                 <span className="font-mc-ten text-[#ffd24d]">W{hud.wave}/{MAX_WAVES}</span>
                 <span className="font-mc-ten text-white tabular-nums">LEFT: {hud.enemiesLeft}</span>
@@ -3422,6 +3978,45 @@ export function BlockForceGame({
           </div>
         </div>
       </div>
+
+      {/* Duel 1v1 Live Round Scoreboard (top-center) */}
+      {mode === 'duel' && !result && (
+        <div className="pointer-events-none fixed inset-x-0 top-1.5 z-20 flex justify-center px-4">
+          <div className="ore-panel flex items-center gap-3 px-3.5 py-1.5 shadow-[0_4px_0_rgba(0,0,0,0.45)] sm:px-5">
+            <div className="text-right">
+              <div className="font-mc-ten text-[9px] text-[#8fe06a] uppercase">Kamu</div>
+              <div className="font-mc-ten text-base leading-none text-white tabular-nums sm:text-lg">
+                {hud.duelMyWins}
+              </div>
+            </div>
+            <div className="font-mc-ten border-x border-white/15 px-2.5 text-center text-[10px] text-[#ffd24d] uppercase">
+              BO{hud.duelMaxRounds}
+            </div>
+            <div className="text-left">
+              <div className="font-mc-ten max-w-[96px] truncate text-[9px] text-[#ff8a80] uppercase">
+                {hud.duelOppName} ({hud.duelOppHp}HP)
+              </div>
+              <div className="font-mc-ten text-base leading-none text-white tabular-nums sm:text-lg">
+                {hud.duelOppWins}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Duel Pre-Round 3-2-1 Countdown Overlay */}
+      {mode === 'duel' && hud.duelPhase === 'countdown' && hud.duelCountdown > 0 && !result && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
+          <div className="ore-panel px-6 py-4 text-center shadow-[0_8px_0_rgba(0,0,0,0.5)]">
+            <div className="font-mc-ten text-xs tracking-widest text-[#ffd24d] uppercase">
+              Ronde {hud.duelRound} Bersiap
+            </div>
+            <div className="font-mc-ten mt-1 text-5xl text-white tabular-nums [text-shadow:0_4px_0_#141516] sm:text-6xl">
+              {hud.duelCountdown}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Top-right HP bar (compact on Android/tablet so it never crowds touch buttons) */}
       <div className="pointer-events-none fixed top-0 right-0 z-20">
@@ -3873,26 +4468,31 @@ export function BlockForceGame({
                 <Play className="h-4 w-4 fill-current" />
                 Resume
               </button>
+              {mode !== 'duel' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    restartSignalRef.current?.();
+                  }}
+                  className="ore-btn-stone font-mc-ten flex min-h-[44px] cursor-pointer items-center justify-center gap-2 text-sm uppercase"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Restart
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.playClick();
-                  restartSignalRef.current?.();
-                }}
-                className="ore-btn-stone font-mc-ten flex min-h-[44px] cursor-pointer items-center justify-center gap-2 text-sm uppercase"
-              >
-                <RotateCcw className="h-4 w-4" />
-                Restart
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
+                  if (mode === 'duel') {
+                    multiplayerClient.leaveDuel();
+                  }
                   onExitMenu();
                 }}
                 className="ore-btn-stone font-mc-ten min-h-[44px] cursor-pointer text-sm uppercase"
               >
-                Main Menu
+                {mode === 'duel' ? 'Keluar Duel' : 'Main Menu'}
               </button>
             </div>
           </div>
@@ -3918,12 +4518,16 @@ export function BlockForceGame({
 
             <div className="mt-4 grid grid-cols-2 gap-2.5">
               <div className="ore-inset p-2.5">
-                <div className="font-mc-ten text-[10px] text-[#9ea4ab]">Score</div>
-                <div className="font-mc-ten text-lg text-white tabular-nums">{result.score}</div>
+                <div className="font-mc-ten text-[10px] text-[#9ea4ab]">
+                  {mode === 'duel' ? 'Skor Duel' : 'Score'}
+                </div>
+                <div className="font-mc-ten text-lg text-white tabular-nums">
+                  {mode === 'duel' ? `${hud.duelMyWins} - ${hud.duelOppWins}` : result.score}
+                </div>
               </div>
               <div className="ore-inset p-2.5">
                 <div className="font-mc-ten text-[10px] text-[#9ea4ab]">
-                  {mode === 'skirmish' ? 'Elims' : 'Hits'}
+                  {mode === 'target_range' ? 'Hits' : 'Elims'}
                 </div>
                 <div className="font-mc-ten text-lg text-white tabular-nums">{result.kills}</div>
               </div>
@@ -3952,16 +4556,18 @@ export function BlockForceGame({
               >
                 Menu
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  restartSignalRef.current?.();
-                }}
-                className="ore-btn-green font-mc-ten min-h-[46px] flex-1 cursor-pointer text-sm uppercase"
-              >
-                Play Again
-              </button>
+              {mode !== 'duel' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    restartSignalRef.current?.();
+                  }}
+                  className="ore-btn-green font-mc-ten min-h-[46px] flex-1 cursor-pointer text-sm uppercase"
+                >
+                  Play Again
+                </button>
+              )}
             </div>
           </div>
         </div>
