@@ -1,9 +1,10 @@
-import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
   createUserWithEmailAndPassword,
   getAuth,
+  inMemoryPersistence,
   sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
@@ -108,49 +109,76 @@ const resolvedConfig: RawFirebaseConfig = {
       : '') || pickEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID, isValidDatabaseId),
 };
 
-const hasRequiredFirebaseConfig = Boolean(
-  resolvedConfig.apiKey && resolvedConfig.projectId && resolvedConfig.appId,
-);
+const missingFields: string[] = [];
+if (!resolvedConfig.apiKey) missingFields.push('VITE_FIREBASE_API_KEY');
+if (!resolvedConfig.projectId) missingFields.push('VITE_FIREBASE_PROJECT_ID');
+if (!resolvedConfig.appId) missingFields.push('VITE_FIREBASE_APP_ID');
+
+const hasRequiredFirebaseConfig = missingFields.length === 0;
 
 let app: FirebaseApp | null = null;
 let dbInstance: Firestore | null = null;
 let authInstance: Auth | null = null;
+let initIssue: string | null = hasRequiredFirebaseConfig
+  ? null
+  : `Firebase belum dikonfigurasi pada deployment ini. Pastikan file firebase-applet-config.json ikut ter-deploy atau isi env valid di Vercel: ${missingFields.join(', ')}.`;
 
 if (hasRequiredFirebaseConfig) {
   try {
-    app = initializeApp({
-      apiKey: resolvedConfig.apiKey,
-      authDomain: resolvedConfig.authDomain || undefined,
-      projectId: resolvedConfig.projectId,
-      storageBucket: resolvedConfig.storageBucket || undefined,
-      messagingSenderId: resolvedConfig.messagingSenderId || undefined,
-      appId: resolvedConfig.appId,
-      measurementId: resolvedConfig.measurementId || undefined,
-    });
-    const dbId = resolvedConfig.firestoreDatabaseId?.trim();
-    const firestoreSettings = { experimentalAutoDetectLongPolling: true };
-    try {
-      dbInstance = dbId
-        ? initializeFirestore(app, firestoreSettings, dbId)
-        : initializeFirestore(app, firestoreSettings);
-    } catch {
-      dbInstance = dbId ? getFirestore(app, dbId) : getFirestore(app);
-    }
-    authInstance = getAuth(app);
-    void setPersistence(authInstance, browserLocalPersistence).catch(() => {
-      if (authInstance) {
-        void setPersistence(authInstance, browserSessionPersistence).catch(() => {});
-      }
-    });
+    app =
+      getApps().length > 0
+        ? getApp()
+        : initializeApp({
+            apiKey: resolvedConfig.apiKey,
+            authDomain: resolvedConfig.authDomain || undefined,
+            projectId: resolvedConfig.projectId,
+            storageBucket: resolvedConfig.storageBucket || undefined,
+            messagingSenderId: resolvedConfig.messagingSenderId || undefined,
+            appId: resolvedConfig.appId,
+            measurementId: resolvedConfig.measurementId || undefined,
+          });
   } catch (err) {
-    console.warn('Firebase initialization skipped:', err);
-    app = null;
-    dbInstance = null;
-    authInstance = null;
+    const msg = err instanceof Error ? err.message : String(err);
+    initIssue = `Gagal inisialisasi Firebase App: ${msg}`;
+    console.warn(initIssue);
+  }
+
+  if (app) {
+    try {
+      authInstance = getAuth(app);
+      void setPersistence(authInstance, browserLocalPersistence).catch(() => {
+        if (!authInstance) return;
+        void setPersistence(authInstance, browserSessionPersistence).catch(() => {
+          if (!authInstance) return;
+          void setPersistence(authInstance, inMemoryPersistence).catch(() => {});
+        });
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      initIssue = `Gagal inisialisasi Firebase Auth: ${msg}`;
+      console.warn(initIssue);
+      authInstance = null;
+    }
+
+    try {
+      const dbId = resolvedConfig.firestoreDatabaseId?.trim();
+      const firestoreSettings = { experimentalAutoDetectLongPolling: true };
+      try {
+        dbInstance = dbId
+          ? initializeFirestore(app, firestoreSettings, dbId)
+          : initializeFirestore(app, firestoreSettings);
+      } catch {
+        dbInstance = dbId ? getFirestore(app, dbId) : getFirestore(app);
+      }
+    } catch (err) {
+      console.warn('Firestore initialization skipped:', err);
+      dbInstance = null;
+    }
   }
 }
 
-export const firebaseEnabled = Boolean(app && dbInstance && authInstance);
+export const firebaseEnabled = Boolean(app && authInstance);
+export const firebaseInitIssue = initIssue;
 export const db: Firestore | null = dbInstance;
 export const auth: Auth | null = authInstance;
 
@@ -344,7 +372,9 @@ export function formatAuthError(error: unknown): string {
 
 export async function signInWithEmail(email: string, password: string) {
   if (!auth) {
-    throw new Error('Firebase belum dikonfigurasi pada deployment ini.');
+    throw new Error(
+      firebaseInitIssue || 'Firebase belum dikonfigurasi pada deployment ini.',
+    );
   }
   return signInWithEmailAndPassword(auth, email.trim(), password);
 }
@@ -355,7 +385,9 @@ export async function registerWithEmail(
   displayName: string,
 ) {
   if (!auth) {
-    throw new Error('Firebase belum dikonfigurasi pada deployment ini.');
+    throw new Error(
+      firebaseInitIssue || 'Firebase belum dikonfigurasi pada deployment ini.',
+    );
   }
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
   const cleanName = sanitizePlayerName(displayName) || 'Operator';
@@ -381,7 +413,9 @@ export async function resendVerificationEmail(): Promise<void> {
 
 export async function sendResetPassword(email: string): Promise<void> {
   if (!auth) {
-    throw new Error('Firebase belum dikonfigurasi pada deployment ini.');
+    throw new Error(
+      firebaseInitIssue || 'Firebase belum dikonfigurasi pada deployment ini.',
+    );
   }
   await sendPasswordResetEmail(auth, email.trim());
 }
