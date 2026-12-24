@@ -30,22 +30,26 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="cartoon-dot-bg flex min-h-screen items-center justify-center p-6 text-slate-900">
-          <div className="cartoon-card w-full max-w-md rounded-3xl bg-white p-8 text-center">
-            <h1 className="font-display text-2xl font-bold text-slate-900">
-              Something went wrong
-            </h1>
-            <p className="mt-3 text-sm leading-relaxed text-slate-600">
-              {this.state.message}
-            </p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="cartoon-btn mt-6 inline-flex items-center gap-2 rounded-2xl bg-sky-400 px-6 py-3 font-display text-base font-semibold text-slate-950"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Reload App
-            </button>
+        <div className="ore-bg flex min-h-screen items-center justify-center p-6 text-white">
+          <div className="ore-panel w-full max-w-md overflow-hidden text-center">
+            <div className="ore-header px-5 py-3">
+              <h1 className="font-mc-ten text-xl tracking-wider text-white uppercase [text-shadow:0_2px_0_#1e1e1f]">
+                Something went wrong
+              </h1>
+            </div>
+            <div className="p-6">
+              <p className="font-mc-ten text-xs leading-relaxed text-[#cfd4dc]">
+                {this.state.message}
+              </p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="ore-btn-green font-mc-ten mt-6 inline-flex cursor-pointer items-center gap-2 px-6 py-3 text-sm tracking-wider uppercase"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Reload Game
+              </button>
+            </div>
           </div>
         </div>
       );

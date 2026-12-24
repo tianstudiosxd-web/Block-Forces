@@ -96,13 +96,31 @@ interface TntBomb {
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   fuse: number;
+  smokeAccum: number;
 }
 
 interface Particle {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
   life: number;
   maxLife: number;
+  gravity: number;
+  drag: number;
+  bounce: number;
+  baseScale: number;
+  kind: 'solid' | 'smoke' | 'ember';
+  ownedMat?: THREE.MeshBasicMaterial | THREE.MeshStandardMaterial;
+}
+
+interface BlastEffect {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+  startScale: number;
+  endScale: number;
+  baseOpacity: number;
 }
 
 const MAX_WAVES = 3;
@@ -291,11 +309,23 @@ export function BlockForceGame({
         // Keep game running safely if asset fetch fails
       });
 
-    // Pooled small geometries
+    // Pooled small geometries & explosion visual materials
     const projGeo = new THREE.BoxGeometry(0.14, 0.14, 0.42);
     const playerProjMat = new THREE.MeshBasicMaterial({ color: '#ffe570' });
     const enemyProjMat = new THREE.MeshBasicMaterial({ color: '#ff423d' });
     const particleGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+    const smokeCubeGeo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
+    const debrisGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
+    const blastCoreGeo = new THREE.BoxGeometry(1.1, 1.1, 1.1);
+    const shockRingGeo = new THREE.RingGeometry(0.65, 1.0, 4);
+    shockRingGeo.rotateX(-Math.PI / 2);
+    shockRingGeo.rotateY(Math.PI / 4); // square diamond Minecraft shockwave ring
+    const scorchGeo = new THREE.PlaneGeometry(3.4, 3.4);
+    scorchGeo.rotateX(-Math.PI / 2);
+
+    const blastFlashLight = new THREE.PointLight('#ff9a2e', 0, 26, 1.6);
+    scene.add(blastFlashLight);
+
     const targetGeo = new THREE.BoxGeometry(1.3, 1.3, 0.45);
     const blockGeo = new THREE.BoxGeometry(1.8, 1.6, 0.75);
     const tntGeo = new THREE.BoxGeometry(0.65, 0.65, 0.65);
@@ -310,6 +340,8 @@ export function BlockForceGame({
     const projectiles: Projectile[] = [];
     const tntBombs: TntBomb[] = [];
     const particles: Particle[] = [];
+    const blastEffects: BlastEffect[] = [];
+    const particleMatCache = new Map<string, THREE.MeshBasicMaterial>();
 
     // Game mutable state
     const playerPos = new THREE.Vector3(0, PLAYER_HEIGHT, 16);
@@ -323,6 +355,9 @@ export function BlockForceGame({
     let reloadTimer = 0;
     let fireCooldown = 0;
     let recoilKick = 0;
+    let shakeTrauma = 0;
+    let fovPunch = 0;
+    let blastLightIntensity = 0;
     let kitCharges = tacticalKit.charges;
     let score = 0;
     let kills = 0;
@@ -341,8 +376,17 @@ export function BlockForceGame({
 
     const getCurrentWeapon = () => primaryWeapon;
 
+    const getPooledParticleMat = (colorHex: string): THREE.MeshBasicMaterial => {
+      let mat = particleMatCache.get(colorHex);
+      if (!mat) {
+        mat = new THREE.MeshBasicMaterial({ color: colorHex });
+        particleMatCache.set(colorHex, mat);
+      }
+      return mat;
+    };
+
     const spawnParticles = (pos: THREE.Vector3, colorHex: string, count: number, speed = 5.5) => {
-      const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      const mat = getPooledParticleMat(colorHex);
       for (let i = 0; i < count; i++) {
         const m = new THREE.Mesh(particleGeo, mat);
         m.position.copy(pos);
@@ -354,8 +398,238 @@ export function BlockForceGame({
             1.5 + Math.random() * speed,
             (Math.random() - 0.5) * speed * 2,
           ),
+          rotVel: new THREE.Vector3(
+            (Math.random() - 0.5) * 8,
+            (Math.random() - 0.5) * 8,
+            (Math.random() - 0.5) * 8,
+          ),
           life: 0,
           maxLife: 0.35 + Math.random() * 0.32,
+          gravity: 16,
+          drag: 0.6,
+          bounce: 0,
+          baseScale: 1,
+          kind: 'solid',
+        });
+      }
+    };
+
+    const triggerVibration = (pattern: number[]) => {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(pattern);
+        }
+      } catch {
+        // Ignore on unsupported browsers
+      }
+    };
+
+    const spawnExplosion = (origin: THREE.Vector3) => {
+      const distToPlayer = origin.distanceTo(playerPos);
+      const proximity = THREE.MathUtils.clamp(1 - distToPlayer / 28, 0.18, 1);
+
+      // Thunderous layered sound & dynamic orange blast light
+      soundEngine.playExplosion(0.4 + proximity * 0.75);
+      blastFlashLight.position.set(origin.x, origin.y + 0.85, origin.z);
+      blastLightIntensity = Math.max(blastLightIntensity, 24 * (0.55 + proximity * 0.85));
+
+      // Camera shake trauma & viewmodel shock
+      shakeTrauma = Math.min(1.25, shakeTrauma + 0.32 + proximity * 0.92);
+      fovPunch = Math.min(7, fovPunch + proximity * 5.2);
+      recoilKick = Math.min(1.4, recoilKick + proximity * 0.55);
+
+      // Android/mobile haptic vibration feedback scaled by explosion distance
+      if (distToPlayer < 6.5) {
+        triggerVibration([95, 35, 175, 40, 80]);
+      } else if (distToPlayer < 15) {
+        triggerVibration([60, 28, 110]);
+      } else {
+        triggerVibration([42]);
+      }
+
+      // Close-range warm shock knockback on player
+      if (distToPlayer < 7.5) {
+        const pushDir = playerPos.clone().sub(origin);
+        pushDir.y = 0;
+        if (pushDir.lengthSq() > 0.001) {
+          pushDir.normalize();
+          playerVel.x += pushDir.x * (1 - distToPlayer / 7.5) * 6.5;
+          playerVel.z += pushDir.z * (1 - distToPlayer / 7.5) * 6.5;
+        }
+        damageFlash = Math.max(damageFlash, (1 - distToPlayer / 7.5) * 0.28);
+      }
+
+      // 1. Expanding fiery Minecraft cube core flash
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: '#fff2a6',
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      });
+      const coreMesh = new THREE.Mesh(blastCoreGeo, coreMat);
+      coreMesh.position.set(origin.x, origin.y + 0.45, origin.z);
+      coreMesh.rotation.set(Math.random(), Math.random(), Math.random());
+      dynamicGroup.add(coreMesh);
+      blastEffects.push({
+        mesh: coreMesh,
+        mat: coreMat,
+        life: 0,
+        maxLife: 0.24,
+        startScale: 0.85,
+        endScale: 4.4,
+        baseOpacity: 0.95,
+      });
+
+      // 2. Crisp Minecraft square ground shockwave ring
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#ffd06b',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ringMesh = new THREE.Mesh(shockRingGeo, ringMat);
+      ringMesh.position.set(origin.x, 0.08, origin.z);
+      dynamicGroup.add(ringMesh);
+      blastEffects.push({
+        mesh: ringMesh,
+        mat: ringMat,
+        life: 0,
+        maxLife: 0.42,
+        startScale: 0.7,
+        endScale: 6.8,
+        baseOpacity: 0.85,
+      });
+
+      // 3. Lingering dark ground scorch decal
+      const scorchMat = new THREE.MeshBasicMaterial({
+        color: '#1b1a18',
+        transparent: true,
+        opacity: 0.58,
+        depthWrite: false,
+      });
+      const scorchMesh = new THREE.Mesh(scorchGeo, scorchMat);
+      scorchMesh.position.set(origin.x, 0.025, origin.z);
+      scorchMesh.rotation.y = Math.floor(Math.random() * 4) * (Math.PI / 2);
+      dynamicGroup.add(scorchMesh);
+      blastEffects.push({
+        mesh: scorchMesh,
+        mat: scorchMat,
+        life: 0,
+        maxLife: 6.5,
+        startScale: 1.0,
+        endScale: 1.08,
+        baseOpacity: 0.58,
+      });
+
+      // 4. Classic Minecraft multi-stage billowing smoke plume (bright cloud + gray + dark soot)
+      const smokePalette = ['#f4f0e8', '#d4d0c8', '#999690', '#5a5854', '#343330'];
+      for (let i = 0; i < 24; i++) {
+        const isHighPlume = i < 9;
+        const angle = Math.random() * Math.PI * 2;
+        const rad = isHighPlume ? Math.random() * 1.1 : 0.6 + Math.random() * 2.4;
+        const col = smokePalette[Math.min(smokePalette.length - 1, Math.floor((i / 24) * smokePalette.length))];
+        const sMat = new THREE.MeshStandardMaterial({
+          color: col,
+          roughness: 0.96,
+          metalness: 0,
+          transparent: true,
+          opacity: 0.9,
+        });
+        const sMesh = new THREE.Mesh(smokeCubeGeo, sMat);
+        sMesh.position.set(
+          origin.x + Math.cos(angle) * rad * 0.55,
+          origin.y + 0.25 + Math.random() * 0.6,
+          origin.z + Math.sin(angle) * rad * 0.55,
+        );
+        sMesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+        dynamicGroup.add(sMesh);
+        particles.push({
+          mesh: sMesh,
+          vel: new THREE.Vector3(
+            Math.cos(angle) * (isHighPlume ? 1.4 + Math.random() * 1.6 : 3.2 + Math.random() * 3.8),
+            isHighPlume ? 4.4 + Math.random() * 3.4 : 1.6 + Math.random() * 2.5,
+            Math.sin(angle) * (isHighPlume ? 1.4 + Math.random() * 1.6 : 3.2 + Math.random() * 3.8),
+          ),
+          rotVel: new THREE.Vector3(
+            (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 2.2,
+          ),
+          life: 0,
+          maxLife: (isHighPlume ? 1.45 : 1.1) + Math.random() * 0.75,
+          gravity: -2.6, // thermal updraft buoyancy!
+          drag: 2.1,
+          bounce: 0,
+          baseScale: (isHighPlume ? 1.15 : 0.95) + Math.random() * 0.75,
+          kind: 'smoke',
+          ownedMat: sMat,
+        });
+      }
+
+      // 5. Glowing voxel fireballs & bouncing hot sparks
+      const fireColors = ['#fff5a8', '#ffba33', '#ff6e1a', '#e83d18'];
+      for (let i = 0; i < 26; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const spd = 4.5 + Math.random() * 9.5;
+        const c = fireColors[i % fireColors.length];
+        const fMesh = new THREE.Mesh(particleGeo, getPooledParticleMat(c));
+        fMesh.position.set(
+          origin.x + (Math.random() - 0.5) * 0.5,
+          origin.y + 0.35 + Math.random() * 0.4,
+          origin.z + (Math.random() - 0.5) * 0.5,
+        );
+        dynamicGroup.add(fMesh);
+        particles.push({
+          mesh: fMesh,
+          vel: new THREE.Vector3(
+            Math.cos(angle) * spd,
+            3.2 + Math.random() * 7.8,
+            Math.sin(angle) * spd,
+          ),
+          rotVel: new THREE.Vector3(
+            (Math.random() - 0.5) * 14,
+            (Math.random() - 0.5) * 14,
+            (Math.random() - 0.5) * 14,
+          ),
+          life: 0,
+          maxLife: 0.42 + Math.random() * 0.48,
+          gravity: 17,
+          drag: 0.85,
+          bounce: 0.42,
+          baseScale: 0.9 + Math.random() * 1.15,
+          kind: 'ember',
+        });
+      }
+
+      // 6. Heavy voxel shrapnel chunks (tnt red, stone, dark soot) with ground bounce
+      const debrisColors = ['#cc3425', '#7b7d80', '#545659', '#3a2b1d'];
+      for (let i = 0; i < 16; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const spd = 4.0 + Math.random() * 8.0;
+        const dMesh = new THREE.Mesh(debrisGeo, getPooledParticleMat(debrisColors[i % debrisColors.length]));
+        dMesh.position.set(origin.x, origin.y + 0.4, origin.z);
+        dMesh.castShadow = true;
+        dynamicGroup.add(dMesh);
+        particles.push({
+          mesh: dMesh,
+          vel: new THREE.Vector3(
+            Math.cos(angle) * spd,
+            5.0 + Math.random() * 7.5,
+            Math.sin(angle) * spd,
+          ),
+          rotVel: new THREE.Vector3(
+            (Math.random() - 0.5) * 18,
+            (Math.random() - 0.5) * 18,
+            (Math.random() - 0.5) * 18,
+          ),
+          life: 0,
+          maxLife: 0.85 + Math.random() * 0.65,
+          gravity: 24,
+          drag: 0.35,
+          bounce: 0.38,
+          baseScale: 0.7 + Math.random() * 0.65,
+          kind: 'solid',
         });
       }
     };
@@ -439,10 +713,23 @@ export function BlockForceGame({
       targets.length = 0;
       projectiles.forEach((p) => dynamicGroup.remove(p.mesh));
       projectiles.length = 0;
-      tntBombs.forEach((b) => dynamicGroup.remove(b.mesh));
+      tntBombs.forEach((b) => {
+        dynamicGroup.remove(b.mesh);
+        if (Array.isArray(b.mesh.material)) {
+          b.mesh.material.forEach((m) => m.dispose());
+        }
+      });
       tntBombs.length = 0;
-      particles.forEach((pt) => dynamicGroup.remove(pt.mesh));
+      particles.forEach((pt) => {
+        dynamicGroup.remove(pt.mesh);
+        pt.ownedMat?.dispose();
+      });
       particles.length = 0;
+      blastEffects.forEach((fx) => {
+        dynamicGroup.remove(fx.mesh);
+        fx.mat.dispose();
+      });
+      blastEffects.length = 0;
       placedMeshes.forEach((pm) => dynamicGroup.remove(pm));
       placedMeshes.length = 0;
       colliders.length = 0;
@@ -462,6 +749,10 @@ export function BlockForceGame({
       reloadTimer = 0;
       fireCooldown = 0;
       recoilKick = 0;
+      shakeTrauma = 0;
+      fovPunch = 0;
+      blastLightIntensity = 0;
+      blastFlashLight.intensity = 0;
       muzzleFlashTimer = 0;
       adsBlend = 0;
       kitCharges = tacticalKit.charges;
@@ -633,7 +924,9 @@ export function BlockForceGame({
       camera.getWorldDirection(_aimDir);
 
       if (tacticalKit.explosive) {
-        const mesh = new THREE.Mesh(tntGeo, tntMats);
+        // Clone shared TNT materials once per primed bomb so fuse blinking doesn't affect others
+        const bombMats = tntMats.map((m) => m.clone());
+        const mesh = new THREE.Mesh(tntGeo, bombMats);
         const start = camera.position.clone().addScaledVector(_aimDir, 0.9);
         mesh.position.copy(start);
         mesh.castShadow = true;
@@ -642,7 +935,8 @@ export function BlockForceGame({
           mesh,
           pos: start,
           vel: _aimDir.clone().multiplyScalar(14).add(new THREE.Vector3(0, 4.5, 0)),
-          fuse: 1.35,
+          fuse: 1.45,
+          smokeAccum: 0,
         });
         soundEngine.playBlockDrop(2);
       } else {
@@ -889,19 +1183,51 @@ export function BlockForceGame({
         adsBlend = THREE.MathUtils.damp(adsBlend, adsTarget, 14, dt);
         recoilKick = THREE.MathUtils.damp(recoilKick, 0, 12, dt);
 
-        const targetFov = account.settings.fov - adsBlend * 12;
+        // Player blast knockback & horizontal friction when airborne or knocked
+        playerVel.x = THREE.MathUtils.damp(playerVel.x, 0, 7.5, dt);
+        playerVel.z = THREE.MathUtils.damp(playerVel.z, 0, 7.5, dt);
+        if (Math.abs(playerVel.x) > 0.02 || Math.abs(playerVel.z) > 0.02) {
+          playerPos.x += playerVel.x * dt;
+          playerPos.z += playerVel.z * dt;
+          resolveHorizontal(playerPos, PLAYER_RADIUS);
+          camera.position.copy(playerPos);
+        }
+
+        // Explosion FOV punch & camera trauma shake
+        fovPunch = THREE.MathUtils.damp(fovPunch, 0, 8.5, dt);
+        const targetFov = account.settings.fov - adsBlend * 12 + fovPunch;
         if (Math.abs(camera.fov - targetFov) > 0.05) {
           camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 14, dt);
           camera.updateProjectionMatrix();
         }
 
         const bobScale = 1 - adsBlend * 0.85;
+        const shakeAmt = shakeTrauma * shakeTrauma;
+        const shakeX = (Math.sin(elapsed * 53) * 0.65 + Math.cos(elapsed * 89) * 0.35) * shakeAmt;
+        const shakeY = (Math.cos(elapsed * 61) * 0.65 + Math.sin(elapsed * 97) * 0.35) * shakeAmt;
+        const shakeRoll = Math.sin(elapsed * 47) * 0.055 * shakeAmt;
+
+        if (shakeTrauma > 0.002) {
+          camera.position.x += shakeX * 0.14;
+          camera.position.y += shakeY * 0.14;
+          _camAnimEuler.set(shakeY * 0.045, shakeX * 0.035, shakeRoll, 'ZYX');
+          camera.quaternion.multiply(_projQuat.setFromEuler(_camAnimEuler));
+          shakeTrauma = Math.max(0, shakeTrauma - dt * 2.15);
+        }
+
+        if (blastLightIntensity > 0.05) {
+          blastLightIntensity = THREE.MathUtils.damp(blastLightIntensity, 0, 11, dt);
+          blastFlashLight.intensity = blastLightIntensity;
+        } else {
+          blastFlashLight.intensity = 0;
+        }
+
         vmPivot.position.set(
-          vmBasePos.x + Math.sin(elapsed * 9.5) * 0.006 * moving * bobScale,
-          vmBasePos.y + Math.abs(Math.cos(elapsed * 9.5)) * 0.007 * moving * bobScale,
+          vmBasePos.x + Math.sin(elapsed * 9.5) * 0.006 * moving * bobScale + shakeX * 0.015,
+          vmBasePos.y + Math.abs(Math.cos(elapsed * 9.5)) * 0.007 * moving * bobScale + shakeY * 0.015,
           vmBasePos.z,
         );
-        vmPivot.rotation.set(0, 0, 0);
+        vmPivot.rotation.set(0, 0, shakeRoll * 0.4);
 
         if (ak47Rig) {
           ak47Rig.setAds(adsBlend);
@@ -927,7 +1253,7 @@ export function BlockForceGame({
           muzzleFlashMesh.visible = false;
         }
 
-        // Update TNT charges
+        // Update primed TNT charges (with authentic Minecraft white flash & rising fuse smoke)
         for (let i = tntBombs.length - 1; i >= 0; i--) {
           const b = tntBombs[i];
           b.fuse -= dt;
@@ -941,18 +1267,64 @@ export function BlockForceGame({
           }
           b.mesh.position.copy(b.pos);
           b.mesh.rotation.x += 5 * dt;
-          b.mesh.scale.setScalar(1 + (b.fuse < 0.4 ? Math.sin(elapsed * 30) * 0.18 : 0));
+          b.mesh.rotation.y += 2.2 * dt;
+
+          // Classic Minecraft TNT swell & white flash pulse before detonation
+          const blinkRate = b.fuse < 0.45 ? 36 : 16;
+          const flashOn = Math.sin(elapsed * blinkRate) > 0;
+          const bombMats = b.mesh.material as THREE.MeshStandardMaterial[];
+          for (const bm of bombMats) {
+            bm.emissive.set(flashOn ? '#ffffff' : '#000000');
+            bm.emissiveIntensity = flashOn ? (b.fuse < 0.45 ? 0.95 : 0.65) : 0;
+          }
+          b.mesh.scale.setScalar(1 + (b.fuse < 0.45 ? (flashOn ? 0.14 : 0.04) : 0));
+
+          // Sizzling fuse smoke trail
+          b.smokeAccum += dt;
+          if (b.smokeAccum >= 0.075) {
+            b.smokeAccum = 0;
+            const fuseMat = new THREE.MeshBasicMaterial({
+              color: '#dcd9d0',
+              transparent: true,
+              opacity: 0.75,
+            });
+            const fuseSmoke = new THREE.Mesh(particleGeo, fuseMat);
+            fuseSmoke.position.set(b.pos.x, b.pos.y + 0.42, b.pos.z);
+            dynamicGroup.add(fuseSmoke);
+            particles.push({
+              mesh: fuseSmoke,
+              vel: new THREE.Vector3(
+                (Math.random() - 0.5) * 0.6,
+                1.6 + Math.random() * 1.1,
+                (Math.random() - 0.5) * 0.6,
+              ),
+              rotVel: new THREE.Vector3(1.5, 1.5, 1.5),
+              life: 0,
+              maxLife: 0.45,
+              gravity: -1.4,
+              drag: 1.5,
+              bounce: 0,
+              baseScale: 1.05,
+              kind: 'smoke',
+              ownedMat: fuseMat,
+            });
+          }
 
           if (b.fuse <= 0) {
-            soundEngine.playExplosion();
-            spawnParticles(b.pos, '#ff8833', 18, 9);
-            spawnParticles(b.pos, '#ffe070', 10, 6);
-            // AoE blast damage
+            spawnExplosion(b.pos);
+            // AoE blast damage & knockback
             for (let eIdx = enemies.length - 1; eIdx >= 0; eIdx--) {
               const e = enemies[eIdx];
               const d = e.pos.distanceTo(b.pos);
-              if (d < 6.5) {
-                e.hp -= Math.round(180 * (1 - d / 7.5));
+              if (d < 7.2) {
+                e.hp -= Math.round(195 * (1 - d / 8.0));
+                const away = e.pos.clone().sub(b.pos);
+                away.y = 0;
+                if (away.lengthSq() > 0.001) {
+                  away.normalize();
+                  e.pos.addScaledVector(away, (1 - d / 7.2) * 2.2);
+                  resolveHorizontal(e.pos, 0.55);
+                }
                 if (e.hp <= 0) {
                   kills += 1;
                   score += e.variant === 'heavy' ? 180 : 120;
@@ -965,6 +1337,7 @@ export function BlockForceGame({
               }
             }
             dynamicGroup.remove(b.mesh);
+            bombMats.forEach((bm) => bm.dispose());
             tntBombs.splice(i, 1);
           }
         }
@@ -1130,19 +1503,63 @@ export function BlockForceGame({
           }
         }
 
-        // Particles update
+        // Particles update (handles billowing smoke, bouncy embers, and voxel shrapnel)
         for (let i = particles.length - 1; i >= 0; i--) {
           const pt = particles[i];
           pt.life += dt;
           if (pt.life >= pt.maxLife) {
             dynamicGroup.remove(pt.mesh);
+            pt.ownedMat?.dispose();
             particles.splice(i, 1);
             continue;
           }
-          pt.vel.y -= 16 * dt;
+          const tNorm = pt.life / pt.maxLife;
+          if (pt.drag > 0) {
+            const damp = Math.exp(-pt.drag * dt);
+            pt.vel.x *= damp;
+            pt.vel.z *= damp;
+            if (pt.kind === 'smoke') pt.vel.y *= Math.exp(-0.9 * dt);
+          }
+          pt.vel.y -= pt.gravity * dt;
           pt.mesh.position.addScaledVector(pt.vel, dt);
-          const sc = Math.max(0.01, 1 - pt.life / pt.maxLife);
-          pt.mesh.scale.setScalar(sc);
+          pt.mesh.rotation.x += pt.rotVel.x * dt;
+          pt.mesh.rotation.y += pt.rotVel.y * dt;
+          pt.mesh.rotation.z += pt.rotVel.z * dt;
+
+          if (pt.bounce > 0 && pt.mesh.position.y < 0.12) {
+            pt.mesh.position.y = 0.12;
+            pt.vel.y = Math.abs(pt.vel.y) * pt.bounce;
+            pt.vel.x *= 0.72;
+            pt.vel.z *= 0.72;
+          }
+
+          if (pt.kind === 'smoke') {
+            // Puff expands as it billows upward, then shrinks gently while fading
+            const swell = tNorm < 0.25 ? 0.65 + (tNorm / 0.25) * 0.9 : 1.55 + (tNorm - 0.25) * 0.55;
+            pt.mesh.scale.setScalar(pt.baseScale * swell);
+            if (pt.ownedMat) {
+              pt.ownedMat.opacity = Math.max(0, 0.88 * (1 - tNorm * tNorm));
+            }
+          } else {
+            const sc = Math.max(0.01, pt.baseScale * (1 - tNorm));
+            pt.mesh.scale.setScalar(sc);
+          }
+        }
+
+        // Expanding blast core, shockwave ring, and fading ground scorch decals
+        for (let i = blastEffects.length - 1; i >= 0; i--) {
+          const fx = blastEffects[i];
+          fx.life += dt;
+          if (fx.life >= fx.maxLife) {
+            dynamicGroup.remove(fx.mesh);
+            fx.mat.dispose();
+            blastEffects.splice(i, 1);
+            continue;
+          }
+          const tNorm = fx.life / fx.maxLife;
+          const easeOut = 1 - Math.pow(1 - tNorm, 3);
+          fx.mesh.scale.setScalar(THREE.MathUtils.lerp(fx.startScale, fx.endScale, easeOut));
+          fx.mat.opacity = Math.max(0, fx.baseOpacity * (1 - tNorm));
         }
 
         hitTimer = Math.max(0, hitTimer - dt);
@@ -1223,6 +1640,12 @@ export function BlockForceGame({
       playerProjMat.dispose();
       enemyProjMat.dispose();
       particleGeo.dispose();
+      smokeCubeGeo.dispose();
+      debrisGeo.dispose();
+      blastCoreGeo.dispose();
+      shockRingGeo.dispose();
+      scorchGeo.dispose();
+      particleMatCache.forEach((m) => m.dispose());
       targetGeo.dispose();
       blockGeo.dispose();
       tntGeo.dispose();
@@ -1393,20 +1816,44 @@ export function BlockForceGame({
         </div>
       </div>
 
-      {/* Top-right HP bar (separated from ammo counter and proportioned cleanly) */}
+      {/* Top-right HP bar (compact on Android/tablet so it never crowds touch buttons) */}
       <div className="pointer-events-none fixed top-0 right-0 z-20">
-        <div className="ore-dock-panel ore-skew-right -mr-5 flex min-h-[46px] items-center border-t-0 border-r-0 pl-5 pr-8 sm:min-h-[50px]">
-          <div className="ore-unskew-right w-36 sm:w-48">
-            <div className="mb-1 flex items-baseline justify-between gap-2">
-              <span className="font-mc-ten text-[11px] tracking-wider text-[#ff8a80] uppercase">
+        <div
+          className={`ore-dock-panel ore-skew-right flex items-center border-t-0 border-r-0 ${
+            isTouchHud
+              ? '-mr-4 min-h-[32px] pl-3.5 pr-6'
+              : '-mr-5 min-h-[46px] pl-5 pr-8 sm:min-h-[50px]'
+          }`}
+        >
+          <div className={`ore-unskew-right ${isTouchHud ? 'w-24' : 'w-36 sm:w-48'}`}>
+            <div
+              className={`flex items-baseline justify-between gap-1.5 ${
+                isTouchHud ? 'mb-0.5' : 'mb-1 gap-2'
+              }`}
+            >
+              <span
+                className={`font-mc-ten tracking-wider text-[#ff8a80] uppercase ${
+                  isTouchHud ? 'text-[9px]' : 'text-[11px]'
+                }`}
+              >
                 HP
               </span>
-              <span className="font-mc-ten text-xs leading-none text-white tabular-nums sm:text-sm">
+              <span
+                className={`font-mc-ten leading-none text-white tabular-nums ${
+                  isTouchHud ? 'text-[10px]' : 'text-xs sm:text-sm'
+                }`}
+              >
                 {hud.hp}
-                <span className="text-[10px] text-[#9ea4ab]">/{hud.maxHp}</span>
+                <span className={`text-[#9ea4ab] ${isTouchHud ? 'text-[8px]' : 'text-[10px]'}`}>
+                  /{hud.maxHp}
+                </span>
               </span>
             </div>
-            <div className="h-3 w-full border-2 border-[#1e1e1f] bg-[#1a1b1d]">
+            <div
+              className={`w-full border-[#1e1e1f] bg-[#1a1b1d] ${
+                isTouchHud ? 'h-2 border' : 'h-3 border-2'
+              }`}
+            >
               <div
                 className={`h-full transition-all duration-100 ${
                   hud.hp <= 30 ? 'bg-[#ff453a]' : 'bg-[#e0483e]'
@@ -1418,17 +1865,29 @@ export function BlockForceGame({
         </div>
       </div>
 
-      {/* Bottom-right Ammo Counter (separated from top-right HP bar) */}
+      {/* Bottom-right Ammo Counter (compact on Android/tablet so it never overlaps controls) */}
       {!hud.paused && !result && (
         <div className="pointer-events-none fixed right-0 bottom-0 z-20">
-          <div className="ore-dock-panel ore-skew-right -mr-5 flex min-h-[54px] items-center border-r-0 border-b-0 pl-5 pr-8 sm:min-h-[62px]">
+          <div
+            className={`ore-dock-panel ore-skew-right flex items-center border-r-0 border-b-0 ${
+              isTouchHud
+                ? '-mr-4 min-h-[36px] py-1 pl-3.5 pr-6'
+                : '-mr-5 min-h-[54px] pl-5 pr-8 sm:min-h-[62px]'
+            }`}
+          >
             <div className="ore-unskew-right flex flex-col items-end">
-              <div className="flex items-center gap-3">
-                <div className="flex items-center gap-1.5 text-[11px] text-[#ffd24d]">
+              <div className={`flex items-center ${isTouchHud ? 'gap-2' : 'gap-3'}`}>
+                <div
+                  className={`flex items-center text-[#ffd24d] ${
+                    isTouchHud ? 'gap-1 text-[10px]' : 'gap-1.5 text-[11px]'
+                  }`}
+                >
                   <BlockKitIcon3D
                     kitId={tacticalKit.id}
                     alt={tacticalKit.name}
-                    className="h-6 w-6 shrink-0 object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)] sm:h-7 sm:w-7"
+                    className={`shrink-0 object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)] ${
+                      isTouchHud ? 'h-4 w-4' : 'h-6 w-6 sm:h-7 sm:w-7'
+                    }`}
                   />
                   <span className="font-mc-ten tabular-nums">{hud.kitCharges}</span>
                   {!isTouchHud && (
@@ -1436,7 +1895,9 @@ export function BlockForceGame({
                   )}
                 </div>
                 <div
-                  className={`font-mc-ten text-xl leading-none tabular-nums sm:text-2xl ${
+                  className={`font-mc-ten leading-none tabular-nums ${
+                    isTouchHud ? 'text-sm' : 'text-xl sm:text-2xl'
+                  } ${
                     hud.reloading
                       ? 'text-[#ffd24d]'
                       : lowAmmo
@@ -1449,16 +1910,34 @@ export function BlockForceGame({
                   ) : (
                     <>
                       {hud.ammo}
-                      <span className="text-xs text-[#9ea4ab] sm:text-sm">/{hud.magSize}</span>
+                      <span
+                        className={`text-[#9ea4ab] ${
+                          isTouchHud ? 'text-[10px]' : 'text-xs sm:text-sm'
+                        }`}
+                      >
+                        /{hud.magSize}
+                      </span>
                     </>
                   )}
                 </div>
               </div>
-              <div className="mt-1.5 flex w-36 items-center gap-2 sm:w-44">
-                <span className="font-mc-ten shrink-0 text-[10px] leading-none text-[#8fe06a] uppercase">
+              <div
+                className={`flex items-center ${
+                  isTouchHud ? 'mt-0.5 w-24 gap-1.5' : 'mt-1.5 w-36 gap-2 sm:w-44'
+                }`}
+              >
+                <span
+                  className={`font-mc-ten shrink-0 leading-none text-[#8fe06a] uppercase ${
+                    isTouchHud ? 'text-[8px]' : 'text-[10px]'
+                  }`}
+                >
                   {activeWeapon.name}
                 </span>
-                <div className="h-1.5 flex-1 border border-[#1e1e1f] bg-[#1a1b1d]">
+                <div
+                  className={`flex-1 border border-[#1e1e1f] bg-[#1a1b1d] ${
+                    isTouchHud ? 'h-1' : 'h-1.5'
+                  }`}
+                >
                   <div
                     className={`h-full transition-all duration-75 ${
                       hud.reloading

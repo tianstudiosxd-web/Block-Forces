@@ -164,30 +164,84 @@ class BlockForceSoundEngine {
     osc.stop(now + (killed ? 0.15 : 0.07));
   }
 
-  playExplosion(): void {
+  playExplosion(intensity = 1): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dur = 0.45;
-    const len = Math.floor(ctx.sampleRate * dur);
-    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
+    const amp = Math.max(0.28, Math.min(1.15, intensity)) * this.volume;
+
+    // 1. Sub-bass chest punch (96 Hz -> 22 Hz)
+    const subOsc = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(98, now);
+    subOsc.frequency.exponentialRampToValueAtTime(22, now + 0.58);
+    subGain.gain.setValueAtTime(0.55 * amp, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+    subOsc.connect(subGain);
+    subGain.connect(ctx.destination);
+    subOsc.start(now);
+    subOsc.stop(now + 0.65);
+
+    // 2. Sharp Minecraft TNT blast crack transient
+    const crackDur = 0.14;
+    const crackLen = Math.floor(ctx.sampleRate * crackDur);
+    const crackBuf = ctx.createBuffer(1, crackLen, ctx.sampleRate);
+    const crackData = crackBuf.getChannelData(0);
+    for (let i = 0; i < crackLen; i++) {
+      crackData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (crackLen * 0.18));
     }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(480, now);
-    filter.frequency.exponentialRampToValueAtTime(70, now + dur);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.32 * this.volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    noise.start(now);
+    const crackSrc = ctx.createBufferSource();
+    crackSrc.buffer = crackBuf;
+    const crackFilter = ctx.createBiquadFilter();
+    crackFilter.type = 'bandpass';
+    crackFilter.frequency.setValueAtTime(1400, now);
+    crackFilter.Q.value = 0.7;
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.42 * amp, now);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, now + crackDur);
+    crackSrc.connect(crackFilter);
+    crackFilter.connect(crackGain);
+    crackGain.connect(ctx.destination);
+    crackSrc.start(now);
+
+    // 3. Deep rolling thunder / shockwave rumble tail
+    const rumbleDur = 1.25;
+    const rumbleLen = Math.floor(ctx.sampleRate * rumbleDur);
+    const rumbleBuf = ctx.createBuffer(1, rumbleLen, ctx.sampleRate);
+    const rumbleData = rumbleBuf.getChannelData(0);
+    for (let i = 0; i < rumbleLen; i++) {
+      rumbleData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (rumbleLen * 0.34));
+    }
+    const rumbleSrc = ctx.createBufferSource();
+    rumbleSrc.buffer = rumbleBuf;
+    const rumbleFilter = ctx.createBiquadFilter();
+    rumbleFilter.type = 'lowpass';
+    rumbleFilter.frequency.setValueAtTime(680, now);
+    rumbleFilter.frequency.exponentialRampToValueAtTime(55, now + rumbleDur);
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0.48 * amp, now);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + rumbleDur);
+    rumbleSrc.connect(rumbleFilter);
+    rumbleFilter.connect(rumbleGain);
+    rumbleGain.connect(ctx.destination);
+    rumbleSrc.start(now);
+
+    // 4. Scattered voxel debris pops after the blast
+    [0.16, 0.27, 0.41, 0.56].forEach((offset, idx) => {
+      const popOsc = ctx.createOscillator();
+      const popGain = ctx.createGain();
+      popOsc.type = 'triangle';
+      const t = now + offset;
+      popOsc.frequency.setValueAtTime(220 - idx * 32, t);
+      popOsc.frequency.exponentialRampToValueAtTime(62, t + 0.08);
+      popGain.gain.setValueAtTime(0.11 * amp, t);
+      popGain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      popOsc.connect(popGain);
+      popGain.connect(ctx.destination);
+      popOsc.start(t);
+      popOsc.stop(t + 0.1);
+    });
   }
 
   playClaim(): void {

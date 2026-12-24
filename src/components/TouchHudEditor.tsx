@@ -230,13 +230,13 @@ export function TouchHudEditor({
         aria-hidden="true"
         className="pointer-events-none fixed top-0 right-0 opacity-45"
       >
-        <div className="ore-dock-panel ore-skew-right -mr-5 flex min-h-[46px] items-center border-t-0 border-r-0 pl-5 pr-8">
-          <div className="ore-unskew-right w-36">
-            <div className="mb-0.5 flex justify-between text-[10px]">
+        <div className="ore-dock-panel ore-skew-right -mr-4 flex min-h-[32px] items-center border-t-0 border-r-0 pl-3.5 pr-6">
+          <div className="ore-unskew-right w-24">
+            <div className="mb-0.5 flex justify-between text-[9px]">
               <span className="font-mc-ten text-[#ff8a80]">HP</span>
               <span className="font-mc-ten text-white">100</span>
             </div>
-            <div className="h-2.5 w-full border-2 border-[#1e1e1f] bg-[#1a1b1d]">
+            <div className="h-2 w-full border border-[#1e1e1f] bg-[#1a1b1d]">
               <div className="h-full w-full bg-[#e0483e]" />
             </div>
           </div>
@@ -248,12 +248,12 @@ export function TouchHudEditor({
         aria-hidden="true"
         className="pointer-events-none fixed right-0 bottom-0 opacity-45"
       >
-        <div className="ore-dock-panel ore-skew-right -mr-5 flex min-h-[54px] items-center border-r-0 border-b-0 pl-5 pr-8">
-          <div className="ore-unskew-right text-right">
-            <div className="font-mc-ten text-lg leading-none text-white tabular-nums">
-              30<span className="text-xs text-[#9ea4ab]">/30</span>
+        <div className="ore-dock-panel ore-skew-right -mr-4 flex min-h-[36px] items-center border-r-0 border-b-0 py-1 pl-3.5 pr-6">
+          <div className="ore-unskew-right flex w-24 flex-col items-end">
+            <div className="font-mc-ten text-sm leading-none text-white tabular-nums">
+              30<span className="text-[10px] text-[#9ea4ab]">/30</span>
             </div>
-            <div className="font-mc-ten mt-0.5 text-[10px] leading-none text-[#8fe06a]">AK-47</div>
+            <div className="font-mc-ten mt-0.5 text-[8px] leading-none text-[#8fe06a]">AK-47</div>
           </div>
         </div>
       </div>
