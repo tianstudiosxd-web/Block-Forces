@@ -101,8 +101,8 @@ export function ModeSelectModal({
   onClose,
   teammateCount = 0,
 }: {
-  selectedMode: GameModeId;
-  onSelectMode: (mode: GameModeId) => void;
+  selectedMode: GameModeId | null;
+  onSelectMode: (mode: GameModeId | null) => void;
   onClose: () => void;
   teammateCount?: number;
 }) {
@@ -135,7 +135,11 @@ export function ModeSelectModal({
       icon: <Swords className="h-6 w-6" />,
       primary: !duelTooManyPlayers,
       disabled: duelTooManyPlayers,
-      cta: duelTooManyPlayers ? 'Max 2 Players' : selectedMode === 'duel' ? 'Selected' : 'Select',
+      cta: duelTooManyPlayers
+        ? 'Max 2 Players'
+        : selectedMode === 'duel'
+          ? 'Cancel Selection'
+          : 'Select',
     },
     {
       id: 'skirmish',
@@ -144,7 +148,7 @@ export function ModeSelectModal({
       detail: 'Battle waves of voxel raiders inside the stone bastion with your equipped weapons and block barricades.',
       color: 'bg-[#3c8527]',
       icon: <Shield className="h-6 w-6" />,
-      cta: selectedMode === 'skirmish' ? 'Selected' : 'Select',
+      cta: selectedMode === 'skirmish' ? 'Cancel Selection' : 'Select',
     },
     {
       id: 'target_range',
@@ -153,7 +157,7 @@ export function ModeSelectModal({
       detail: 'Practice shooting against moving redstone targets with no timer and no points earned.',
       color: 'bg-[#2d5d9f]',
       icon: <Crosshair className="h-6 w-6" />,
-      cta: selectedMode === 'target_range' ? 'Selected' : 'Select',
+      cta: selectedMode === 'target_range' ? 'Cancel Selection' : 'Select',
     },
   ];
 
@@ -170,12 +174,16 @@ export function ModeSelectModal({
               onClick={() => {
                 if (m.disabled) return;
                 soundEngine.playClick();
-                onSelectMode(m.id);
-                onClose();
+                if (isSelected) {
+                  onSelectMode(null);
+                } else {
+                  onSelectMode(m.id);
+                  onClose();
+                }
               }}
               className={`ore-inset group flex flex-col justify-between p-3.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] ${
                 isSelected
-                  ? 'border-[#63c241] bg-[#222c20]'
+                  ? 'border-[#ffd24d] bg-[#2c281e]'
                   : m.disabled
                     ? 'cursor-not-allowed opacity-75'
                     : 'cursor-pointer hover:bg-[#323438]'
@@ -206,13 +214,13 @@ export function ModeSelectModal({
                   m.disabled
                     ? 'ore-btn-locked'
                     : isSelected
-                      ? 'ore-btn-green'
+                      ? 'ore-btn-amber'
                       : m.primary
                         ? 'ore-btn-green'
                         : 'ore-btn-stone'
                 }`}
               >
-                {m.cta ?? (isSelected ? 'Selected' : 'Select')}
+                {m.cta ?? (isSelected ? 'Cancel Selection' : 'Select')}
               </div>
             </button>
           );
@@ -815,7 +823,7 @@ export function SettingsModal({
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mc-ten text-xs text-white sm:text-sm">
-                  HUD Layout (Position &amp; Size)
+                  HUD Layout (Position, Size &amp; Opacity)
                 </span>
                 <button
                   type="button"

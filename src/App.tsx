@@ -72,6 +72,8 @@ export default function App() {
   accountRef.current = account;
   const teamRef = useRef<TeamLobbyState | null>(team);
   teamRef.current = team;
+  const botMatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const botEnterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showNotice = useCallback((message: string) => {
     setSocialNotice(message);
@@ -109,6 +111,8 @@ export default function App() {
     });
     return () => {
       active = false;
+      if (botMatchTimerRef.current) clearTimeout(botMatchTimerRef.current);
+      if (botEnterTimerRef.current) clearTimeout(botEnterTimerRef.current);
     };
   }, []);
 
@@ -486,14 +490,29 @@ export default function App() {
         }
         return;
       }
-      setScreen(mode);
+
+      // Mode vs bot (skirmish / target_range):
+      // Display brief lobby queue (00:01), play authentic Minecraft anvil sound, show MATCH FOUND overlay, then enter game!
+      if (botMatchTimerRef.current) clearTimeout(botMatchTimerRef.current);
+      if (botEnterTimerRef.current) clearTimeout(botEnterTimerRef.current);
+      botMatchTimerRef.current = setTimeout(() => {
+        soundEngine.playAnvil();
+        setMatchFound(true);
+        botEnterTimerRef.current = setTimeout(() => {
+          setMatchFound(false);
+          setScreen(mode);
+        }, 1300);
+      }, 950);
     },
     [showNotice],
   );
 
   const handleCancelDuelQueue = useCallback(() => {
     multiplayerClient.cancelDuelQueue();
+    if (botMatchTimerRef.current) clearTimeout(botMatchTimerRef.current);
+    if (botEnterTimerRef.current) clearTimeout(botEnterTimerRef.current);
     setDuelSearching(false);
+    setMatchFound(false);
   }, []);
 
   const handleResetAccount = useCallback(() => {

@@ -129,9 +129,9 @@ export function FriendsDrawer({
         />
       )}
 
-      {/* Docked right-edge Show / Hide Tab Button (always accessible on every viewport size) */}
+      {/* Docked right-edge Show / Hide Tab Button (scaled down on mobile to avoid overlapping action buttons) */}
       <div
-        className={`fixed top-1/2 right-0 z-30 -translate-y-1/2 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`fixed top-[38%] md:top-1/2 right-0 z-30 -translate-y-1/2 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           open ? '-translate-x-[min(86vw,340px)]' : 'translate-x-0'
         }`}
       >
@@ -145,23 +145,23 @@ export function FriendsDrawer({
           aria-expanded={open}
           className={`ore-dock-btn ${
             open ? 'ore-dock-stone' : 'ore-dock-blue'
-          } flex cursor-pointer flex-col items-center gap-1 border-r-0 px-1.5 py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:px-2 sm:py-3.5`}
+          } flex cursor-pointer flex-col items-center gap-0.5 border-r-0 px-1 py-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:gap-1 sm:px-2 sm:py-3.5`}
         >
           <span className="relative flex items-center justify-center">
-            <Users className="h-4 w-4 sm:h-5 sm:w-5" />
+            <Users className="h-3 w-3 sm:h-5 sm:w-5" />
             {incomingRequests.length > 0 && (
-              <span className="font-mc-ten absolute -top-2 -right-2 flex h-4 min-w-[16px] items-center justify-center bg-[#d9462d] px-1 text-[9px] leading-none text-white tabular-nums">
+              <span className="font-mc-ten absolute -top-1.5 -right-1.5 flex h-3.5 min-w-[14px] items-center justify-center bg-[#d9462d] px-0.5 text-[8px] leading-none text-white tabular-nums sm:h-4 sm:min-w-[16px] sm:text-[9px]">
                 {incomingRequests.length}
               </span>
             )}
           </span>
-          <span className="font-mc-ten text-[9px] leading-none tracking-wider uppercase [writing-mode:vertical-rl] sm:text-[10px]">
+          <span className="font-mc-ten text-[8px] leading-none tracking-tight uppercase [writing-mode:vertical-rl] sm:text-[10px] sm:tracking-wider">
             Friends
           </span>
           {open ? (
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
           ) : (
-            <ChevronLeft className="h-3.5 w-3.5" />
+            <ChevronLeft className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
           )}
         </button>
       </div>

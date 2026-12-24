@@ -8,6 +8,9 @@ import type {
 export const TOUCH_HUD_MIN_SCALE = 0.65;
 export const TOUCH_HUD_MAX_SCALE = 1.55;
 export const TOUCH_HUD_SAFE_MARGIN = 10;
+export const TOUCH_HUD_MIN_OPACITY = 0.2;
+export const TOUCH_HUD_MAX_OPACITY = 1.0;
+export const TOUCH_HUD_DEFAULT_OPACITY = 0.9;
 
 export const TOUCH_HUD_ORDER: TouchHudControlId[] = [
   'joystick',
@@ -37,15 +40,15 @@ export const TOUCH_HUD_BASE_SIZES: Record<
 };
 
 export const DEFAULT_TOUCH_HUD_LAYOUT: TouchHudLayout = {
-  joystick: { x: 0.14, y: 0.72, scale: 1.0 },
-  fire: { x: 0.87, y: 0.62, scale: 1.0 },
-  ads: { x: 0.76, y: 0.60, scale: 1.0 },
-  jump: { x: 0.91, y: 0.42, scale: 1.0 },
-  crouch: { x: 0.91, y: 0.80, scale: 1.0 },
-  medkit: { x: 0.67, y: 0.43, scale: 1.0 },
-  reload: { x: 0.76, y: 0.77, scale: 1.0 },
-  kit: { x: 0.67, y: 0.77, scale: 1.0 },
-  inspect: { x: 0.67, y: 0.60, scale: 1.0 },
+  joystick: { x: 0.14, y: 0.72, scale: 1.0, opacity: 0.85 },
+  fire: { x: 0.87, y: 0.62, scale: 1.0, opacity: 0.9 },
+  ads: { x: 0.76, y: 0.60, scale: 1.0, opacity: 0.9 },
+  jump: { x: 0.91, y: 0.42, scale: 1.0, opacity: 0.9 },
+  crouch: { x: 0.91, y: 0.80, scale: 1.0, opacity: 0.9 },
+  medkit: { x: 0.67, y: 0.43, scale: 1.0, opacity: 0.9 },
+  reload: { x: 0.76, y: 0.77, scale: 1.0, opacity: 0.9 },
+  kit: { x: 0.67, y: 0.77, scale: 1.0, opacity: 0.9 },
+  inspect: { x: 0.67, y: 0.60, scale: 1.0, opacity: 0.85 },
 };
 
 export function cloneDefaultTouchHudLayout(): TouchHudLayout {
@@ -75,10 +78,15 @@ export function sanitizeTouchHudLayout(raw: unknown): TouchHudLayout {
       typeof entry.scale === 'number' && Number.isFinite(entry.scale)
         ? Math.max(TOUCH_HUD_MIN_SCALE, Math.min(TOUCH_HUD_MAX_SCALE, entry.scale))
         : base[id].scale;
+    const opacity =
+      typeof entry.opacity === 'number' && Number.isFinite(entry.opacity)
+        ? Math.max(TOUCH_HUD_MIN_OPACITY, Math.min(TOUCH_HUD_MAX_OPACITY, entry.opacity))
+        : (base[id].opacity ?? TOUCH_HUD_DEFAULT_OPACITY);
     base[id] = {
       x: Math.max(0, Math.min(1, x)),
       y: Math.max(0, Math.min(1, y)),
       scale,
+      opacity,
     };
   }
   return base;
@@ -92,6 +100,7 @@ export interface ClampedTouchRect {
   x: number;
   y: number;
   scale: number;
+  opacity: number;
 }
 
 /**
@@ -126,6 +135,11 @@ export function clampTouchControlToViewport(
   const cx = Math.max(minCx, Math.min(maxCx, cfg.x * vw));
   const cy = Math.max(minCy, Math.min(maxCy, cfg.y * vh));
 
+  const opacity =
+    typeof cfg.opacity === 'number' && Number.isFinite(cfg.opacity)
+      ? Math.max(TOUCH_HUD_MIN_OPACITY, Math.min(TOUCH_HUD_MAX_OPACITY, cfg.opacity))
+      : TOUCH_HUD_DEFAULT_OPACITY;
+
   return {
     left: cx - width / 2,
     top: cy - height / 2,
@@ -134,6 +148,7 @@ export function clampTouchControlToViewport(
     x: cx / vw,
     y: cy / vh,
     scale,
+    opacity,
   };
 }
 

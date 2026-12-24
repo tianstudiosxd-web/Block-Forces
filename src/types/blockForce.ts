@@ -67,6 +67,8 @@ export interface TouchHudButtonConfig {
   y: number;
   /** Scale multiplier (0.65..1.55) */
   scale: number;
+  /** Opacity multiplier (0.20..1.00) */
+  opacity?: number;
 }
 
 export type TouchHudLayout = Record<TouchHudControlId, TouchHudButtonConfig>;

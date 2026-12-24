@@ -10,7 +10,10 @@ import {
 import type { TouchHudControlId, TouchHudLayout } from '../types/blockForce';
 import {
   TOUCH_HUD_BASE_SIZES,
+  TOUCH_HUD_DEFAULT_OPACITY,
+  TOUCH_HUD_MAX_OPACITY,
   TOUCH_HUD_MAX_SCALE,
+  TOUCH_HUD_MIN_OPACITY,
   TOUCH_HUD_MIN_SCALE,
   TOUCH_HUD_ORDER,
   clampTouchControlToViewport,
@@ -93,13 +96,19 @@ export function TouchHudEditor({
         x: rawCx / Math.max(1, viewport.width),
         y: rawCy / Math.max(1, viewport.height),
         scale: draft[id].scale,
+        opacity: draft[id].opacity,
       },
       viewport.width,
       viewport.height,
     );
     setDraft((prev) => ({
       ...prev,
-      [id]: { x: clamped.x, y: clamped.y, scale: clamped.scale },
+      [id]: {
+        x: clamped.x,
+        y: clamped.y,
+        scale: clamped.scale,
+        opacity: prev[id]?.opacity ?? clamped.opacity,
+      },
     }));
   };
 
@@ -120,13 +129,33 @@ export function TouchHudEditor({
         x: draft[selectedId].x,
         y: draft[selectedId].y,
         scale: nextScale,
+        opacity: draft[selectedId].opacity,
       },
       viewport.width,
       viewport.height,
     );
     setDraft((prev) => ({
       ...prev,
-      [selectedId]: { x: clamped.x, y: clamped.y, scale: clamped.scale },
+      [selectedId]: {
+        x: clamped.x,
+        y: clamped.y,
+        scale: clamped.scale,
+        opacity: prev[selectedId]?.opacity ?? clamped.opacity,
+      },
+    }));
+  };
+
+  const handleOpacityChange = (nextOpacity: number) => {
+    const clampedOpacity = Math.max(
+      TOUCH_HUD_MIN_OPACITY,
+      Math.min(TOUCH_HUD_MAX_OPACITY, nextOpacity),
+    );
+    setDraft((prev) => ({
+      ...prev,
+      [selectedId]: {
+        ...prev[selectedId],
+        opacity: clampedOpacity,
+      },
     }));
   };
 
@@ -145,7 +174,12 @@ export function TouchHudEditor({
         viewport.width,
         viewport.height,
       );
-      finalLayout[id] = { x: clamped.x, y: clamped.y, scale: clamped.scale };
+      finalLayout[id] = {
+        x: clamped.x,
+        y: clamped.y,
+        scale: clamped.scale,
+        opacity: draft[id].opacity ?? clamped.opacity,
+      };
     }
     onSave(finalLayout);
   };
@@ -318,22 +352,44 @@ export function TouchHudEditor({
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <span className="font-mc-ten shrink-0 text-[11px] text-[#cfd4dc] uppercase">
-              Size
-            </span>
-            <input
-              type="range"
-              min={Math.round(TOUCH_HUD_MIN_SCALE * 100)}
-              max={Math.round(TOUCH_HUD_MAX_SCALE * 100)}
-              step={5}
-              value={Math.round(selectedClamped.scale * 100)}
-              onChange={(e) => handleScaleChange(Number(e.target.value) / 100)}
-              className="h-3 w-full cursor-pointer accent-[#63c241]"
-            />
-            <span className="font-mc-ten w-11 shrink-0 text-right text-xs text-white tabular-nums">
-              {Math.round(selectedClamped.scale * 100)}%
-            </span>
+          <div className="grid grid-cols-1 gap-2 pt-0.5 sm:grid-cols-2 sm:gap-4">
+            {/* Size control */}
+            <div className="flex items-center gap-2">
+              <span className="font-mc-ten shrink-0 text-[10px] text-[#cfd4dc] uppercase sm:text-[11px]">
+                Size
+              </span>
+              <input
+                type="range"
+                min={Math.round(TOUCH_HUD_MIN_SCALE * 100)}
+                max={Math.round(TOUCH_HUD_MAX_SCALE * 100)}
+                step={5}
+                value={Math.round(selectedClamped.scale * 100)}
+                onChange={(e) => handleScaleChange(Number(e.target.value) / 100)}
+                className="h-2.5 w-full cursor-pointer accent-[#63c241]"
+              />
+              <span className="font-mc-ten w-10 shrink-0 text-right text-[11px] text-white tabular-nums sm:text-xs">
+                {Math.round(selectedClamped.scale * 100)}%
+              </span>
+            </div>
+
+            {/* Opacity control */}
+            <div className="flex items-center gap-2">
+              <span className="font-mc-ten shrink-0 text-[10px] text-[#cfd4dc] uppercase sm:text-[11px]">
+                Opacity
+              </span>
+              <input
+                type="range"
+                min={Math.round(TOUCH_HUD_MIN_OPACITY * 100)}
+                max={Math.round(TOUCH_HUD_MAX_OPACITY * 100)}
+                step={5}
+                value={Math.round((draft[selectedId]?.opacity ?? selectedClamped.opacity) * 100)}
+                onChange={(e) => handleOpacityChange(Number(e.target.value) / 100)}
+                className="h-2.5 w-full cursor-pointer accent-[#63c241]"
+              />
+              <span className="font-mc-ten w-10 shrink-0 text-right text-[11px] text-white tabular-nums sm:text-xs">
+                {Math.round((draft[selectedId]?.opacity ?? selectedClamped.opacity) * 100)}%
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -359,13 +415,14 @@ export function TouchHudEditor({
               top: rect.top,
               width: rect.width,
               height: rect.height,
+              opacity: isSelected ? Math.max(0.65, rect.opacity) : rect.opacity,
             }}
             className={`fixed z-[75] cursor-grab active:cursor-grabbing ${
               isSelected
                 ? 'ring-[3px] ring-[#ffd24d] ring-offset-1 ring-offset-black/70'
                 : 'ring-1 ring-white/40'
             }`}
-            aria-label={`Pindahkan ${TOUCH_HUD_BASE_SIZES[id].label}`}
+            aria-label={`Move ${TOUCH_HUD_BASE_SIZES[id].label}`}
           >
             {renderControlVisual(id)}
           </div>

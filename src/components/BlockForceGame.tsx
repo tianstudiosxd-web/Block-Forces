@@ -4241,7 +4241,13 @@ export function BlockForceGame({
                 onPointerMove={handleJoyMove}
                 onPointerUp={handleJoyEnd}
                 onPointerCancel={handleJoyEnd}
-                style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
+                style={{
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  opacity: r.opacity,
+                }}
                 className="fixed z-20 flex items-center justify-center border-[3px] border-[#1e1e1f] bg-[#2a2b2e]/70"
                 aria-label="Move Joystick"
               >
@@ -4267,7 +4273,13 @@ export function BlockForceGame({
                     inputRef.current.wantInspect = true;
                   }
                 }}
-                style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
+                style={{
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  opacity: r.opacity,
+                }}
                 aria-label="Inspect weapon"
                 className="ore-btn-stone fixed z-20 flex cursor-pointer items-center justify-center"
               >
@@ -4286,7 +4298,13 @@ export function BlockForceGame({
                   soundEngine.unlock();
                   inputRef.current.wantReload = true;
                 }}
-                style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
+                style={{
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  opacity: r.opacity,
+                }}
                 aria-label="Reload"
                 className="ore-btn-stone fixed z-20 flex cursor-pointer items-center justify-center"
               >
@@ -4305,7 +4323,13 @@ export function BlockForceGame({
                   soundEngine.unlock();
                   inputRef.current.wantKit = true;
                 }}
-                style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
+                style={{
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  opacity: r.opacity,
+                }}
                 aria-label="Use block kit"
                 className="ore-btn-stone fixed z-20 flex cursor-pointer flex-col items-center justify-center"
               >
@@ -4330,7 +4354,13 @@ export function BlockForceGame({
                 onPointerDown={() => {
                   inputRef.current.wantJump = true;
                 }}
-                style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
+                style={{
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  opacity: r.opacity,
+                }}
                 className="ore-btn-stone font-mc-ten fixed z-20 flex cursor-pointer items-center justify-center text-[11px] uppercase"
               >
                 Jump
@@ -4350,7 +4380,13 @@ export function BlockForceGame({
                   inputRef.current.crouching = next;
                   setCrouchActive(next);
                 }}
-                style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
+                style={{
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  opacity: r.opacity,
+                }}
                 aria-label="Crouch"
                 className={`${
                   crouchActive ? 'ore-btn-green' : 'ore-btn-stone'
@@ -4372,10 +4408,16 @@ export function BlockForceGame({
                   soundEngine.unlock();
                   inputRef.current.wantMedkit = true;
                 }}
-                style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
+                style={{
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  opacity: canHeal ? r.opacity : r.opacity * 0.7,
+                }}
                 aria-label="Use medkit"
                 className={`${
-                  canHeal ? 'ore-btn-green' : 'ore-btn-stone opacity-75'
+                  canHeal ? 'ore-btn-green' : 'ore-btn-stone'
                 } fixed z-20 flex cursor-pointer flex-col items-center justify-center`}
               >
                 <MedkitIcon3D
@@ -4400,7 +4442,13 @@ export function BlockForceGame({
                   inputRef.current.aiming = next;
                   setAdsActive(next);
                 }}
-                style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
+                style={{
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  opacity: r.opacity,
+                }}
                 aria-label="Aim down sights"
                 className={`${
                   adsActive ? 'ore-btn-green' : 'ore-btn-stone'
@@ -4448,7 +4496,13 @@ export function BlockForceGame({
                     inputRef.current.firing = false;
                   }
                 }}
-                style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
+                style={{
+                  left: r.left,
+                  top: r.top,
+                  width: r.width,
+                  height: r.height,
+                  opacity: r.opacity,
+                }}
                 aria-label="Fire"
                 className="ore-btn-green fixed z-20 flex cursor-pointer touch-none items-center justify-center"
               >

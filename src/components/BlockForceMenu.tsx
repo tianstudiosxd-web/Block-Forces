@@ -186,7 +186,7 @@ export function BlockForceMenu({
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [friendsOpen, setFriendsOpen] = useState(false);
-  const [selectedMode, setSelectedMode] = useState<GameModeId>('skirmish');
+  const [selectedMode, setSelectedMode] = useState<GameModeId | null>(null);
   const [isQueueing, setIsQueueing] = useState(false);
   const [queueSeconds, setQueueSeconds] = useState(0);
 
@@ -209,10 +209,10 @@ export function BlockForceMenu({
   }, [isSearching, matchFound]);
 
   useEffect(() => {
-    if (!duelSearching) {
+    if (selectedMode === 'duel' && !duelSearching && !matchFound) {
       setIsQueueing(false);
     }
-  }, [duelSearching]);
+  }, [selectedMode, duelSearching, matchFound]);
 
   const handleMainPlay = () => {
     soundEngine.unlock();
@@ -222,12 +222,12 @@ export function BlockForceMenu({
       onCancelDuelQueue?.();
       return;
     }
-    if (selectedMode === 'duel') {
-      setIsQueueing(true);
-      onLaunchMode('duel');
-    } else {
-      onLaunchMode(selectedMode);
+    if (!selectedMode) {
+      openModal('modes');
+      return;
     }
+    setIsQueueing(true);
+    onLaunchMode(selectedMode);
   };
 
   const unreadCount = account.mails.filter((m) => !m.read || (m.reward && !m.claimed)).length;
@@ -555,26 +555,26 @@ export function BlockForceMenu({
           type="button"
           onClick={() => openModal('profile')}
           aria-label="Player Profile and Stats"
-          className="ore-dock-panel ore-skew-left -ml-5 flex min-h-[44px] min-w-0 cursor-pointer items-center border-t-0 border-l-0 pl-7 pr-3 text-left transition-all hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-[52px] sm:pl-9 sm:pr-4"
+          className="ore-dock-panel ore-skew-left -ml-5 flex min-h-[38px] min-w-0 cursor-pointer items-center border-t-0 border-l-0 pl-6 pr-2.5 text-left transition-all hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-[48px] sm:pl-8 sm:pr-3.5 md:min-h-[52px] md:pl-9 md:pr-4"
         >
           <div className="ore-unskew-left flex min-w-0 items-center gap-1.5 sm:gap-2.5">
-            <div className="ore-frame flex h-7 w-7 shrink-0 items-center justify-center bg-[#3c8527] text-white sm:h-9 sm:w-9">
-              <User className="h-4 w-4" />
+            <div className="ore-frame flex h-6 w-6 shrink-0 items-center justify-center bg-[#3c8527] text-white sm:h-8 sm:w-8 md:h-9 md:w-9">
+              <User className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-1.5">
-                <span className="font-mc-ten truncate text-[11px] leading-none tracking-wide text-white [text-shadow:0_2px_0_#141516] sm:text-sm">
+                <span className="font-mc-ten truncate text-[10px] leading-none tracking-wide text-white [text-shadow:0_2px_0_#141516] sm:text-xs md:text-sm">
                   {account.name}
                 </span>
-                <span className="font-mc-ten shrink-0 text-[10px] leading-none text-[#ffd24d] tabular-nums [text-shadow:0_2px_0_#141516] sm:text-xs">
+                <span className="font-mc-ten shrink-0 text-[9px] leading-none text-[#ffd24d] tabular-nums [text-shadow:0_2px_0_#141516] sm:text-[11px] md:text-xs">
                   LV.{account.level}
                 </span>
               </div>
               <div className="mt-0.5 flex items-center gap-1.5">
-                <span className="font-mc-ten shrink-0 text-[9px] leading-none tracking-wider text-[#cfd4dc] tabular-nums sm:text-[10px]">
+                <span className="font-mc-ten shrink-0 text-[8px] leading-none tracking-wider text-[#cfd4dc] tabular-nums sm:text-[9px] md:text-[10px]">
                   ID {account.idNumber}
                 </span>
-                <div className="h-1.5 w-14 border border-[#1e1e1f] bg-[#1a1b1d] sm:w-16">
+                <div className="h-1 w-12 border border-[#1e1e1f] bg-[#1a1b1d] sm:h-1.5 sm:w-14 md:w-16">
                   <div className="h-full bg-[#63c241]" style={{ width: `${xpPct}%` }} />
                 </div>
               </div>
@@ -588,10 +588,10 @@ export function BlockForceMenu({
         {/* Coin balance readout (no background, Minecoin-style "B" coin) */}
         <div
           aria-label={`Coins: ${account.coins}`}
-          className="flex h-8 shrink-0 items-center gap-1 pr-2 sm:h-10 sm:gap-1.5 sm:pr-2.5"
+          className="flex h-7 shrink-0 items-center gap-1 pr-1.5 sm:h-9 sm:gap-1.5 sm:pr-2 md:h-10 md:pr-2.5"
         >
-          <BlockCoinIcon className="h-[18px] w-[18px] shrink-0 drop-shadow-[0_1px_0_rgba(0,0,0,0.45)] sm:h-5 sm:w-5" />
-          <span className="font-mc-ten text-[11px] leading-none text-[#ffd24d] tabular-nums [text-shadow:0_1px_0_#141516,0_2px_4px_rgba(0,0,0,0.55)] sm:text-xs">
+          <BlockCoinIcon className="h-4 w-4 shrink-0 drop-shadow-[0_1px_0_rgba(0,0,0,0.45)] sm:h-[18px] sm:w-[18px] md:h-5 md:w-5" />
+          <span className="font-mc-ten text-[10px] leading-none text-[#ffd24d] tabular-nums [text-shadow:0_1px_0_#141516,0_2px_4px_rgba(0,0,0,0.55)] sm:text-[11px] md:text-xs">
             {account.coins.toLocaleString()}
           </span>
         </div>
@@ -601,12 +601,12 @@ export function BlockForceMenu({
           type="button"
           onClick={() => openModal('mail')}
           aria-label="System Mail Box"
-          className="ore-dock-btn ore-dock-amber flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center border-t-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-10 sm:w-10"
+          className="ore-dock-btn ore-dock-amber flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center border-t-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-9 sm:w-9 md:h-10 md:w-10"
         >
           <span className="relative flex items-center justify-center">
             <Mail className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
             {unreadCount > 0 && (
-              <span className="font-mc-ten absolute -top-2 -right-2 text-[9px] leading-none text-[#ffd24d] tabular-nums [text-shadow:0_1px_0_#1e1e1f] sm:text-[10px]">
+              <span className="font-mc-ten absolute -top-1.5 -right-1.5 text-[8px] leading-none text-[#ffd24d] tabular-nums [text-shadow:0_1px_0_#1e1e1f] sm:-top-2 sm:-right-2 sm:text-[9px]">
                 {unreadCount}
               </span>
             )}
@@ -618,7 +618,7 @@ export function BlockForceMenu({
           type="button"
           onClick={() => openModal('settings')}
           aria-label="Settings"
-          className="ore-dock-btn ore-dock-stone -ml-[3px] -mr-2.5 flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center border-t-0 border-r-0 p-0 pl-0.5 pr-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-10 sm:w-11 sm:pl-1 sm:pr-3"
+          className="ore-dock-btn ore-dock-stone -ml-[2px] -mr-2 flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center border-t-0 border-r-0 p-0 pl-0.5 pr-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:-ml-[3px] sm:-mr-2.5 sm:h-9 sm:w-10 sm:pr-2 md:h-10 md:w-11 md:pl-1 md:pr-3"
         >
           <span className="flex items-center justify-center">
             <Settings className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
@@ -629,7 +629,7 @@ export function BlockForceMenu({
       {/* ────────── BOTTOM-RIGHT EDGE-DOCKED CLUSTER: LOADOUT + PLAY ────────── */}
       <div className="fixed right-0 bottom-0 z-20 flex flex-col items-end">
         {/* Mode name, team info & timer bar with authentic Ore UI background spanning from backpack to play button */}
-        <div className="ore-dock-panel flex min-h-[36px] w-full items-center justify-between gap-2.5 border-r-0 border-b-0 px-3 py-1.5 text-white shadow-[0_-2px_0_rgba(0,0,0,0.35)] sm:min-h-[44px] sm:px-4">
+        <div className="ore-dock-panel flex min-h-[28px] w-full items-center justify-between gap-2 border-r-0 border-b-0 px-2.5 py-1 text-white shadow-[0_-2px_0_rgba(0,0,0,0.35)] sm:min-h-[38px] sm:px-3 sm:py-1.5 md:min-h-[44px] md:px-4">
           {/* Mode name on the left (clickable to select mode) */}
           <button
             type="button"
@@ -637,22 +637,28 @@ export function BlockForceMenu({
             aria-label="Select Game Mode"
             className="flex min-w-0 cursor-pointer items-center gap-1.5 text-left transition-all hover:brightness-125 focus:outline-none"
           >
-            <span className="font-mc-ten truncate text-xs tracking-wider text-white uppercase [text-shadow:0_1px_0_#141516] sm:text-base">
+            <span
+              className={`font-mc-ten truncate text-[11px] tracking-wider uppercase [text-shadow:0_1px_0_#141516] sm:text-sm md:text-base ${
+                !selectedMode ? 'text-[#ffd24d] animate-pulse font-bold' : 'text-white'
+              }`}
+            >
               {selectedMode === 'duel'
                 ? 'Duel 1v1'
                 : selectedMode === 'skirmish'
                   ? 'Skirmish Arena'
-                  : 'Target Range'}
+                  : selectedMode === 'target_range'
+                    ? 'Target Range'
+                    : 'SELECT MODE'}
             </span>
           </button>
 
           {/* Team info & large white timer on the right */}
-          <div className="flex shrink-0 items-center gap-2 text-right sm:gap-3">
-            <span className="font-mc-ten text-[11px] tracking-wide text-[#8fe06a] uppercase [text-shadow:0_1px_0_#141516] tabular-nums sm:text-sm">
+          <div className="flex shrink-0 items-center gap-1.5 text-right sm:gap-3">
+            <span className="font-mc-ten text-[10px] tracking-wide text-[#8fe06a] uppercase [text-shadow:0_1px_0_#141516] tabular-nums sm:text-xs md:text-sm">
               {team && team.members.length > 1 ? `Squad 1/${team.members.length}` : 'Solo 1/1'}
             </span>
             {isSearching && (
-              <span className="font-mc-ten text-sm font-bold tracking-widest text-white [text-shadow:0_2px_0_#141516,0_2px_4px_rgba(0,0,0,0.85)] tabular-nums sm:text-lg">
+              <span className="font-mc-ten text-xs font-bold tracking-widest text-white [text-shadow:0_2px_0_#141516,0_2px_4px_rgba(0,0,0,0.85)] tabular-nums sm:text-base md:text-lg">
                 00:{queueSeconds < 10 ? '0' : ''}{queueSeconds}
               </span>
             )}
@@ -661,15 +667,15 @@ export function BlockForceMenu({
 
         {/* Bottom row: Backpack button + Play button sitting flush side-by-side with identical height */}
         <div className="flex w-full items-stretch">
-          {/* Loadout square icon button (Backpack) - height matches Play button */}
+          {/* Loadout square icon button (Backpack) - height matches Play button strictly */}
           <button
             type="button"
             onClick={() => openModal('loadout')}
             aria-label="Loadout"
-            className="ore-dock-btn ore-dock-stone flex h-[52px] w-[52px] shrink-0 cursor-pointer items-center justify-center border-b-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-[66px] sm:w-[66px]"
+            className="ore-dock-btn ore-dock-stone flex h-[40px] w-[40px] shrink-0 cursor-pointer items-center justify-center border-b-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-[52px] sm:w-[52px] md:h-[64px] md:w-[64px]"
           >
             <span className="flex items-center justify-center">
-              <Backpack className="h-6 w-6 shrink-0 sm:h-7 sm:w-7" />
+              <Backpack className="h-4 w-4 shrink-0 sm:h-5 sm:w-5 md:h-7 md:w-7" />
             </span>
           </button>
 
@@ -680,20 +686,20 @@ export function BlockForceMenu({
             aria-label={isSearching ? 'Cancel Matchmaking' : 'Play Game'}
             className={`ore-dock-btn ${
               isSearching ? 'ore-dock-amber' : 'ore-dock-green'
-            } -ml-[3px] flex h-[52px] flex-1 min-w-[190px] cursor-pointer items-center justify-center border-r-0 border-b-0 px-6 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-[66px] sm:min-w-[240px] sm:px-8`}
+            } -ml-[2px] flex h-[40px] flex-1 min-w-[125px] cursor-pointer items-center justify-center border-r-0 border-b-0 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:-ml-[3px] sm:h-[52px] sm:min-w-[170px] sm:px-6 md:h-[64px] md:min-w-[230px] md:px-8`}
           >
-            <span className="flex items-center gap-2 sm:gap-2.5">
+            <span className="flex items-center gap-1.5 sm:gap-2.5">
               {isSearching ? (
                 <>
-                  <X className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" />
-                  <span className="font-mc-ten text-xl tracking-[0.08em] uppercase sm:text-2xl">
+                  <X className="h-4 w-4 shrink-0 sm:h-5 sm:w-5 md:h-6 md:w-6" />
+                  <span className="font-mc-ten text-sm tracking-[0.08em] uppercase sm:text-lg md:text-2xl">
                     Cancel
                   </span>
                 </>
               ) : (
                 <>
-                  <Play className="h-5 w-5 shrink-0 fill-current sm:h-6 sm:w-6" />
-                  <span className="font-mc-ten text-xl tracking-[0.08em] uppercase sm:text-2xl">
+                  <Play className="h-4 w-4 shrink-0 fill-current sm:h-5 sm:w-5 md:h-6 md:w-6" />
+                  <span className="font-mc-ten text-sm tracking-[0.08em] uppercase sm:text-lg md:text-2xl">
                     Play
                   </span>
                 </>
@@ -709,11 +715,11 @@ export function BlockForceMenu({
           type="button"
           onClick={() => openModal('wardrobe')}
           aria-label="Wardrobe"
-          className="ore-dock-btn ore-dock-blue ore-skew-right -ml-5 flex min-h-[46px] cursor-pointer items-center justify-center border-b-0 border-l-0 pl-6 pr-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-[56px] sm:pl-8 sm:pr-5"
+          className="ore-dock-btn ore-dock-blue ore-skew-right -ml-5 flex min-h-[38px] cursor-pointer items-center justify-center border-b-0 border-l-0 pl-6 pr-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-[50px] sm:pl-8 sm:pr-5 md:min-h-[56px]"
         >
           <span className="ore-unskew-right flex items-center gap-1.5">
-            <Shirt className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-            <span className="font-mc-ten text-xs tracking-wider uppercase sm:text-base">
+            <Shirt className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5 md:h-4 md:w-4" />
+            <span className="font-mc-ten text-[11px] tracking-wider uppercase sm:text-sm md:text-base">
               Wardrobe
             </span>
           </span>
