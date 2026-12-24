@@ -1,9 +1,55 @@
 import type { PrimaryWeaponId } from '../types/blockForce';
 
+const AK47_SOUND_FILES: Record<string, string> = {
+  'ak47.draw': '/assets/aistudio/ak47_draw_35b2b4f7.ogg',
+  'ak47.put_away': '/assets/aistudio/ak47_put_away_3c85688f.ogg',
+  'ak47.shoot': '/assets/aistudio/ak47_shoot_898aabdd.ogg',
+  'ak47.shoot_3p': '/assets/aistudio/ak47_shoot_3p_9ee735a4.ogg',
+  'ak47.silence': '/assets/aistudio/ak47_silence_18beec54.ogg',
+  'ak47.silence_3p': '/assets/aistudio/ak47_silence_3p_e770e748.ogg',
+  // Empty reload
+  'ak47.reload_empty_up': '/assets/aistudio/ak47_reload_empty_up_eaf680df.ogg',
+  'ak47.reload_empty_maghit': '/assets/aistudio/ak47_reload_empty_maghit_d41db5fb.ogg',
+  'ak47.reload_empty_magout': '/assets/aistudio/ak47_reload_empty_magout_0e52148d.ogg',
+  'ak47.reload_empty_magbump': '/assets/aistudio/ak47_reload_empty_magbump_30d85203.ogg',
+  'ak47.reload_empty_magin': '/assets/aistudio/ak47_reload_empty_magin_3fda50c4.ogg',
+  'ak47.reload_empty_mag_drop': '/assets/aistudio/ak47_reload_empty_mag_drop_999e1228.ogg',
+  'ak47.reload_empty_chamber': '/assets/aistudio/ak47_reload_empty_chamber_0fa9d1c3.ogg',
+  'ak47.reload_empty_mvt': '/assets/aistudio/ak47_reload_empty_mvt_116721fc.ogg',
+  'ak47.reload_empty_shoulder': '/assets/aistudio/ak47_reload_empty_shoulder_92b58d1d.ogg',
+  // Tactical reload
+  'ak47.reload_raise_shoulder': '/assets/aistudio/ak47_reload_raise_shoulder_e5d986f8.ogg',
+  'ak47.reload_magout': '/assets/aistudio/ak47_reload_magout_9fe19a23.ogg',
+  'ak47.reload_mvt': '/assets/aistudio/ak47_reload_mvt_e6c2b6bd.ogg',
+  'ak47.reload_magin': '/assets/aistudio/ak47_reload_magin_054bf166.ogg',
+  'ak47.reload_mvt2': '/assets/aistudio/ak47_reload_mvt2_8f9241cd.ogg',
+  'ak47.reload_shoulder': '/assets/aistudio/ak47_reload_shoulder_c56b2220.ogg',
+  // Inspect & empty inspect
+  'ak47.inspect_up': '/assets/aistudio/ak47_inspect_up_67d38753.ogg',
+  'ak47.inspect_raise_grab': '/assets/aistudio/ak47_inspect_raise_grab_e01ba0b2.ogg',
+  'ak47.inspect_magout': '/assets/aistudio/ak47_inspect_magout_1a8021f3.ogg',
+  'ak47.inspect_mvt': '/assets/aistudio/ak47_inspect_mvt_819567b2.ogg',
+  'ak47.inspect_magbump': '/assets/aistudio/ak47_inspect_magbump_e7aa4ae0.ogg',
+  'ak47.inspect_magin': '/assets/aistudio/ak47_inspect_magin_c97f2130.ogg',
+  'ak47.inspect_turn': '/assets/aistudio/ak47_inspect_turn_1b498d10.ogg',
+  'ak47.inspect_pull': '/assets/aistudio/ak47_inspect_pull_f95e94b7.ogg',
+  'ak47.inspect_release': '/assets/aistudio/ak47_inspect_release_f98dfee8.ogg',
+  'ak47.inspect_hit': '/assets/aistudio/ak47_inspect_hit_5ed2fac5.ogg',
+  'ak47.inspect_over': '/assets/aistudio/ak47_inspect_over_2aaac3d4.ogg',
+  'ak47.inspect_empty_chamber': '/assets/aistudio/ak47_inspect_empty_chamber_f5b3f954.ogg',
+  'ak47.inspect_empty_release': '/assets/aistudio/ak47_inspect_empty_release_38d2a38a.ogg',
+};
+
 class BlockForceSoundEngine {
   private ctx: AudioContext | null = null;
   private enabled = true;
   private volume = 0.7;
+  private rawBuffers = new Map<string, ArrayBuffer>();
+  private decodedBuffers = new Map<string, AudioBuffer>();
+  private pendingFetches = new Map<string, Promise<ArrayBuffer | null>>();
+  private pendingDecodes = new Map<string, Promise<AudioBuffer | null>>();
+  private activeFoleySources = new Set<AudioBufferSourceNode>();
+  private preloadStarted = false;
 
   private ensureContext(): AudioContext | null {
     if (!this.enabled || this.volume <= 0.001) return null;
@@ -17,10 +63,80 @@ class BlockForceSoundEngine {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
+      this.flushDecodeQueue(this.ctx);
       return this.ctx;
     } catch {
       return null;
     }
+  }
+
+  private async fetchSoundRaw(key: string): Promise<ArrayBuffer | null> {
+    const existing = this.rawBuffers.get(key);
+    if (existing) return existing;
+    const inflight = this.pendingFetches.get(key);
+    if (inflight) return inflight;
+    const url = AK47_SOUND_FILES[key];
+    if (!url || typeof fetch === 'undefined') return null;
+
+    const promise = fetch(url)
+      .then((res) => {
+        if (!res.ok) return null;
+        return res.arrayBuffer();
+      })
+      .then((buf) => {
+        if (buf) this.rawBuffers.set(key, buf);
+        return buf;
+      })
+      .catch(() => null)
+      .finally(() => {
+        this.pendingFetches.delete(key);
+      });
+
+    this.pendingFetches.set(key, promise);
+    return promise;
+  }
+
+  private async ensureDecodedBuffer(key: string, ctx: AudioContext): Promise<AudioBuffer | null> {
+    const cached = this.decodedBuffers.get(key);
+    if (cached) return cached;
+    const inflight = this.pendingDecodes.get(key);
+    if (inflight) return inflight;
+
+    const promise = (async () => {
+      const raw = await this.fetchSoundRaw(key);
+      if (!raw) return null;
+      try {
+        const decoded = await ctx.decodeAudioData(raw.slice(0));
+        this.decodedBuffers.set(key, decoded);
+        return decoded;
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      this.pendingDecodes.delete(key);
+    });
+
+    this.pendingDecodes.set(key, promise);
+    return promise;
+  }
+
+  private flushDecodeQueue(ctx: AudioContext): void {
+    for (const key of Object.keys(AK47_SOUND_FILES)) {
+      if (this.rawBuffers.has(key) && !this.decodedBuffers.has(key) && !this.pendingDecodes.has(key)) {
+        void this.ensureDecodedBuffer(key, ctx);
+      }
+    }
+  }
+
+  preloadAk47Sounds(): void {
+    if (this.preloadStarted || typeof fetch === 'undefined') return;
+    this.preloadStarted = true;
+    const keys = Object.keys(AK47_SOUND_FILES);
+    void Promise.all(keys.map((k) => this.fetchSoundRaw(k))).then(() => {
+      if (this.ctx) {
+        this.flushDecodeQueue(this.ctx);
+      }
+    });
   }
 
   configure(enabled: boolean, volume: number): void {
@@ -29,7 +145,52 @@ class BlockForceSoundEngine {
   }
 
   unlock(): void {
+    this.preloadAk47Sounds();
     this.ensureContext();
+  }
+
+  stopAk47Foley(): void {
+    this.activeFoleySources.forEach((src) => {
+      try {
+        src.stop();
+      } catch {
+        // Ignore already stopped source
+      }
+    });
+    this.activeFoleySources.clear();
+  }
+
+  playAk47Cue(effectName: string, volumeMult = 0.85, trackAsFoley = true): boolean {
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
+    const buffer = this.decodedBuffers.get(effectName);
+    if (!buffer) {
+      // Trigger lazy decode for subsequent cues without delaying current frame
+      if (AK47_SOUND_FILES[effectName]) {
+        void this.ensureDecodedBuffer(effectName, ctx);
+      }
+      return false;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    // Slight organic pitch variation on gunfire only
+    if (!trackAsFoley) {
+      src.playbackRate.value = 0.97 + Math.random() * 0.06;
+    }
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(Math.max(0, Math.min(1.2, volumeMult)) * this.volume, ctx.currentTime);
+    src.connect(gain);
+    gain.connect(ctx.destination);
+
+    if (trackAsFoley) {
+      this.activeFoleySources.add(src);
+      src.onended = () => {
+        this.activeFoleySources.delete(src);
+      };
+    }
+    src.start(ctx.currentTime);
+    return true;
   }
 
   playClick(): void {
@@ -109,13 +270,17 @@ class BlockForceSoundEngine {
   }
 
   playShot(_weaponId: PrimaryWeaponId): void {
+    if (this.playAk47Cue('ak47.shoot', 0.88, false)) {
+      return;
+    }
+
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
 
-    // Punchy AK-47 rifle report
+    // Fallback punchy AK-47 rifle report while OGG buffer decodes
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(195, now);
     osc.frequency.exponentialRampToValueAtTime(48, now + 0.11);
@@ -145,6 +310,11 @@ class BlockForceSoundEngine {
     filter.connect(nGain);
     nGain.connect(ctx.destination);
     noise.start(now);
+  }
+
+  playEnemyShot(distanceToPlayer: number): void {
+    const atten = Math.max(0.08, 1 - distanceToPlayer / 38);
+    this.playAk47Cue('ak47.shoot_3p', 0.45 * atten, false);
   }
 
   playHit(killed = false): void {

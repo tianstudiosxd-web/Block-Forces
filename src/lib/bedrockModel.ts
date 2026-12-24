@@ -19,8 +19,6 @@ const DEFAULT_HIDDEN_BONES = new Set<string>([
 const ADDITIONAL_MAG_CLIPS = new Set<string>([
   'animation.ak47.reload',
   'animation.ak47.reload_ads',
-  'animation.ak47.inspect',
-  'animation.ak47.emptyinspect',
 ]);
 
 type Vec3Tuple = [number, number, number];
@@ -86,10 +84,15 @@ interface BedrockBoneAnim {
   scale?: RawChannel;
 }
 
+interface BedrockSoundEffectEntry {
+  effect?: string;
+}
+
 interface BedrockAnimClipDef {
   loop?: boolean | 'hold_on_last_frame';
   animation_length?: number;
   bones?: Record<string, BedrockBoneAnim>;
+  sound_effects?: Record<string, BedrockSoundEffectEntry>;
 }
 
 interface BedrockAnimFile {
@@ -116,11 +119,17 @@ interface CompiledBoneAnim {
   scale?: CompiledChannel;
 }
 
+interface CompiledSoundCue {
+  time: number;
+  effect: string;
+}
+
 interface CompiledClip {
   name: string;
   loop: boolean | 'hold_on_last_frame';
   duration: number;
   bones: Map<string, CompiledBoneAnim>;
+  soundEffects: CompiledSoundCue[];
 }
 
 interface CachedAk47Assets {
@@ -196,11 +205,21 @@ function compileAnimations(file: BedrockAnimFile): Map<string, CompiledClip> {
       }
     }
 
+    const soundEffects: CompiledSoundCue[] = [];
+    for (const [tStr, cue] of Object.entries(def.sound_effects || {})) {
+      const time = Number(tStr);
+      if (Number.isFinite(time) && cue?.effect) {
+        soundEffects.push({ time, effect: cue.effect });
+      }
+    }
+    soundEffects.sort((a, b) => a.time - b.time);
+
     map.set(name, {
       name,
       loop: def.loop ?? false,
       duration: maxTime,
       bones,
+      soundEffects,
     });
   }
   return map;
@@ -228,13 +247,25 @@ function sampleChannel(ch: CompiledChannel, time: number, out: Vec3Tuple): Vec3T
   const kfs = ch.keyframes;
   const n = kfs.length;
   if (n === 0) return out;
-  if (n === 1 || time <= kfs[0].time) {
+  if (n === 1 || time === kfs[0].time) {
     out[0] = kfs[0].post[0];
     out[1] = kfs[0].post[1];
     out[2] = kfs[0].post[2];
     return out;
   }
-  if (time >= kfs[n - 1].time) {
+  if (time < kfs[0].time) {
+    out[0] = kfs[0].pre[0];
+    out[1] = kfs[0].pre[1];
+    out[2] = kfs[0].pre[2];
+    return out;
+  }
+  if (time > kfs[n - 1].time) {
+    out[0] = kfs[n - 1].post[0];
+    out[1] = kfs[n - 1].post[1];
+    out[2] = kfs[n - 1].post[2];
+    return out;
+  }
+  if (time === kfs[n - 1].time) {
     out[0] = kfs[n - 1].pre[0];
     out[1] = kfs[n - 1].pre[1];
     out[2] = kfs[n - 1].pre[2];
@@ -247,7 +278,7 @@ function sampleChannel(ch: CompiledChannel, time: number, out: Vec3Tuple): Vec3T
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     if (time < kfs[mid].time) hi = mid - 1;
-    else if (time > kfs[mid + 1].time) lo = mid + 1;
+    else if (time >= kfs[mid + 1].time && mid + 1 < n - 1) lo = mid + 1;
     else {
       lo = mid;
       break;
@@ -615,6 +646,10 @@ export interface LoadAk47Options {
   receiveShadow?: boolean;
   /** Optional 64x64 Minecraft player skin texture to dress FPS viewmodel arms */
   handTexture?: THREE.Texture;
+  /** Called at the exact keyframe timestamps of Bedrock `sound_effects` */
+  onSoundEffect?: (effectName: string, clipName: string, time: number) => void;
+  /** Called when an active non-looping action is interrupted/cancelled before finishing */
+  onActionInterrupted?: (prevClipName: string) => void;
 }
 
 export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Rig> {
@@ -624,6 +659,8 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
     castShadow = false,
     receiveShadow = false,
     handTexture,
+    onSoundEffect,
+    onActionInterrupted,
   } = options;
 
   const { geo, clips, texture } = await fetchAk47Assets();
@@ -779,6 +816,7 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
   let activeTime = 0;
   let activeSpeed = 1;
   let activeLoop = false;
+  let nextCueIdx = 0;
   let idleTime = 0;
   let adsWeight = 0;
 
@@ -872,13 +910,18 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
         rz * DEG2RAD,
         'ZYX',
       );
+      const isScaleZero = sx <= 0.001 && sy <= 0.001 && sz <= 0.001;
       node.group.scale.set(
         Math.max(0.0001, sx),
         Math.max(0.0001, sy),
         Math.max(0.0001, sz),
       );
-      if (node.name === 'additional_magazine' && sx <= 0.001 && sy <= 0.001 && sz <= 0.001) {
-        node.group.visible = false;
+      if (node.name === 'additional_magazine') {
+        node.group.visible = showAdditionalMag && !isScaleZero;
+      } else if (node.name === 'bullet_in_mag' || node.name === 'bullet') {
+        node.group.visible = !isScaleZero;
+      } else if (node.name === 'bullet_in_barrel') {
+        node.group.visible = activeClip?.name !== 'animation.ak47.emptyinspect' && !isScaleZero;
       }
     });
   };
@@ -886,19 +929,36 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
   // Apply initial idle pose immediately so first rendered frame is ready
   applyPose();
 
+  const emitCuesUpTo = (clip: CompiledClip, timeSec: number) => {
+    while (nextCueIdx < clip.soundEffects.length && clip.soundEffects[nextCueIdx].time <= timeSec + 1e-4) {
+      const cue = clip.soundEffects[nextCueIdx];
+      nextCueIdx += 1;
+      onSoundEffect?.(cue.effect, clip.name, cue.time);
+    }
+  };
+
   const playAction = (clipName: string, opts: { speed?: number; loop?: boolean } = {}) => {
     const clip = clips.get(clipName);
     if (!clip) return;
+    if (activeClip && !activeLoop && activeTime < activeClip.duration) {
+      onActionInterrupted?.(activeClip.name);
+    }
     activeClip = clip;
     activeTime = 0;
     activeSpeed = opts.speed ?? 1;
     activeLoop = opts.loop ?? clip.loop === true;
+    nextCueIdx = 0;
     applyPose();
+    emitCuesUpTo(clip, 0);
   };
 
   const stopAction = () => {
+    if (activeClip) {
+      onActionInterrupted?.(activeClip.name);
+    }
     activeClip = null;
     activeTime = 0;
+    nextCueIdx = 0;
     applyPose();
   };
 
@@ -908,13 +968,17 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
     }
     if (activeClip) {
       activeTime += dt * activeSpeed;
+      emitCuesUpTo(activeClip, activeTime);
       if (activeTime >= activeClip.duration) {
         if (activeLoop && activeClip.duration > 0) {
           activeTime %= activeClip.duration;
+          nextCueIdx = 0;
+          emitCuesUpTo(activeClip, activeTime);
         } else {
           // One-shot clip completed — return cleanly to idle
           activeClip = null;
           activeTime = 0;
+          nextCueIdx = 0;
         }
       }
     }

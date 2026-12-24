@@ -287,6 +287,8 @@ export function BlockForceGame({
     let fireAlt = false;
     let adsBlend = 0;
 
+    soundEngine.preloadAk47Sounds();
+
     const fpsSkinTex = createPlayerSkinTexture(getSkinSpec(account.wardrobe.skin));
 
     void loadAk47Rig({
@@ -295,6 +297,12 @@ export function BlockForceGame({
       castShadow: false,
       receiveShadow: false,
       handTexture: fpsSkinTex,
+      onSoundEffect: (effectName) => {
+        soundEngine.playAk47Cue(effectName, 0.86, true);
+      },
+      onActionInterrupted: () => {
+        soundEngine.stopAk47Foley();
+      },
     })
       .then((rig) => {
         if (rigDisposed) {
@@ -797,6 +805,7 @@ export function BlockForceGame({
     const finishGame = (victory: boolean) => {
       if (gameOver) return;
       gameOver = true;
+      soundEngine.stopAk47Foley();
       document.exitPointerLock?.();
       const accuracy = shotsFired > 0 ? Math.min(100, Math.round((shotsHit / shotsFired) * 100)) : 0;
       const xpEarned =
@@ -855,8 +864,11 @@ export function BlockForceGame({
         : adsBlend > 0.4
           ? 'animation.ak47.tacreload_ads'
           : 'animation.ak47.tacreload';
-      ak47Rig?.playAction(clipName);
-      soundEngine.playReload();
+      if (ak47Rig) {
+        ak47Rig.playAction(clipName);
+      } else {
+        soundEngine.playReload();
+      }
     };
 
     const fireWeapon = () => {
@@ -970,9 +982,13 @@ export function BlockForceGame({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         pausedRef.current = !pausedRef.current;
+        if (pausedRef.current) {
+          soundEngine.stopAk47Foley();
+        }
         setHud((prev) => ({ ...prev, paused: pausedRef.current }));
         return;
       }
+      soundEngine.unlock();
       inputRef.current.keys.add(e.code);
       if (e.code === 'Space') inputRef.current.wantJump = true;
       if (e.code === 'KeyR') inputRef.current.wantReload = true;
@@ -1015,6 +1031,7 @@ export function BlockForceGame({
 
     const onPointerDownLook = (e: PointerEvent) => {
       if (pausedRef.current || gameOver) return;
+      soundEngine.unlock();
       if (e.pointerType === 'mouse' && document.pointerLockElement === renderer.domElement) return;
       if (inputRef.current.lookId !== -1) return;
       inputRef.current.lookId = e.pointerId;
@@ -1370,6 +1387,7 @@ export function BlockForceGame({
             e.fireTimer -= dt;
             if (e.fireTimer <= 0 && dist < 34) {
               e.fireTimer = e.variant === 'heavy' ? 1.55 : 1.9 + Math.random() * 0.8;
+              soundEngine.playEnemyShot(dist);
               const start = e.pos.clone().add(new THREE.Vector3(0, 1.35, 0));
               const aim = playerPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.9, -0.25, (Math.random() - 0.5) * 0.9)).sub(start).normalize();
               const mesh = new THREE.Mesh(projGeo, enemyProjMat);
@@ -1627,6 +1645,7 @@ export function BlockForceGame({
       window.removeEventListener('resize', onResize);
       document.exitPointerLock?.();
       rigDisposed = true;
+      soundEngine.stopAk47Foley();
       if (ak47Rig) {
         vmPivot.remove(ak47Rig.root);
         ak47Rig.dispose();
@@ -1999,6 +2018,7 @@ export function BlockForceGame({
               <button
                 type="button"
                 onPointerDown={() => {
+                  soundEngine.unlock();
                   inputRef.current.wantInspect = true;
                 }}
                 style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
@@ -2017,6 +2037,7 @@ export function BlockForceGame({
               <button
                 type="button"
                 onPointerDown={() => {
+                  soundEngine.unlock();
                   inputRef.current.wantReload = true;
                 }}
                 style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
@@ -2035,6 +2056,7 @@ export function BlockForceGame({
               <button
                 type="button"
                 onPointerDown={() => {
+                  soundEngine.unlock();
                   inputRef.current.wantKit = true;
                 }}
                 style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
