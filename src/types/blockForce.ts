@@ -108,7 +108,17 @@ export interface WeaponSpec {
   reloadSec: number;
   emptyReloadSec: number;
   pellets: number;
-  spread: number;
+  spread: number; // base hipfire spread
+  adsSpreadMult: number; // spread multiplier during ADS/scope
+  sprayHeatPerShot: number; // bloom heat added per continuous shot (0..1)
+  maxSpraySpread: number; // additional spread at max sustained spray heat
+  sprayRecoveryRate: number; // heat decay per second after releasing fire
+  recoilVertical: number; // upward camera kick per shot (radians)
+  recoilHorizontal: number; // side weave/sway magnitude per shot (radians)
+  recoilMaxClimb: number; // max vertical camera recoil climb (radians)
+  recoilRecoveryRate: number; // camera recoil return speed
+  adsRecoilMult: number; // recoil multiplier during ADS/scope
+  recoilKickback: number; // viewmodel Z kickback impulse
   range: number;
   speed: number;
   color: string;

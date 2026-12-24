@@ -43,10 +43,21 @@ export function createStudioRenderer(
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.06;
-  const maxDpr = quality === 'performance' ? 1.25 : quality === 'balanced' ? 1.75 : 2.0;
+  const isCoarseTouch =
+    typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  const maxDpr =
+    quality === 'performance'
+      ? 1.0
+      : quality === 'balanced'
+        ? isCoarseTouch
+          ? 1.25
+          : 1.45
+        : isCoarseTouch
+          ? 1.45
+          : 1.75;
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr));
   renderer.shadowMap.enabled = !isSoftwareGl && quality !== 'performance';
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -612,7 +623,7 @@ export function createEnemyBot(variant: 'raider' | 'heavy' = 'raider'): EnemyBot
   void loadAk47Rig({
     showHands: false,
     scaleMultiplier: 8.2,
-    castShadow: true,
+    castShadow: false,
     receiveShadow: false,
   })
     .then((rig) => {
@@ -647,6 +658,8 @@ export function createEnemyBot(variant: 'raider' | 'heavy' = 'raider'): EnemyBot
   };
 }
 
+export type BlockSurfaceKind = 'stone' | 'cobble' | 'wood' | 'obsidian' | 'metal' | 'leaves';
+
 export interface ArenaCollider {
   minX: number;
   maxX: number;
@@ -655,6 +668,109 @@ export interface ArenaCollider {
   minZ: number;
   maxZ: number;
   mesh?: THREE.Mesh;
+  surface?: BlockSurfaceKind;
+  walkSolid?: boolean;
+}
+
+export function createBulletHoleTexture(): THREE.CanvasTexture {
+  const size = 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const px = (x: number, y: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, 1, 1);
+  };
+
+  // Jagged outer chip ring
+  const chips: Array<[number, number, string]> = [
+    [6, 4, '#2c2d31'], [7, 4, '#3a3b40'], [9, 4, '#2c2d31'],
+    [5, 5, '#3a3b40'], [10, 5, '#2b2c30'], [11, 6, '#48494f'],
+    [4, 7, '#2c2d31'], [11, 8, '#5a5b61'],
+    [4, 9, '#3a3b40'], [10, 10, '#5a5b61'],
+    [6, 11, '#4c4d54'], [8, 11, '#5d5e66'], [9, 11, '#48494f'],
+  ];
+  for (const [x, y, c] of chips) px(x, y, c);
+
+  // Mid crater shadow
+  for (let y = 5; y <= 10; y++) {
+    for (let x = 5; x <= 10; x++) {
+      const dist = Math.hypot(x - 7.5, y - 7.5);
+      if (dist <= 2.9) {
+        px(x, y, dist <= 1.7 ? '#09090b' : '#1b1c20');
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createMinecraftLeafTexture(variant = 0): THREE.CanvasTexture {
+  const size = 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const px = (x: number, y: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, 1, 1);
+  };
+
+  if (variant === 0) {
+    // Classic Minecraft Oak leaf cluster (8x8 pixel cluster in 16x16 canvas)
+    const pixels: Array<[number, number, string]> = [
+      [7, 3, '#24520e'], [8, 3, '#24520e'],
+      [6, 4, '#24520e'], [7, 4, '#3f9319'], [8, 4, '#5abf25'], [9, 4, '#24520e'],
+      [5, 5, '#24520e'], [6, 5, '#3f9319'], [7, 5, '#75d635'], [8, 5, '#5abf25'], [9, 5, '#317513'], [10, 5, '#24520e'],
+      [5, 6, '#24520e'], [6, 6, '#317513'], [7, 6, '#3f9319'], [8, 6, '#75d635'], [9, 6, '#3f9319'], [10, 6, '#24520e'],
+      [5, 7, '#1b3d0a'], [6, 7, '#3f9319'], [7, 7, '#2a6311'], [8, 7, '#3f9319'], [9, 7, '#317513'], [10, 7, '#1b3d0a'],
+      [6, 8, '#1b3d0a'], [7, 8, '#317513'], [8, 8, '#24520e'], [9, 8, '#1b3d0a'],
+      [7, 9, '#1b3d0a'], [8, 9, '#1b3d0a'],
+      [7, 10, '#3a2711'],
+    ];
+    for (const [x, y, c] of pixels) px(x, y, c);
+  } else if (variant === 1) {
+    // Slender Flutter Leaf (curved leaflet)
+    const pixels: Array<[number, number, string]> = [
+      [6, 3, '#2e6b15'], [7, 3, '#75d635'],
+      [5, 4, '#204f0d'], [6, 4, '#47a11f'], [7, 4, '#8be446'], [8, 4, '#2e6b15'],
+      [5, 5, '#204f0d'], [6, 5, '#388317'], [7, 5, '#56b828'], [8, 5, '#204f0d'],
+      [6, 6, '#204f0d'], [7, 6, '#47a11f'], [8, 6, '#6ecf31'], [9, 6, '#204f0d'],
+      [7, 7, '#183b0a'], [8, 7, '#388317'], [9, 7, '#56b828'], [10, 7, '#183b0a'],
+      [8, 8, '#183b0a'], [9, 8, '#2e6b15'], [10, 8, '#183b0a'],
+      [9, 9, '#183b0a'],
+    ];
+    for (const [x, y, c] of pixels) px(x, y, c);
+  } else {
+    // Diamond Voxel Flake (bright canopy oak)
+    const pixels: Array<[number, number, string]> = [
+      [7, 4, '#54b025'], [8, 4, '#81e03f'],
+      [6, 5, '#2b6613'], [7, 5, '#68c830'], [8, 5, '#99ec4f'], [9, 5, '#3b891a'],
+      [5, 6, '#1e480c'], [6, 6, '#4da821'], [7, 6, '#68c830'], [8, 6, '#54b025'], [9, 6, '#1e480c'],
+      [6, 7, '#1e480c'], [7, 7, '#3b891a'], [8, 7, '#4da821'], [9, 7, '#1e480c'],
+      [7, 8, '#153208'], [8, 8, '#2b6613'],
+    ];
+    for (const [x, y, c] of pixels) px(x, y, c);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export interface ArenaBuild {
@@ -715,6 +831,9 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     mat: THREE.Material | THREE.Material[],
     collide = true,
     uvMode: 'tile' | 'single' = 'tile',
+    surface: BlockSurfaceKind = 'stone',
+    walkSolid = true,
+    castShadow = true,
   ) => {
     const g = new THREE.BoxGeometry(w, h, d);
     // Use exact integer tiling counts so real Minecraft bricks/planks/tiles never slice mid-texture,
@@ -740,7 +859,7 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     geos.push(g);
     const mesh = new THREE.Mesh(g, mat);
     mesh.position.set(x, y + h / 2, z);
-    mesh.castShadow = true;
+    mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     group.add(mesh);
 
@@ -753,16 +872,18 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
         minZ: z - d / 2,
         maxZ: z + d / 2,
         mesh,
+        surface,
+        walkSolid,
       });
     }
     return mesh;
   };
 
-  // Perimeter low battlements snapped to crisp 1x1 Minecraft voxel dimensions
-  placeBlock(0, 0, -24, 48, 2, 2, stoneMat);
-  placeBlock(0, 0, 24, 48, 2, 2, stoneMat);
-  placeBlock(-24, 0, 0, 2, 2, 48, stoneMat);
-  placeBlock(24, 0, 0, 2, 2, 48, stoneMat);
+  // Perimeter low battlements snapped to crisp 1x1 Minecraft voxel dimensions (skip shadow casting for draw efficiency)
+  placeBlock(0, 0, -24, 48, 2, 2, stoneMat, true, 'tile', 'stone', true, false);
+  placeBlock(0, 0, 24, 48, 2, 2, stoneMat, true, 'tile', 'stone', true, false);
+  placeBlock(-24, 0, 0, 2, 2, 48, stoneMat, true, 'tile', 'stone', true, false);
+  placeBlock(24, 0, 0, 2, 2, 48, stoneMat, true, 'tile', 'stone', true, false);
 
   // Corner watchtowers with true spruce log rings and integer deepslate tile roofs
   const corners = [
@@ -772,37 +893,37 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     [21, 21],
   ];
   for (const [cx, cz] of corners) {
-    placeBlock(cx, 0, cz, 5, 4, 5, mossyMat);
-    placeBlock(cx, 4, cz, 6, 1, 6, oakMat);
-    placeBlock(cx - 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats);
-    placeBlock(cx + 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats);
-    placeBlock(cx - 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats);
-    placeBlock(cx + 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats);
-    placeBlock(cx, 8, cz, 6, 1, 6, deepslateMat);
+    placeBlock(cx, 0, cz, 5, 4, 5, mossyMat, true, 'tile', 'stone');
+    placeBlock(cx, 4, cz, 6, 1, 6, oakMat, true, 'tile', 'wood');
+    placeBlock(cx - 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats, true, 'tile', 'wood');
+    placeBlock(cx + 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats, true, 'tile', 'wood');
+    placeBlock(cx - 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats, true, 'tile', 'wood');
+    placeBlock(cx + 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats, true, 'tile', 'wood');
+    placeBlock(cx, 8, cz, 6, 1, 6, deepslateMat, true, 'tile', 'stone');
   }
 
   // Center tactical citadel dais — sunken integer blocks keeping top surface flush at y = 0.95 with zero UV squash
-  placeBlock(0, -0.4, 0, 6, 1, 6, deepslateMat);
-  placeBlock(0, -0.05, 0, 2, 1, 2, emeraldMat, false, 'single');
+  placeBlock(0, -0.4, 0, 6, 1, 6, deepslateMat, true, 'tile', 'stone');
+  placeBlock(0, -0.05, 0, 2, 1, 2, emeraldMat, true, 'single', 'metal');
 
   // Symmetric tactical cover walls and barrel crates (exact integer sizes, single-face barrel UVs)
-  placeBlock(-8, 0, -8, 4, 2, 1, cobbleMat);
-  placeBlock(8, 0, -8, 4, 2, 1, cobbleMat);
-  placeBlock(-8, 0, 8, 4, 2, 1, cobbleMat);
-  placeBlock(8, 0, 8, 4, 2, 1, cobbleMat);
+  placeBlock(-8, 0, -8, 4, 2, 1, cobbleMat, true, 'tile', 'cobble');
+  placeBlock(8, 0, -8, 4, 2, 1, cobbleMat, true, 'tile', 'cobble');
+  placeBlock(-8, 0, 8, 4, 2, 1, cobbleMat, true, 'tile', 'cobble');
+  placeBlock(8, 0, 8, 4, 2, 1, cobbleMat, true, 'tile', 'cobble');
 
-  placeBlock(-12, 0, 0, 2, 2, 6, stoneMat);
-  placeBlock(12, 0, 0, 2, 2, 6, stoneMat);
+  placeBlock(-12, 0, 0, 2, 2, 6, stoneMat, true, 'tile', 'stone');
+  placeBlock(12, 0, 0, 2, 2, 6, stoneMat, true, 'tile', 'stone');
 
-  placeBlock(-4.5, 0, -14, 2, 2, 2, crateMats, true, 'single');
-  placeBlock(4.5, 0, -14, 2, 2, 2, crateMats, true, 'single');
-  placeBlock(-4.5, 0, 14, 2, 2, 2, crateMats, true, 'single');
-  placeBlock(4.5, 0, 14, 2, 2, 2, crateMats, true, 'single');
+  placeBlock(-4.5, 0, -14, 2, 2, 2, crateMats, true, 'single', 'wood');
+  placeBlock(4.5, 0, -14, 2, 2, 2, crateMats, true, 'single', 'wood');
+  placeBlock(-4.5, 0, 14, 2, 2, 2, crateMats, true, 'single', 'wood');
+  placeBlock(4.5, 0, 14, 2, 2, 2, crateMats, true, 'single', 'wood');
 
-  placeBlock(15, 0, -11, 2, 2, 2, crateMats, true, 'single');
-  placeBlock(-15, 0, -11, 2, 2, 2, crateMats, true, 'single');
-  placeBlock(15, 0, 11, 2, 2, 2, crateMats, true, 'single');
-  placeBlock(-15, 0, 11, 2, 2, 2, crateMats, true, 'single');
+  placeBlock(15, 0, -11, 2, 2, 2, crateMats, true, 'single', 'wood');
+  placeBlock(-15, 0, -11, 2, 2, 2, crateMats, true, 'single', 'wood');
+  placeBlock(15, 0, 11, 2, 2, 2, crateMats, true, 'single', 'wood');
+  placeBlock(-15, 0, 11, 2, 2, 2, crateMats, true, 'single', 'wood');
 
   // Decorative voxel trees using authentic Minecraft oak leaves & spruce log caps
   const leafTex = createPixelBlockTexture('oak_leaves', maxAnisotropy);
@@ -822,10 +943,13 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     [16.5, 16.5],
   ];
   for (const [tx, tz] of trees) {
-    placeBlock(tx, 0, tz, 1, 4, 1, spruceMats);
-    placeBlock(tx, 4, tz, 4, 2, 4, leafMat, false);
-    placeBlock(tx, 6, tz, 2, 1, 2, leafMat, false);
+    placeBlock(tx, 0, tz, 1, 4, 1, spruceMats, true, 'tile', 'wood');
+    placeBlock(tx, 4, tz, 4, 2, 4, leafMat, true, 'tile', 'leaves', false);
+    placeBlock(tx, 6, tz, 2, 1, 2, leafMat, true, 'tile', 'leaves', false);
   }
+  // Low tactical oak shrubs near side lanes so players can easily test fluttering leaf impacts at eye level
+  placeBlock(-13.5, 0, -4.5, 1, 2, 1, leafMat, true, 'tile', 'leaves', false);
+  placeBlock(13.5, 0, -4.5, 1, 2, 1, leafMat, true, 'tile', 'leaves', false);
 
   return {
     group,

@@ -134,7 +134,7 @@ function periodicNoise(u: number, v: number, period: number, seed: number): numb
  * R = smooth cumulus base FBM, G = billowing mid detail, B = fine wisp/foam erosion, A = offset cloud slice.
  */
 function createSeamlessNoiseTexture(): THREE.DataTexture {
-  const size = 128;
+  const size = 256;
   const data = new Uint8Array(size * size * 4);
 
   for (let y = 0; y < size; y++) {
@@ -637,56 +637,56 @@ function buildVolumetricCloudFragmentShader(steps: number): string {
       return (1.0 - g2) / (4.0 * 3.14159265 * pow(denom, 1.5));
     }
 
-    // Fast dual-slice 3D cumulus density using pre-baked seamless RGBA noise atlas
+    // Smooth 3D cumulus density with flat condensation base and rounded dome tops (zero wavy skew)
     float cloudDensity(vec3 p, float timeSec, bool withDetail) {
-      float h = clamp((p.y - 46.0) / 48.0, 0.0, 1.0);
-      float heightProfile = smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(0.46, 1.0, h));
-      if (heightProfile <= 0.001) return 0.0;
+      float h = clamp((p.y - 58.0) / 26.0, 0.0, 1.0);
+      if (h <= 0.0 || h >= 1.0) return 0.0;
 
-      vec2 drift = vec2(timeSec * 1.15, timeSec * 0.42);
-      vec2 baseUv = (p.xz - drift) * 0.0032;
+      vec2 drift = vec2(timeSec * 1.05, timeSec * 0.38);
+      vec2 baseUv = (p.xz - drift) * 0.0026;
 
-      // Height-based 3D parallax slicing gives billowing rounded 3D tops & overhangs from 1 texture read
-      vec4 sliceA = texture2D(uNoiseTex, baseUv + h * vec2(0.06, -0.04));
-      float baseShape = mix(sliceA.r, sliceA.a, h * 0.55) * 0.72 + sliceA.g * 0.28;
+      vec4 nMain = texture2D(uNoiseTex, baseUv);
+      float baseShape = nMain.r * 0.66 + nMain.g * 0.34;
+      float dome = clamp((baseShape - 0.44) / 0.42, 0.0, 1.0);
+      if (dome <= 0.001) return 0.0;
 
-      float coverage = 0.44 + h * 0.14;
-      float d = smoothstep(coverage, coverage + 0.34, baseShape) * heightProfile;
+      float baseFade = smoothstep(0.0, 0.16, h);
+      float topFade = 1.0 - smoothstep(dome * 0.48, dome * 0.96 + 0.05, h);
+      float d = dome * baseFade * topFade;
 
-      if (withDetail && d > 0.01) {
-        float erode = texture2D(uNoiseTex, baseUv * 2.15 + vec2(h * 0.14, timeSec * 0.006)).b;
-        d = max(d - (1.0 - erode) * 0.26 * (1.0 - h * 0.35), 0.0);
+      if (withDetail && d > 0.004) {
+        float wisp = texture2D(uNoiseTex, baseUv * 2.25 + vec2(timeSec * 0.004, -timeSec * 0.003)).b;
+        d = max(d - (1.0 - wisp) * 0.14 * (0.4 + 0.6 * h), 0.0);
       }
-      return d * 1.52;
+      return d * 1.42;
     }
 
     void main() {
       vec3 dir = normalize(vWorldDir);
-      if (dir.y <= 0.012) discard;
+      if (dir.y <= 0.015) discard;
 
       vec3 L = normalize(uSunDir);
 
-      float t0 = (46.0 - cameraPosition.y) / dir.y;
-      float t1 = (94.0 - cameraPosition.y) / dir.y;
+      float t0 = (58.0 - cameraPosition.y) / dir.y;
+      float t1 = (84.0 - cameraPosition.y) / dir.y;
       float tEnter = max(min(t0, t1), 0.0);
       float tExit = max(t0, t1);
-      if (tExit <= tEnter) discard;
+      if (tExit <= tEnter || tEnter > 560.0) discard;
 
-      tEnter = min(tEnter, 430.0);
-      tExit = min(tExit, tEnter + 185.0);
-      float marchLen = tExit - tEnter;
+      float marchLen = min(tExit - tEnter, 130.0);
       if (marchLen <= 0.01) discard;
 
       const int STEPS = ${steps};
       float stepLen = marchLen / float(STEPS);
-      float jitter = hash21(gl_FragCoord.xy) * 0.85;
-      float t = tEnter + stepLen * jitter;
+      // Interleaved Gradient Noise breaks horizontal slice bands invisibly with zero stipple grain
+      float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      float t = tEnter + stepLen * (0.1 + ign * 0.8);
 
       float cosTheta = dot(dir, L);
-      float phase = mix(0.72, clamp(hgPhase(cosTheta, 0.58) * 2.2, 0.0, 2.4), 0.58);
+      float phase = mix(0.75, clamp(hgPhase(cosTheta, 0.56) * 2.1, 0.0, 2.2), 0.55);
 
-      vec3 sunTint = mix(vec3(1.0, 0.96, 0.88), uSunGlowColor, 0.28);
-      vec3 shadowBase = mix(vec3(0.45, 0.60, 0.78), uSkyMid * 0.95, 0.35);
+      vec3 sunTint = mix(vec3(1.0, 0.96, 0.89), uSunGlowColor, 0.26);
+      vec3 shadowBase = mix(vec3(0.48, 0.63, 0.82), uSkyMid * 0.96, 0.36);
 
       vec3 accumLight = vec3(0.0);
       float transmittance = 1.0;
@@ -695,23 +695,23 @@ function buildVolumetricCloudFragmentShader(steps: number): string {
         vec3 p = cameraPosition + dir * t;
         float d = cloudDensity(p, uTime, true);
 
-        if (d > 0.004) {
-          float h = clamp((p.y - 46.0) / 48.0, 0.0, 1.0);
+        if (d > 0.003) {
+          float h = clamp((p.y - 58.0) / 26.0, 0.0, 1.0);
 
           // Single fast directional Beer-Lambert self-shadow offset toward the sun
-          float sunDepth = cloudDensity(p + L * 16.0, uTime, false) * 1.95;
-          float beer = exp(-sunDepth * 2.05);
-          float powder = 1.0 - exp(-d * 3.6);
-          float lightEnergy = mix(beer, beer * (0.48 + 0.52 * powder), 0.52);
+          float sunDepth = cloudDensity(p + L * 13.0, uTime, false) * 1.75;
+          float beer = exp(-sunDepth * 1.85);
+          float powder = 1.0 - exp(-d * 3.2);
+          float lightEnergy = mix(beer, beer * (0.52 + 0.48 * powder), 0.48);
 
-          vec3 ambient = mix(shadowBase, uSkyHorizon, 0.36) * (0.66 + 0.52 * h);
-          vec3 direct = sunTint * lightEnergy * (1.28 + phase * 0.96);
+          vec3 ambient = mix(shadowBase, uSkyHorizon, 0.40) * (0.72 + 0.46 * h);
+          vec3 direct = sunTint * lightEnergy * (1.22 + phase * 0.90);
           vec3 sampleCol = ambient + direct;
 
-          float alphaStep = 1.0 - exp(-d * stepLen * 0.056);
+          float alphaStep = 1.0 - exp(-d * stepLen * 0.058);
           accumLight += transmittance * sampleCol * alphaStep;
           transmittance *= (1.0 - alphaStep);
-          if (transmittance < 0.04) break;
+          if (transmittance < 0.035) break;
         }
 
         t += stepLen;
@@ -722,12 +722,12 @@ function buildVolumetricCloudFragmentShader(steps: number): string {
 
       vec3 cloudColor = accumLight / max(rawAlpha, 0.0001);
 
-      float horizonFade = smoothstep(0.012, 0.14, dir.y) * exp(-max(tEnter - 135.0, 0.0) * 0.0042);
+      float horizonFade = smoothstep(0.015, 0.14, dir.y) * exp(-max(tEnter - 150.0, 0.0) * 0.0038);
       vec3 mistColor = uSkyHorizon + uSunGlowColor * pow(max(cosTheta, 0.0001), 3.2) * 0.24;
-      float mistMix = clamp(1.0 - exp(-max(tEnter - 90.0, 0.0) * 0.0032), 0.0, 0.65);
+      float mistMix = clamp(1.0 - exp(-max(tEnter - 105.0, 0.0) * 0.0032), 0.0, 0.68);
       cloudColor = mix(cloudColor, mistColor, mistMix);
 
-      float finalAlpha = clamp(rawAlpha * horizonFade, 0.0, 0.96);
+      float finalAlpha = clamp(rawAlpha * horizonFade, 0.0, 0.95);
       gl_FragColor = vec4(cloudColor, finalAlpha);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -1020,7 +1020,7 @@ export function createMinecraftEnvironment(
   ];
 
   // ── 6. Texture-Accelerated 3D Raymarched Volumetric Cloud Dome ──
-  const cloudGeo = new THREE.SphereGeometry(272, 24, 16);
+  const cloudGeo = new THREE.SphereGeometry(272, 32, 20);
   const cloudMat = new THREE.ShaderMaterial({
     uniforms: {
       uNoiseTex: { value: noiseTex },
@@ -1031,7 +1031,7 @@ export function createMinecraftEnvironment(
       uSkyMid: { value: skyMidColor.clone() },
     },
     vertexShader: SKY_VERTEX_SHADER,
-    fragmentShader: buildVolumetricCloudFragmentShader(isMobile ? 6 : 8),
+    fragmentShader: buildVolumetricCloudFragmentShader(isMobile ? 7 : 9),
     side: THREE.BackSide,
     transparent: true,
     depthWrite: false,

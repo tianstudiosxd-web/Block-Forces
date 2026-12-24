@@ -306,12 +306,99 @@ function sampleChannel(ch: CompiledChannel, time: number, out: Vec3Tuple): Vec3T
   return out;
 }
 
+function dilateTransparentGutters(ctx: CanvasRenderingContext2D, w: number, h: number, passes = 4): void {
+  const imgData = ctx.getImageData(0, 0, w, h);
+  let src = new Uint8ClampedArray(imgData.data);
+  let dst = new Uint8ClampedArray(imgData.data);
+
+  for (let pass = 0; pass < passes; pass++) {
+    let changed = false;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        if (src[idx + 3] >= 128) continue;
+
+        let rSum = 0;
+        let gSum = 0;
+        let bSum = 0;
+        let count = 0;
+
+        // Check 4-connected neighbors first so edges bleed cleanly along pixel strips
+        const cardinals = [
+          [x - 1, y],
+          [x + 1, y],
+          [x, y - 1],
+          [x, y + 1],
+        ];
+        for (let k = 0; k < 4; k++) {
+          const nx = cardinals[k][0];
+          const ny = cardinals[k][1];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const nIdx = (ny * w + nx) * 4;
+          if (src[nIdx + 3] >= 128) {
+            rSum += src[nIdx];
+            gSum += src[nIdx + 1];
+            bSum += src[nIdx + 2];
+            count++;
+          }
+        }
+
+        if (count === 0) {
+          const diagonals = [
+            [x - 1, y - 1],
+            [x + 1, y - 1],
+            [x - 1, y + 1],
+            [x + 1, y + 1],
+          ];
+          for (let k = 0; k < 4; k++) {
+            const nx = diagonals[k][0];
+            const ny = diagonals[k][1];
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            const nIdx = (ny * w + nx) * 4;
+            if (src[nIdx + 3] >= 128) {
+              rSum += src[nIdx];
+              gSum += src[nIdx + 1];
+              bSum += src[nIdx + 2];
+              count++;
+            }
+          }
+        }
+
+        if (count > 0) {
+          dst[idx] = Math.round(rSum / count);
+          dst[idx + 1] = Math.round(gSum / count);
+          dst[idx + 2] = Math.round(bSum / count);
+          dst[idx + 3] = 255;
+          changed = true;
+        }
+      }
+    }
+    if (!changed) break;
+    const swap = src;
+    src = dst;
+    dst = swap;
+    dst.set(src);
+  }
+
+  imgData.data.set(src);
+  ctx.putImageData(imgData, 0, 0);
+}
+
 function loadTexture(url: string): Promise<THREE.Texture> {
   return new Promise((resolve, reject) => {
-    const loader = new THREE.TextureLoader();
-    loader.load(
-      url,
-      (tex) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        ctx.drawImage(img, 0, 0);
+        dilateTransparentGutters(ctx, w, h, 4);
+        const tex = new THREE.CanvasTexture(canvas);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.flipY = true;
         tex.magFilter = THREE.NearestFilter;
@@ -321,10 +408,40 @@ function loadTexture(url: string): Promise<THREE.Texture> {
         tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.needsUpdate = true;
         resolve(tex);
-      },
-      undefined,
-      reject,
-    );
+        return;
+      }
+
+      const tex = new THREE.Texture(img);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.flipY = true;
+      tex.magFilter = THREE.NearestFilter;
+      tex.minFilter = THREE.NearestFilter;
+      tex.generateMipmaps = false;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.needsUpdate = true;
+      resolve(tex);
+    };
+    img.onerror = () => {
+      const loader = new THREE.TextureLoader();
+      loader.load(
+        url,
+        (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.flipY = true;
+          tex.magFilter = THREE.NearestFilter;
+          tex.minFilter = THREE.NearestFilter;
+          tex.generateMipmaps = false;
+          tex.wrapS = THREE.ClampToEdgeWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.needsUpdate = true;
+          resolve(tex);
+        },
+        undefined,
+        reject,
+      );
+    };
+    img.src = url;
   });
 }
 
@@ -356,6 +473,8 @@ function buildPolyMeshGeometry(
   pivot: Vec3Tuple,
   texW: number,
   texH: number,
+  actualTexW = 256,
+  actualTexH = 256,
 ): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
@@ -364,37 +483,198 @@ function buildPolyMeshGeometry(
   const invW = normUv ? 1 : 1 / texW;
   const invH = normUv ? 1 : 1 / texH;
   const [px, py, pz] = pivot;
+  const insetU = 0.14 / Math.max(64, actualTexW);
+  const insetV = 0.14 / Math.max(64, actualTexH);
 
-  const pushVertex = (triple: [number, number, number]) => {
-    const p = pm.positions[triple[0]] ?? [0, 0, 0];
+  const getPos = (idx: number): Vec3Tuple => {
+    const p = pm.positions[idx] ?? [0, 0, 0];
     // Mirror X to convert Bedrock entity coords into right-handed Three.js space
-    positions.push(-(p[0] - px), p[1] - py, p[2] - pz);
-
-    const n = pm.normals?.[triple[1]];
-    if (n) {
-      normals.push(-n[0], n[1], n[2]);
-    } else {
-      normals.push(0, 1, 0);
-    }
-
-    const uv = pm.uvs[triple[2]] ?? [0, 0];
-    uvs.push(uv[0] * invW, uv[1] * invH);
+    return [-(p[0] - px), p[1] - py, p[2] - pz];
   };
+
+  const getNorm = (idx: number): Vec3Tuple => {
+    const n = pm.normals?.[idx];
+    return n ? [-n[0], n[1], n[2]] : [0, 1, 0];
+  };
+
+  const pushTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    uvMap: Map<number, [number, number]>,
+    offsetX: number,
+    offsetY: number,
+    offsetZ: number,
+  ) => {
+    const tri = [a, b, c];
+    for (let i = 0; i < 3; i++) {
+      const t = tri[i];
+      const pos = getPos(t[0]);
+      const nrm = getNorm(t[1]);
+      const uv = uvMap.get(t[2]) ?? [0, 0];
+      positions.push(pos[0] + offsetX, pos[1] + offsetY, pos[2] + offsetZ);
+      normals.push(nrm[0], nrm[1], nrm[2]);
+      uvs.push(uv[0], uv[1]);
+    }
+  };
+
+  // Track placed face planes & AABBs to nudge coplanar overlapping Blockbench parts apart cleanly
+  const placedFaces: Array<{
+    nx: number;
+    ny: number;
+    nz: number;
+    d: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  }> = [];
 
   for (let i = 0; i < pm.polys.length; i++) {
     const poly = pm.polys[i];
+    if (poly.length < 3) continue;
+
+    // Inset each polygon's UV slightly toward its UV centroid so border triangles never sample neighbor UV islands
+    let uMin = Infinity;
+    let uMax = -Infinity;
+    let vMin = Infinity;
+    let vMax = -Infinity;
+    for (let k = 0; k < poly.length; k++) {
+      const rawUv = pm.uvs[poly[k][2]] ?? [0, 0];
+      const u = rawUv[0] * invW;
+      const v = rawUv[1] * invH;
+      if (u < uMin) uMin = u;
+      if (u > uMax) uMax = u;
+      if (v < vMin) vMin = v;
+      if (v > vMax) vMax = v;
+    }
+    const uMid = (uMin + uMax) * 0.5;
+    const vMid = (vMin + vMax) * 0.5;
+    const uHalf = (uMax - uMin) * 0.5;
+    const vHalf = (vMax - vMin) * 0.5;
+    const uShift = Math.min(insetU, uHalf * 0.28);
+    const vShift = Math.min(insetV, vHalf * 0.28);
+
+    const uvMap = new Map<number, [number, number]>();
+    for (let k = 0; k < poly.length; k++) {
+      const uvIdx = poly[k][2];
+      const rawUv = pm.uvs[uvIdx] ?? [0, 0];
+      let u = rawUv[0] * invW;
+      let v = rawUv[1] * invH;
+      if (uHalf > 1e-6) {
+        u = u > uMid ? u - uShift : u < uMid ? u + uShift : u;
+      }
+      if (vHalf > 1e-6) {
+        v = v > vMid ? v - vShift : v < vMid ? v + vShift : v;
+      }
+      uvMap.set(uvIdx, [u, v]);
+    }
+
+    // Align triangle winding to match exported normals so FrontSide shading is always outward & Z-fight free
+    const p0 = getPos(poly[0][0]);
+    const p1 = getPos(poly[1][0]);
+    const p2 = getPos(poly[2][0]);
+    const e1x = p1[0] - p0[0];
+    const e1y = p1[1] - p0[1];
+    const e1z = p1[2] - p0[2];
+    const e2x = p2[0] - p0[0];
+    const e2y = p2[1] - p0[1];
+    const e2z = p2[2] - p0[2];
+    const gx = e1y * e2z - e1z * e2y;
+    const gy = e1z * e2x - e1x * e2z;
+    const gz = e1x * e2y - e1y * e2x;
+    const n0 = getNorm(poly[0][1]);
+    const aligned = gx * n0[0] + gy * n0[1] + gz * n0[2] >= 0;
+
+    // Compute geometric unit normal & plane distance for coplanar Z-fighting detection
+    const gLen = Math.hypot(gx, gy, gz) || 1;
+    let fnx = gx / gLen;
+    let fny = gy / gLen;
+    let fnz = gz / gLen;
+    if (!aligned) {
+      fnx = -fnx;
+      fny = -fny;
+      fnz = -fnz;
+    }
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    for (let k = 0; k < poly.length; k++) {
+      const pt = getPos(poly[k][0]);
+      if (pt[0] < minX) minX = pt[0];
+      if (pt[0] > maxX) maxX = pt[0];
+      if (pt[1] < minY) minY = pt[1];
+      if (pt[1] > maxY) maxY = pt[1];
+      if (pt[2] < minZ) minZ = pt[2];
+      if (pt[2] > maxZ) maxZ = pt[2];
+      cx += pt[0];
+      cy += pt[1];
+      cz += pt[2];
+    }
+    cx /= poly.length;
+    cy /= poly.length;
+    cz /= poly.length;
+    const planeD = fnx * cx + fny * cy + fnz * cz;
+
+    let overlapLayers = 0;
+    for (let fi = 0; fi < placedFaces.length; fi++) {
+      const pf = placedFaces[fi];
+      if (Math.abs(fnx * pf.nx + fny * pf.ny + fnz * pf.nz) < 0.995) continue;
+      if (Math.abs(planeD - pf.d) > 0.015) continue;
+      const eps = 0.015;
+      if (maxX < pf.minX - eps || pf.maxX < minX - eps) continue;
+      if (maxY < pf.minY - eps || pf.maxY < minY - eps) continue;
+      if (maxZ < pf.minZ - eps || pf.maxZ < minZ - eps) continue;
+      const ox = Math.min(maxX, pf.maxX) - Math.max(minX, pf.minX);
+      const oy = Math.min(maxY, pf.maxY) - Math.max(minY, pf.minY);
+      const oz = Math.min(maxZ, pf.maxZ) - Math.max(minZ, pf.minZ);
+      const axes = (ox > 0.005 ? 1 : 0) + (oy > 0.005 ? 1 : 0) + (oz > 0.005 ? 1 : 0);
+      if (axes >= 2) {
+        overlapLayers++;
+      }
+    }
+
+    const nudge = overlapLayers > 0 ? Math.min(4, overlapLayers) * 0.007 : 0;
+    const offX = fnx * nudge;
+    const offY = fny * nudge;
+    const offZ = fnz * nudge;
+
+    placedFaces.push({
+      nx: fnx,
+      ny: fny,
+      nz: fnz,
+      d: planeD + nudge,
+      minX: minX + offX,
+      maxX: maxX + offX,
+      minY: minY + offY,
+      maxY: maxY + offY,
+      minZ: minZ + offZ,
+      maxZ: maxZ + offZ,
+    });
+
     if (poly.length === 4) {
-      // Reverse winding after mirroring X
-      pushVertex(poly[0]);
-      pushVertex(poly[2]);
-      pushVertex(poly[1]);
-      pushVertex(poly[0]);
-      pushVertex(poly[3]);
-      pushVertex(poly[2]);
+      if (aligned) {
+        pushTri(poly[0], poly[1], poly[2], uvMap, offX, offY, offZ);
+        pushTri(poly[0], poly[2], poly[3], uvMap, offX, offY, offZ);
+      } else {
+        pushTri(poly[0], poly[2], poly[1], uvMap, offX, offY, offZ);
+        pushTri(poly[0], poly[3], poly[2], uvMap, offX, offY, offZ);
+      }
     } else if (poly.length === 3) {
-      pushVertex(poly[0]);
-      pushVertex(poly[2]);
-      pushVertex(poly[1]);
+      if (aligned) {
+        pushTri(poly[0], poly[1], poly[2], uvMap, offX, offY, offZ);
+      } else {
+        pushTri(poly[0], poly[2], poly[1], uvMap, offX, offY, offZ);
+      }
     }
   }
 
@@ -667,14 +947,28 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
   const texW = geo.description.texture_width || 128;
   const texH = geo.description.texture_height || 128;
 
+  const texImg = texture.image as { width?: number; height?: number } | undefined;
+  const actualTexW = texImg?.width || texW;
+  const actualTexH = texImg?.height || texH;
+
   const material = new THREE.MeshStandardMaterial({
     map: texture,
-    alphaTest: 0.5,
+    alphaTest: 0,
     transparent: false,
     side: THREE.DoubleSide,
     roughness: 0.56,
     metalness: 0.3,
   });
+
+  const attachmentMaterial = material.clone();
+  attachmentMaterial.polygonOffset = true;
+  attachmentMaterial.polygonOffsetFactor = -1;
+  attachmentMaterial.polygonOffsetUnits = -1;
+
+  const bulletMaterial = material.clone();
+  bulletMaterial.polygonOffset = true;
+  bulletMaterial.polygonOffsetFactor = -2;
+  bulletMaterial.polygonOffsetUnits = -2;
 
   const handMaterial = handTexture
     ? new THREE.MeshStandardMaterial({
@@ -737,9 +1031,12 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
     }
 
     if (bDef.poly_mesh) {
-      const meshGeo = buildPolyMeshGeometry(bDef.poly_mesh, pivot, texW, texH);
+      const meshGeo = buildPolyMeshGeometry(bDef.poly_mesh, pivot, texW, texH, actualTexW, actualTexH);
       geometries.push(meshGeo);
-      const mesh = new THREE.Mesh(meshGeo, material);
+      const isBulletBone = bDef.name === '762x2' || bDef.name === '762x4';
+      const isAttachmentBone = bDef.name !== 'AK47' && !isBulletBone;
+      const polyMat = isBulletBone ? bulletMaterial : isAttachmentBone ? attachmentMaterial : material;
+      const mesh = new THREE.Mesh(meshGeo, polyMat);
       mesh.castShadow = castShadow;
       mesh.receiveShadow = receiveShadow;
       group.add(mesh);
@@ -1019,6 +1316,8 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
   const dispose = () => {
     geometries.forEach((g) => g.dispose());
     material.dispose();
+    attachmentMaterial.dispose();
+    bulletMaterial.dispose();
     handMaterial?.dispose();
   };
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { TacticalKitId } from '../types/blockForce';
 import {
   isBlockKitRealTexReady,
@@ -16,7 +16,7 @@ interface BlockKitIcon3DProps {
  * Displays a crisp 3D isometric Minecraft block icon rendered from the real Block Kit cube.
  * Automatically re-renders when authentic Minecraft 26.3 PNG textures finish downloading.
  */
-export function BlockKitIcon3D({
+export const BlockKitIcon3D = memo(function BlockKitIcon3D({
   kitId,
   alt = '',
   className = 'h-12 w-12 object-contain',
@@ -41,4 +41,4 @@ export function BlockKitIcon3D({
       className={className}
     />
   );
-}
+});

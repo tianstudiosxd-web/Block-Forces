@@ -321,7 +321,7 @@ export function BlockForceMenu({
       />
 
       {/* Centered floating BLOCK FORCE emblem high above operator head (never blocking hero) */}
-      <div className="pointer-events-none fixed inset-x-0 top-2.5 z-10 hidden justify-center md:flex">
+      <div className="pointer-events-none fixed inset-x-0 top-2.5 z-10 flex justify-center">
         <div className="text-center">
           <h1 className="font-mc-ten text-3xl leading-none tracking-[0.08em] text-white [text-shadow:0_4px_0_#1e1e1f,0_6px_0_rgba(0,0,0,0.45)] lg:text-4xl">
             BLOCK <span className="text-[#63c241]">FORCE</span>
@@ -339,7 +339,7 @@ export function BlockForceMenu({
           className="ore-dock-panel ore-skew-left -ml-5 flex min-h-[44px] min-w-0 cursor-pointer items-center border-t-0 border-l-0 pl-7 pr-3 text-left transition-all hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-[52px] sm:pl-9 sm:pr-4"
         >
           <div className="ore-unskew-left flex min-w-0 items-center gap-1.5 sm:gap-2.5">
-            <div className="ore-frame hidden h-7 w-7 shrink-0 items-center justify-center bg-[#3c8527] text-white sm:flex sm:h-9 sm:w-9">
+            <div className="ore-frame flex h-7 w-7 shrink-0 items-center justify-center bg-[#3c8527] text-white sm:h-9 sm:w-9">
               <User className="h-4 w-4" />
             </div>
             <div className="min-w-0 flex-1">
@@ -355,7 +355,7 @@ export function BlockForceMenu({
                 <span className="font-mc-ten shrink-0 text-[9px] leading-none tracking-wider text-[#cfd4dc] tabular-nums sm:text-[10px]">
                   ID {account.idNumber}
                 </span>
-                <div className="hidden h-1.5 w-16 border border-[#1e1e1f] bg-[#1a1b1d] sm:block">
+                <div className="h-1.5 w-14 border border-[#1e1e1f] bg-[#1a1b1d] sm:w-16">
                   <div className="h-full bg-[#63c241]" style={{ width: `${xpPct}%` }} />
                 </div>
               </div>

@@ -276,6 +276,28 @@ export function LoadoutModal({
                   {renderBar('Damage', w.damage * w.pellets, 100, '#e55c4c')}
                   {renderBar('Fire Rate', Math.round(w.fireRate * 10), 115, '#ffd24d')}
                   {renderBar('Mag Size', w.magSize, 40, '#63b8ff')}
+                  {renderBar(
+                    'Recoil',
+                    Math.min(
+                      100,
+                      Math.round(
+                        w.recoilVertical * 2400 +
+                          w.recoilHorizontal * 1800 +
+                          w.recoilMaxClimb * 60,
+                      ),
+                    ),
+                    100,
+                    '#f97316',
+                  )}
+                  {renderBar(
+                    'Spread',
+                    Math.min(
+                      100,
+                      Math.round(w.spread * 1600 + w.maxSpraySpread * 420),
+                    ),
+                    100,
+                    '#c084fc',
+                  )}
                 </div>
                 <div className="font-mc-ten mt-1 flex items-center justify-end gap-1 text-xs uppercase text-white">
                   {equipped && <Check className="h-3.5 w-3.5" />}

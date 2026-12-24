@@ -13,10 +13,13 @@ import type { GameResult, PlayerAccount } from '../types/blockForce';
 import { createMinecraftEnvironment } from '../lib/environment';
 import {
   type ArenaCollider,
+  type BlockSurfaceKind,
   type EnemyBotRig,
   applyStudioEnvironment,
   createBlockForceArena,
+  createBulletHoleTexture,
   createEnemyBot,
+  createMinecraftLeafTexture,
   createPixelBlockTexture,
   createStudioRenderer,
   detectSoftwareWebGL,
@@ -58,6 +61,9 @@ interface HudState {
   damageFlash: number;
   paused: boolean;
   banner: string;
+  aiming: boolean;
+  enemyAimed: boolean;
+  crosshairSpread: number;
 }
 
 interface EnemyEntity {
@@ -83,12 +89,13 @@ interface TargetEntity {
 }
 
 interface Projectile {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   life: number;
   fromPlayer: boolean;
   damage: number;
+  hitLeaves?: Set<ArenaCollider>;
 }
 
 interface TntBomb {
@@ -109,7 +116,8 @@ interface Particle {
   drag: number;
   bounce: number;
   baseScale: number;
-  kind: 'solid' | 'smoke' | 'ember';
+  kind: 'solid' | 'smoke' | 'ember' | 'leaf';
+  swaySeed?: number;
   ownedMat?: THREE.MeshBasicMaterial | THREE.MeshStandardMaterial;
 }
 
@@ -121,6 +129,12 @@ interface BlastEffect {
   startScale: number;
   endScale: number;
   baseOpacity: number;
+}
+
+interface BulletHole {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
 }
 
 const MAX_WAVES = 3;
@@ -135,6 +149,13 @@ export function BlockForceGame({
   onExitMenu,
 }: BlockForceGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const damageVignetteRef = useRef<HTMLDivElement | null>(null);
+  const crosshairWrapRef = useRef<HTMLDivElement | null>(null);
+  const crosshairInnerRef = useRef<HTMLDivElement | null>(null);
+  const crosshairLeftRef = useRef<HTMLSpanElement | null>(null);
+  const crosshairRightRef = useRef<HTMLSpanElement | null>(null);
+  const crosshairTopRef = useRef<HTMLSpanElement | null>(null);
+  const crosshairBottomRef = useRef<HTMLSpanElement | null>(null);
   const pausedRef = useRef(false);
   const restartSignalRef = useRef<(() => void) | null>(null);
 
@@ -183,6 +204,9 @@ export function BlockForceGame({
     damageFlash: 0,
     paused: false,
     banner: mode === 'skirmish' ? 'Wave 1' : 'Target Range',
+    aiming: false,
+    enemyAimed: false,
+    crosshairSpread: 6,
   });
 
   useEffect(() => {
@@ -191,6 +215,7 @@ export function BlockForceGame({
 
     const isSoftwareGl = detectSoftwareWebGL();
     const renderer = createStudioRenderer(container, isSoftwareGl, account.settings.graphics);
+    renderer.autoClear = false;
     const scene = new THREE.Scene();
     const horizon = new THREE.Color('#a4cef5');
     scene.fog = new THREE.Fog(horizon, 58, 195);
@@ -199,18 +224,21 @@ export function BlockForceGame({
     const camera = new THREE.PerspectiveCamera(
       account.settings.fov,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
-      0.04,
+      0.08,
       450,
     );
     scene.add(camera);
 
     const sunDir = new THREE.Vector3(0.5, 0.48, 0.72).normalize();
     const hemi = new THREE.HemisphereLight('#c4e2ff', '#4b5f3d', 0.96);
+    hemi.layers.enable(1);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight('#fff2d1', 2.15);
+    sun.layers.enable(1);
     sun.position.copy(sunDir).multiplyScalar(38);
     sun.castShadow = !isSoftwareGl && account.settings.graphics !== 'performance';
-    sun.shadow.mapSize.set(1024, 1024);
+    const shadowSize = account.settings.graphics === 'fancy' ? 1024 : 768;
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
     sun.shadow.camera.left = -28;
     sun.shadow.camera.right = 28;
     sun.shadow.camera.top = 28;
@@ -257,35 +285,112 @@ export function BlockForceGame({
       roughness: 0.86,
     });
 
-    // Viewmodel AK-47 Bedrock rig attached to camera
+    // Viewmodel AK-47 Bedrock rig attached to camera (rendered on Layer 1 after depth clear for 0% block clipping)
     const vmPivot = new THREE.Group();
     // Base offset keeps iron sights centered at ADS and stock clear of camera near plane
     const vmBasePos = new THREE.Vector3(0, -1.235, -0.26);
     vmPivot.position.copy(vmBasePos);
+    vmPivot.layers.set(1);
     camera.add(vmPivot);
 
     // Subtle dedicated fill light for viewmodel readability in shadows
     const vmLight = new THREE.PointLight('#fff4de', 0.9, 3.2);
+    vmLight.layers.enable(1);
     vmLight.position.set(0.25, 0.25, -0.15);
     camera.add(vmLight);
 
-    // Muzzle flash mesh driven from AK-47's muzzle_flash bone
-    const muzzleFlashGeo = new THREE.BoxGeometry(0.11, 0.11, 0.14);
+    // Muzzle flash star group + dynamic muzzle light driven from AK-47's muzzle_flash bone
+    const muzzleFlashPlaneGeo = new THREE.PlaneGeometry(0.28, 0.14);
+    const muzzleCoreGeo = new THREE.BoxGeometry(0.085, 0.085, 0.11);
     const muzzleFlashMat = new THREE.MeshBasicMaterial({
-      color: '#ffdf6b',
+      color: '#ffd95e',
       transparent: true,
       opacity: 0.92,
+      side: THREE.DoubleSide,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
-    const muzzleFlashMesh = new THREE.Mesh(muzzleFlashGeo, muzzleFlashMat);
+    const muzzleCoreMat = new THREE.MeshBasicMaterial({
+      color: '#fff9d6',
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const muzzleFlashMesh = new THREE.Group();
+    const mfPlane1 = new THREE.Mesh(muzzleFlashPlaneGeo, muzzleFlashMat);
+    const mfPlane2 = new THREE.Mesh(muzzleFlashPlaneGeo, muzzleFlashMat);
+    mfPlane2.rotation.x = Math.PI / 2;
+    const mfPlane3 = new THREE.Mesh(muzzleFlashPlaneGeo, muzzleFlashMat);
+    mfPlane3.rotation.y = Math.PI / 2;
+    const mfCore = new THREE.Mesh(muzzleCoreGeo, muzzleCoreMat);
+    muzzleFlashMesh.add(mfPlane1, mfPlane2, mfPlane3, mfCore);
+    muzzleFlashMesh.traverse((o) => {
+      o.layers.set(1);
+    });
     muzzleFlashMesh.visible = false;
     scene.add(muzzleFlashMesh);
+
+    const muzzleFlashLight = new THREE.PointLight('#ffaa38', 0, 10.5, 2);
+    muzzleFlashLight.layers.enable(1);
+    scene.add(muzzleFlashLight);
 
     let ak47Rig: Ak47Rig | null = null;
     let rigDisposed = false;
     let muzzleFlashTimer = 0;
+    let muzzleLightIntensity = 0;
     let fireAlt = false;
     let adsBlend = 0;
+    let wallClampDist = 65;
+
+    // Dynamic physical camera motion and inertia
+    let reloadCamKickPitch = 0;
+    let reloadCamKickYaw = 0;
+    let reloadCamKickRoll = 0;
+    let lookInertiaX = 0;
+    let lookInertiaY = 0;
+
+    const applyReloadCameraImpulse = (effectName: string) => {
+      // Magazine release & drop
+      if (
+        effectName === 'ak47.reload_magout' ||
+        effectName === 'ak47.reload_empty_magout' ||
+        effectName === 'ak47.inspect_magout'
+      ) {
+        reloadCamKickPitch -= 0.018;
+        reloadCamKickRoll += 0.014;
+      }
+      // Magazine insert & tactical magbump slap
+      else if (
+        effectName === 'ak47.reload_magin' ||
+        effectName === 'ak47.reload_empty_magin' ||
+        effectName === 'ak47.reload_empty_magbump' ||
+        effectName === 'ak47.inspect_magin' ||
+        effectName === 'ak47.inspect_magbump'
+      ) {
+        reloadCamKickPitch += 0.028;
+        reloadCamKickRoll -= 0.020;
+        reloadCamKickYaw -= 0.012;
+        fovPunch = Math.max(fovPunch, 1.4);
+      }
+      // Bolt pull, chamber & release snap
+      else if (
+        effectName === 'ak47.reload_empty_chamber' ||
+        effectName === 'ak47.reload_empty_release' ||
+        effectName === 'ak47.inspect_pull' ||
+        effectName === 'ak47.inspect_empty_release'
+      ) {
+        reloadCamKickPitch += 0.020;
+        reloadCamKickYaw -= 0.015;
+        reloadCamKickRoll += 0.012;
+        fovPunch = Math.max(fovPunch, 1.1);
+      }
+      // Handling / inspection tilt
+      else if (effectName === 'ak47.inspect_turn' || effectName === 'ak47.inspect_hit') {
+        reloadCamKickRoll += 0.016;
+        reloadCamKickPitch -= 0.012;
+      }
+    };
 
     soundEngine.preloadAk47Sounds();
 
@@ -299,6 +404,7 @@ export function BlockForceGame({
       handTexture: fpsSkinTex,
       onSoundEffect: (effectName) => {
         soundEngine.playAk47Cue(effectName, 0.86, true);
+        applyReloadCameraImpulse(effectName);
       },
       onActionInterrupted: () => {
         soundEngine.stopAk47Foley();
@@ -310,6 +416,9 @@ export function BlockForceGame({
           return;
         }
         ak47Rig = rig;
+        rig.root.traverse((o) => {
+          o.layers.set(1);
+        });
         vmPivot.add(rig.root);
         rig.playAction('animation.ak47.draw');
       })
@@ -317,11 +426,77 @@ export function BlockForceGame({
         // Keep game running safely if asset fetch fails
       });
 
-    // Pooled small geometries & explosion visual materials
-    const projGeo = new THREE.BoxGeometry(0.14, 0.14, 0.42);
-    const playerProjMat = new THREE.MeshBasicMaterial({ color: '#ffe570' });
-    const enemyProjMat = new THREE.MeshBasicMaterial({ color: '#ff423d' });
+    // Pooled 3D bullet & tracer geometries, bullet holes, leaves & explosion visual materials
+    const bulletTipGeo = new THREE.BoxGeometry(0.036, 0.036, 0.09);
+    const bulletBodyGeo = new THREE.BoxGeometry(0.042, 0.042, 0.16);
+    const bulletStreakGeo = new THREE.BoxGeometry(0.02, 0.02, 0.92);
+    const bulletCopperMat = new THREE.MeshStandardMaterial({
+      color: '#d97736',
+      metalness: 0.68,
+      roughness: 0.28,
+      emissive: '#ff8a24',
+      emissiveIntensity: 0.35,
+    });
+    const bulletBrassMat = new THREE.MeshStandardMaterial({
+      color: '#f5c84c',
+      metalness: 0.75,
+      roughness: 0.25,
+    });
+    const playerStreakMat = new THREE.MeshBasicMaterial({
+      color: '#fff199',
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+    });
+    const enemyBulletMat = new THREE.MeshBasicMaterial({ color: '#ff423d' });
+    const enemyStreakMat = new THREE.MeshBasicMaterial({
+      color: '#ff6e66',
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
+
+    const bulletHoleTex = createBulletHoleTexture();
+    const bulletHoleGeo = new THREE.PlaneGeometry(0.24, 0.24);
+    const sharedBulletHoleMat = new THREE.MeshBasicMaterial({
+      map: bulletHoleTex,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const gunSmokeMats = ['#eceff2', '#cfd4dc', '#b3b9c2'].map(
+      (c, idx) =>
+        new THREE.MeshBasicMaterial({
+          color: c,
+          transparent: true,
+          opacity: 0.22 - idx * 0.04,
+          depthWrite: false,
+        }),
+    );
+    const impactDustMat = new THREE.MeshBasicMaterial({
+      color: '#d9dde2',
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    });
+    const leafTex0 = createMinecraftLeafTexture(0);
+    const leafTex1 = createMinecraftLeafTexture(1);
+    const leafTex2 = createMinecraftLeafTexture(2);
+    const leafMats = [leafTex0, leafTex1, leafTex2].map(
+      (map) =>
+        new THREE.MeshStandardMaterial({
+          map,
+          transparent: true,
+          alphaTest: 0.5,
+          side: THREE.DoubleSide,
+          roughness: 0.76,
+          metalness: 0.04,
+        }),
+    );
     const particleGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+    const leafFlakeGeo = new THREE.PlaneGeometry(0.25, 0.25);
     const smokeCubeGeo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
     const debrisGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
     const blastCoreGeo = new THREE.BoxGeometry(1.1, 1.1, 1.1);
@@ -349,6 +524,7 @@ export function BlockForceGame({
     const tntBombs: TntBomb[] = [];
     const particles: Particle[] = [];
     const blastEffects: BlastEffect[] = [];
+    const bulletHoles: BulletHole[] = [];
     const particleMatCache = new Map<string, THREE.MeshBasicMaterial>();
 
     // Game mutable state
@@ -363,6 +539,12 @@ export function BlockForceGame({
     let reloadTimer = 0;
     let fireCooldown = 0;
     let recoilKick = 0;
+    let sprayHeat = 0;
+    let sprayPauseTimer = 0;
+    let shotsInBurst = 0;
+    let recoilCamPitch = 0;
+    let recoilCamYaw = 0;
+    let weaponRecoilZ = 0;
     let shakeTrauma = 0;
     let fovPunch = 0;
     let blastLightIntensity = 0;
@@ -393,6 +575,18 @@ export function BlockForceGame({
       return mat;
     };
 
+    const createBulletObject = (fromPlayer: boolean): THREE.Group => {
+      const grp = new THREE.Group();
+      const tip = new THREE.Mesh(bulletTipGeo, fromPlayer ? bulletCopperMat : enemyBulletMat);
+      tip.position.z = 0.08;
+      const body = new THREE.Mesh(bulletBodyGeo, fromPlayer ? bulletBrassMat : enemyBulletMat);
+      body.position.z = -0.04;
+      const streak = new THREE.Mesh(bulletStreakGeo, fromPlayer ? playerStreakMat : enemyStreakMat);
+      streak.position.z = -0.56;
+      grp.add(tip, body, streak);
+      return grp;
+    };
+
     const spawnParticles = (pos: THREE.Vector3, colorHex: string, count: number, speed = 5.5) => {
       const mat = getPooledParticleMat(colorHex);
       for (let i = 0; i < count; i++) {
@@ -418,6 +612,188 @@ export function BlockForceGame({
           bounce: 0,
           baseScale: 1,
           kind: 'solid',
+        });
+      }
+    };
+
+    const spawnGunSmoke = (muzzlePos: THREE.Vector3, dir: THREE.Vector3) => {
+      for (let i = 0; i < 2; i++) {
+        const sMesh = new THREE.Mesh(smokeCubeGeo, gunSmokeMats[i % gunSmokeMats.length]);
+        sMesh.position.copy(muzzlePos).addScaledVector(dir, 0.06 + i * 0.08);
+        sMesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+        dynamicGroup.add(sMesh);
+        particles.push({
+          mesh: sMesh,
+          vel: new THREE.Vector3(
+            dir.x * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.45,
+            0.35 + Math.random() * 0.55,
+            dir.z * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.45,
+          ),
+          rotVel: new THREE.Vector3(
+            (Math.random() - 0.5) * 1.8,
+            (Math.random() - 0.5) * 1.8,
+            (Math.random() - 0.5) * 1.8,
+          ),
+          life: 0,
+          maxLife: 0.34 + Math.random() * 0.2,
+          gravity: -0.65,
+          drag: 3.4,
+          bounce: 0,
+          baseScale: 0.14 + i * 0.05,
+          kind: 'smoke',
+        });
+      }
+    };
+
+    const spawnLeafBurst = (hitPoint: THREE.Vector3) => {
+      const count = 12 + Math.floor(Math.random() * 5);
+      for (let i = 0; i < count; i++) {
+        const mat = leafMats[i % leafMats.length];
+        const lMesh = new THREE.Mesh(leafFlakeGeo, mat);
+        lMesh.position.set(
+          hitPoint.x + (Math.random() - 0.5) * 0.45,
+          hitPoint.y + (Math.random() - 0.5) * 0.45,
+          hitPoint.z + (Math.random() - 0.5) * 0.45,
+        );
+        lMesh.rotation.set(
+          (Math.random() - 0.5) * Math.PI,
+          Math.random() * Math.PI * 2,
+          (Math.random() - 0.5) * Math.PI,
+        );
+        dynamicGroup.add(lMesh);
+        const burstAngle = Math.random() * Math.PI * 2;
+        const burstHoriz = 0.8 + Math.random() * 2.2;
+        particles.push({
+          mesh: lMesh,
+          vel: new THREE.Vector3(
+            Math.cos(burstAngle) * burstHoriz,
+            1.2 + Math.random() * 2.2,
+            Math.sin(burstAngle) * burstHoriz,
+          ),
+          rotVel: new THREE.Vector3(
+            (Math.random() - 0.5) * 5,
+            (Math.random() - 0.5) * 5,
+            (Math.random() - 0.5) * 5,
+          ),
+          life: 0,
+          maxLife: 2.2 + Math.random() * 1.4,
+          gravity: 1.4,
+          drag: 2.5,
+          bounce: 0,
+          baseScale: 0.85 + Math.random() * 0.45,
+          kind: 'leaf',
+          swaySeed: Math.random() * Math.PI * 2,
+        });
+      }
+    };
+
+    const spawnBlockImpact = (
+      hitPoint: THREE.Vector3,
+      normal: THREE.Vector3,
+      surface: BlockSurfaceKind = 'stone',
+      createDecal = true,
+    ) => {
+      if (surface === 'leaves') {
+        spawnLeafBurst(hitPoint);
+      }
+      // 1. Ricochet sparks bouncing away from face normal
+      const sparkPalette = ['#fff6a6', '#ffc23b', '#ff7b24'];
+      for (let i = 0; i < 6; i++) {
+        const sMesh = new THREE.Mesh(particleGeo, getPooledParticleMat(sparkPalette[i % sparkPalette.length]));
+        sMesh.position.copy(hitPoint).addScaledVector(normal, 0.04);
+        dynamicGroup.add(sMesh);
+        const spd = 2.6 + Math.random() * 4.8;
+        particles.push({
+          mesh: sMesh,
+          vel: new THREE.Vector3(
+            normal.x * spd + (Math.random() - 0.5) * 4.2,
+            normal.y * spd + 0.8 + Math.random() * 2.8,
+            normal.z * spd + (Math.random() - 0.5) * 4.2,
+          ),
+          rotVel: new THREE.Vector3(10, 10, 10),
+          life: 0,
+          maxLife: 0.16 + Math.random() * 0.16,
+          gravity: 14,
+          drag: 1.5,
+          bounce: 0.3,
+          baseScale: 0.36 + Math.random() * 0.28,
+          kind: 'ember',
+        });
+      }
+
+      // 2. Surface-tinted chipped voxel crumbs
+      const chipColor =
+        surface === 'wood'
+          ? '#a37544'
+          : surface === 'obsidian'
+            ? '#2d1c42'
+            : surface === 'metal'
+              ? '#b9c0c8'
+              : surface === 'cobble'
+                ? '#74797e'
+                : '#9aa0a6';
+      const chipMat = getPooledParticleMat(chipColor);
+      for (let i = 0; i < 4; i++) {
+        const cMesh = new THREE.Mesh(particleGeo, chipMat);
+        cMesh.position.copy(hitPoint).addScaledVector(normal, 0.05);
+        dynamicGroup.add(cMesh);
+        const spd = 1.6 + Math.random() * 3.0;
+        particles.push({
+          mesh: cMesh,
+          vel: new THREE.Vector3(
+            normal.x * spd + (Math.random() - 0.5) * 2.8,
+            normal.y * spd + 1.0 + Math.random() * 2.2,
+            normal.z * spd + (Math.random() - 0.5) * 2.8,
+          ),
+          rotVel: new THREE.Vector3(9, 9, 9),
+          life: 0,
+          maxLife: 0.34 + Math.random() * 0.24,
+          gravity: 18,
+          drag: 0.6,
+          bounce: 0.25,
+          baseScale: 0.42 + Math.random() * 0.25,
+          kind: 'solid',
+        });
+      }
+
+      // 3. Tiny pooled impact dust wisp (zero material allocation)
+      const dustMesh = new THREE.Mesh(smokeCubeGeo, impactDustMat);
+      dustMesh.position.copy(hitPoint).addScaledVector(normal, 0.06);
+      dynamicGroup.add(dustMesh);
+      particles.push({
+        mesh: dustMesh,
+        vel: new THREE.Vector3(normal.x * 0.8, 0.45 + Math.random() * 0.4, normal.z * 0.8),
+        rotVel: new THREE.Vector3(1.5, 1.5, 1.5),
+        life: 0,
+        maxLife: 0.3,
+        gravity: -0.4,
+        drag: 3.0,
+        bounce: 0,
+        baseScale: 0.24,
+        kind: 'smoke',
+      });
+
+      // 4. Flush bullet-hole decal on hit face using shared precompiled material
+      if (createDecal) {
+        if (bulletHoles.length >= 52) {
+          const oldest = bulletHoles.shift();
+          if (oldest) {
+            dynamicGroup.remove(oldest.mesh);
+          }
+        }
+        const holeMesh = new THREE.Mesh(bulletHoleGeo, sharedBulletHoleMat);
+        holeMesh.position.copy(hitPoint).addScaledVector(normal, 0.015);
+        holeMesh.lookAt(
+          hitPoint.x + normal.x,
+          hitPoint.y + normal.y,
+          hitPoint.z + normal.z,
+        );
+        holeMesh.rotateZ(Math.floor(Math.random() * 4) * (Math.PI / 2));
+        dynamicGroup.add(holeMesh);
+        bulletHoles.push({
+          mesh: holeMesh,
+          life: 0,
+          maxLife: 10,
         });
       }
     };
@@ -682,7 +1058,7 @@ export function BlockForceGame({
         });
       }
       banner = `Wave ${waveNum}`;
-      bannerTimer = 2.0;
+      bannerTimer = 3.0;
     };
 
     const spawnRangeTargets = () => {
@@ -738,6 +1114,10 @@ export function BlockForceGame({
         fx.mat.dispose();
       });
       blastEffects.length = 0;
+      bulletHoles.forEach((bh) => {
+        dynamicGroup.remove(bh.mesh);
+      });
+      bulletHoles.length = 0;
       placedMeshes.forEach((pm) => dynamicGroup.remove(pm));
       placedMeshes.length = 0;
       colliders.length = 0;
@@ -757,12 +1137,26 @@ export function BlockForceGame({
       reloadTimer = 0;
       fireCooldown = 0;
       recoilKick = 0;
+      sprayHeat = 0;
+      sprayPauseTimer = 0;
+      shotsInBurst = 0;
+      recoilCamPitch = 0;
+      recoilCamYaw = 0;
+      weaponRecoilZ = 0;
       shakeTrauma = 0;
       fovPunch = 0;
       blastLightIntensity = 0;
       blastFlashLight.intensity = 0;
       muzzleFlashTimer = 0;
+      muzzleLightIntensity = 0;
+      muzzleFlashLight.intensity = 0;
       adsBlend = 0;
+      wallClampDist = 65;
+      reloadCamKickPitch = 0;
+      reloadCamKickYaw = 0;
+      reloadCamKickRoll = 0;
+      lookInertiaX = 0;
+      lookInertiaY = 0;
       kitCharges = tacticalKit.charges;
       score = 0;
       kills = 0;
@@ -784,14 +1178,14 @@ export function BlockForceGame({
       } else {
         spawnRangeTargets();
         banner = 'Shoot Targets!';
-        bannerTimer = 2.0;
+        bannerTimer = 3.0;
       }
     };
 
     restartSignalRef.current = resetMatch;
     resetMatch();
 
-    // Scratch vectors
+    // Scratch vectors (reused every frame for zero GC pressure)
     const _fwd = new THREE.Vector3();
     const _right = new THREE.Vector3();
     const _aimDir = new THREE.Vector3();
@@ -801,6 +1195,15 @@ export function BlockForceGame({
     const _projTarget = new THREE.Vector3();
     const _camAnimRot = new THREE.Vector3();
     const _camAnimEuler = new THREE.Euler(0, 0, 0, 'ZYX');
+    const _tmpV1 = new THREE.Vector3();
+    const _tmpV2 = new THREE.Vector3();
+    const _tmpV3 = new THREE.Vector3();
+    const _tmpV4 = new THREE.Vector3();
+    const _tmpPrevPos = new THREE.Vector3();
+    const _tmpSegDir = new THREE.Vector3();
+    const _muzzlePos = new THREE.Vector3();
+    const _rayDir = new THREE.Vector3();
+    const _bulletDir = new THREE.Vector3();
 
     const finishGame = (victory: boolean) => {
       if (gameOver) return;
@@ -830,12 +1233,99 @@ export function BlockForceGame({
       soundEngine.playClaim();
     };
 
+    const raycastColliders = (
+      origin: THREE.Vector3,
+      dir: THREE.Vector3,
+      maxDist: number,
+      includeLeaves: boolean,
+    ): { dist: number; point: THREE.Vector3; normal: THREE.Vector3; collider: ArenaCollider } | null => {
+      let bestDist = maxDist;
+      let bestCol: ArenaCollider | null = null;
+      let bestNx = 0;
+      let bestNy = 0;
+      let bestNz = 0;
+
+      const invDx = Math.abs(dir.x) > 1e-6 ? 1 / dir.x : 1e9;
+      const invDy = Math.abs(dir.y) > 1e-6 ? 1 / dir.y : 1e9;
+      const invDz = Math.abs(dir.z) > 1e-6 ? 1 / dir.z : 1e9;
+
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (!includeLeaves && c.walkSolid === false) continue;
+
+        let tmin = 0;
+        let tmax = bestDist;
+        let nx = 0;
+        let ny = 0;
+        let nz = 0;
+
+        // X slab
+        const tx1 = (c.minX - origin.x) * invDx;
+        const tx2 = (c.maxX - origin.x) * invDx;
+        const tNearX = Math.min(tx1, tx2);
+        const tFarX = Math.max(tx1, tx2);
+        if (tNearX > tmin) {
+          tmin = tNearX;
+          nx = dir.x > 0 ? -1 : 1;
+          ny = 0;
+          nz = 0;
+        }
+        tmax = Math.min(tmax, tFarX);
+        if (tmin > tmax) continue;
+
+        // Y slab
+        const ty1 = (c.minY - origin.y) * invDy;
+        const ty2 = (c.maxY - origin.y) * invDy;
+        const tNearY = Math.min(ty1, ty2);
+        const tFarY = Math.max(ty1, ty2);
+        if (tNearY > tmin) {
+          tmin = tNearY;
+          nx = 0;
+          ny = dir.y > 0 ? -1 : 1;
+          nz = 0;
+        }
+        tmax = Math.min(tmax, tFarY);
+        if (tmin > tmax) continue;
+
+        // Z slab
+        const tz1 = (c.minZ - origin.z) * invDz;
+        const tz2 = (c.maxZ - origin.z) * invDz;
+        const tNearZ = Math.min(tz1, tz2);
+        const tFarZ = Math.max(tz1, tz2);
+        if (tNearZ > tmin) {
+          tmin = tNearZ;
+          nx = 0;
+          ny = 0;
+          nz = dir.z > 0 ? -1 : 1;
+        }
+        tmax = Math.min(tmax, tFarZ);
+        if (tmin > tmax) continue;
+
+        if (tmin > 0 && tmin < bestDist) {
+          bestDist = tmin;
+          bestCol = c;
+          bestNx = nx;
+          bestNy = ny;
+          bestNz = nz;
+        }
+      }
+
+      if (!bestCol) return null;
+      return {
+        dist: bestDist,
+        point: origin.clone().addScaledVector(dir, bestDist),
+        normal: new THREE.Vector3(bestNx, bestNy, bestNz),
+        collider: bestCol,
+      };
+    };
+
     const resolveHorizontal = (pos: THREE.Vector3, radius: number) => {
       const bound = 22.4;
       pos.x = Math.max(-bound, Math.min(bound, pos.x));
       pos.z = Math.max(-bound, Math.min(bound, pos.z));
       for (let i = 0; i < colliders.length; i++) {
         const c = colliders[i];
+        if (c.walkSolid === false) continue;
         if (pos.y - PLAYER_HEIGHT >= c.maxY - 0.1 || pos.y < c.minY) continue;
         const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));
         const cz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
@@ -851,9 +1341,27 @@ export function BlockForceGame({
       }
     };
 
+    const isReloadAction = (anim: string | null): boolean =>
+      anim === 'animation.ak47.reload' ||
+      anim === 'animation.ak47.reload_ads' ||
+      anim === 'animation.ak47.tacreload' ||
+      anim === 'animation.ak47.tacreload_ads';
+
+    const isInspectAction = (anim: string | null): boolean =>
+      anim === 'animation.ak47.inspect' ||
+      anim === 'animation.ak47.emptyinspect';
+
+    const isFireAction = (anim: string | null): boolean =>
+      anim === 'animation.ak47.fire' ||
+      anim === 'animation.ak47.fire2';
+
     const triggerReload = () => {
       const w = getCurrentWeapon();
-      if (reloading || ammo >= w.magSize) return;
+      const activeAnim = ak47Rig?.getActiveAction() ?? null;
+      // Lock out reload if already reloading or if inspect animation has not ended
+      if (reloading || isReloadAction(activeAnim) || isInspectAction(activeAnim) || ammo >= w.magSize) {
+        return;
+      }
       const isEmpty = ammo <= 0;
       reloading = true;
       reloadTimer = isEmpty ? w.emptyReloadSec : w.reloadSec;
@@ -871,6 +1379,54 @@ export function BlockForceGame({
       }
     };
 
+    const findClosestCrosshairDist = (origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): number => {
+      const wallHit = raycastColliders(origin, dir, maxDist, false);
+      let best = wallHit ? wallHit.dist : maxDist;
+
+      // Include arena floor plane (y = 0) so downward shots converge on the ground under crosshair
+      if (dir.y < -1e-4 && origin.y > 0.01) {
+        const floorT = -origin.y / dir.y;
+        if (floorT > 0 && floorT < best) {
+          best = floorT;
+        }
+      }
+
+      if (mode === 'skirmish') {
+        for (let ei = 0; ei < enemies.length; ei++) {
+          const e = enemies[ei];
+          const ex = e.pos.x - origin.x;
+          const ey = e.pos.y + 1.15 - origin.y;
+          const ez = e.pos.z - origin.z;
+          const along = ex * dir.x + ey * dir.y + ez * dir.z;
+          if (along <= 0.35 || along >= best) continue;
+          const px = origin.x + dir.x * along;
+          const py = origin.y + dir.y * along;
+          const pz = origin.z + dir.z * along;
+          const dx = px - e.pos.x;
+          const dz = pz - e.pos.z;
+          if (dx * dx + dz * dz <= 0.64 * 0.64 && py >= e.pos.y - 0.05 && py <= e.pos.y + 2.3) {
+            best = along;
+          }
+        }
+      } else {
+        for (let ti = 0; ti < targets.length; ti++) {
+          const t = targets[ti];
+          const tx = t.mesh.position.x - origin.x;
+          const ty = t.mesh.position.y - origin.y;
+          const tz = t.mesh.position.z - origin.z;
+          const along = tx * dir.x + ty * dir.y + tz * dir.z;
+          if (along <= 0.35 || along >= best) continue;
+          const px = origin.x + dir.x * along - t.mesh.position.x;
+          const py = origin.y + dir.y * along - t.mesh.position.y;
+          const pz = origin.z + dir.z * along - t.mesh.position.z;
+          if (px * px + py * py + pz * pz <= 0.88 * 0.88) {
+            best = along;
+          }
+        }
+      }
+      return best;
+    };
+
     const fireWeapon = () => {
       const w = getCurrentWeapon();
       if (reloading || fireCooldown > 0) return;
@@ -879,10 +1435,32 @@ export function BlockForceGame({
         return;
       }
 
+      // Check before incrementing so the very first shot before recoil/spray is 100% pinpoint on crosshair
+      const isCleanFirstShot = shotsInBurst === 0 && sprayHeat <= 0.04;
+
       ammo -= 1;
+      shotsInBurst += 1;
       fireCooldown = 1 / w.fireRate;
-      recoilKick = Math.min(1, recoilKick + (adsBlend > 0.4 ? 0.24 : 0.42));
-      muzzleFlashTimer = 0.045;
+      const spreadAdsMult = THREE.MathUtils.lerp(1, w.adsSpreadMult, adsBlend);
+      const recoilAdsMult = THREE.MathUtils.lerp(1, w.adsRecoilMult, adsBlend);
+
+      sprayHeat = Math.min(1, sprayHeat + w.sprayHeatPerShot * (adsBlend > 0.4 ? 0.72 : 1));
+      sprayPauseTimer = 0.13;
+
+      // Dynamic camera kick & horizontal weave driven by the weapon's own recoil stats
+      const upKick = w.recoilVertical * (0.82 + sprayHeat * 0.95) * recoilAdsMult;
+      const sideWeave =
+        (Math.sin(shotsInBurst * 1.15) * w.recoilHorizontal * (0.5 + sprayHeat * 0.9) +
+          (Math.random() - 0.5) * w.recoilHorizontal * (0.35 + sprayHeat * 0.75)) *
+        recoilAdsMult;
+      recoilCamPitch = Math.min(w.recoilMaxClimb, recoilCamPitch + upKick);
+      const maxYaw = Math.max(0.06, w.recoilMaxClimb * 0.58);
+      recoilCamYaw = THREE.MathUtils.clamp(recoilCamYaw + sideWeave, -maxYaw, maxYaw);
+      weaponRecoilZ = Math.min(w.recoilKickback * 1.9, weaponRecoilZ + w.recoilKickback);
+      recoilKick = Math.min(1, recoilKick + (0.28 + w.recoilVertical * 12) * recoilAdsMult);
+
+      muzzleFlashTimer = 0.055;
+      muzzleLightIntensity = 8.2;
       shotsFired += 1;
       soundEngine.playShot(w.id);
 
@@ -890,40 +1468,67 @@ export function BlockForceGame({
       ak47Rig?.playAction(fireAlt ? 'animation.ak47.fire' : 'animation.ak47.fire2');
 
       camera.getWorldDirection(_aimDir);
-      const spawnPos = camera.position.clone().addScaledVector(_aimDir, 0.85);
-      spawnPos.y -= 0.08;
+      _muzzlePos.copy(camera.position).addScaledVector(_aimDir, Math.max(0.28, Math.min(0.85, wallClampDist - 0.14)));
+      _muzzlePos.y -= 0.08;
       if (ak47Rig) {
-        ak47Rig.getMuzzleWorldPosition(muzzleFlashMesh.position);
+        ak47Rig.getMuzzleWorldPosition(_muzzlePos);
+        const rawMuzzleAlong = _tmpV1.copy(_muzzlePos).sub(camera.position).dot(_aimDir);
+        if (rawMuzzleAlong > wallClampDist - 0.12) {
+          _muzzlePos.copy(camera.position).addScaledVector(_aimDir, Math.max(0.24, wallClampDist - 0.12));
+        }
+        muzzleFlashMesh.position.copy(_muzzlePos);
         muzzleFlashMesh.rotation.set(
           Math.random() * Math.PI,
           Math.random() * Math.PI,
           Math.random() * Math.PI,
         );
-        muzzleFlashMesh.scale.setScalar(0.8 + Math.random() * 0.45);
+        muzzleFlashMesh.scale.setScalar(0.85 + Math.random() * 0.5);
         muzzleFlashMesh.visible = true;
+        muzzleFlashLight.position.copy(_muzzlePos).addScaledVector(_aimDir, 0.14);
+        muzzleFlashLight.intensity = muzzleLightIntensity;
+      } else {
+        muzzleFlashLight.position.copy(_muzzlePos);
+        muzzleFlashLight.intensity = muzzleLightIntensity;
       }
 
-      const spreadMult = adsBlend > 0.4 ? 0.35 : 1;
-      for (let p = 0; p < w.pellets; p++) {
-        const dir = _aimDir.clone();
-        dir.x += (Math.random() - 0.5) * w.spread * spreadMult;
-        dir.y += (Math.random() - 0.5) * w.spread * spreadMult;
-        dir.z += (Math.random() - 0.5) * w.spread * spreadMult;
-        dir.normalize();
+      spawnGunSmoke(_muzzlePos, _aimDir);
 
-        const mesh = new THREE.Mesh(projGeo, playerProjMat);
-        mesh.position.copy(spawnPos);
-        _projTarget.copy(spawnPos).add(dir);
+      // First shot fires dead-center; subsequent shots widen based on weapon's base spread & maxSpraySpread
+      const sprayAdsMult = THREE.MathUtils.lerp(1, Math.max(0.4, w.adsSpreadMult), adsBlend);
+      const dynamicSpread = isCleanFirstShot
+        ? 0
+        : w.spread * spreadAdsMult + sprayHeat * sprayHeat * w.maxSpraySpread * sprayAdsMult;
+
+      for (let p = 0; p < w.pellets; p++) {
+        _rayDir.copy(_aimDir);
+        if (dynamicSpread > 0) {
+          _rayDir.x += (Math.random() - 0.5) * dynamicSpread;
+          _rayDir.y += (Math.random() - 0.5) * dynamicSpread;
+          _rayDir.z += (Math.random() - 0.5) * dynamicSpread;
+          _rayDir.normalize();
+        }
+
+        // Spawn and propel bullet directly along the exact crosshair ray so steep downward & close shots
+        // emerge cleanly at the crosshair position and hit the exact spot aimed at
+        const aimDist = findClosestCrosshairDist(camera.position, _rayDir, 65);
+        const spawnDist = Math.min(0.65, Math.max(0.05, aimDist * 0.35));
+        _tmpV2.copy(camera.position).addScaledVector(_rayDir, spawnDist);
+        _bulletDir.copy(_rayDir);
+
+        const mesh = createBulletObject(true);
+        mesh.position.copy(_tmpV2);
+        _projTarget.copy(_tmpV2).add(_bulletDir);
         mesh.lookAt(_projTarget);
         dynamicGroup.add(mesh);
 
         projectiles.push({
           mesh,
-          pos: spawnPos.clone(),
-          vel: dir.multiplyScalar(w.speed),
+          pos: _tmpV2.clone(),
+          vel: _bulletDir.clone().multiplyScalar(w.speed),
           life: w.range / w.speed,
           fromPlayer: true,
           damage: w.damage,
+          hitLeaves: new Set<ArenaCollider>(),
         });
       }
 
@@ -965,6 +1570,12 @@ export function BlockForceGame({
         const cos = Math.abs(Math.cos(mesh.rotation.y));
         const halfX = 0.9 * cos + 0.4 * (1 - cos);
         const halfZ = 0.4 * cos + 0.9 * (1 - cos);
+        const placedSurface: BlockSurfaceKind =
+          tacticalKit.id === 'obsidian'
+            ? 'obsidian'
+            : tacticalKit.id === 'oak_planks'
+              ? 'wood'
+              : 'cobble';
         colliders.push({
           minX: bx - halfX,
           maxX: bx + halfX,
@@ -973,6 +1584,8 @@ export function BlockForceGame({
           minZ: bz - halfZ,
           maxZ: bz + halfZ,
           mesh,
+          surface: placedSurface,
+          walkSolid: true,
         });
         soundEngine.playBlockDrop(0);
       }
@@ -981,9 +1594,15 @@ export function BlockForceGame({
     // Keyboard & desktop pointer lock support
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
+        e.preventDefault();
         pausedRef.current = !pausedRef.current;
         if (pausedRef.current) {
           soundEngine.stopAk47Foley();
+          document.exitPointerLock?.();
+        } else if (window.matchMedia('(pointer: fine)').matches) {
+          try {
+            renderer.domElement.requestPointerLock?.();
+          } catch {}
         }
         setHud((prev) => ({ ...prev, paused: pausedRef.current }));
         return;
@@ -993,7 +1612,9 @@ export function BlockForceGame({
       if (e.code === 'Space') inputRef.current.wantJump = true;
       if (e.code === 'KeyR') inputRef.current.wantReload = true;
       if (e.code === 'KeyB' || e.code === 'KeyQ') inputRef.current.wantKit = true;
-      if (e.code === 'KeyF') inputRef.current.wantInspect = true;
+      if (e.code === 'KeyF') {
+        if (!inputRef.current.firing) inputRef.current.wantInspect = true;
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       inputRef.current.keys.delete(e.code);
@@ -1004,6 +1625,8 @@ export function BlockForceGame({
       yaw -= e.movementX * sens;
       const ySign = account.settings.invertY ? 1 : -1;
       pitch = Math.max(-1.05, Math.min(1.05, pitch + e.movementY * sens * ySign));
+      lookInertiaX = THREE.MathUtils.clamp(lookInertiaX - e.movementX * 0.0006, -0.04, 0.04);
+      lookInertiaY = THREE.MathUtils.clamp(lookInertiaY + e.movementY * 0.0006 * ySign, -0.04, 0.04);
     };
     const onMouseDown = (e: MouseEvent) => {
       if (e.target !== renderer.domElement || pausedRef.current || gameOver) return;
@@ -1049,6 +1672,8 @@ export function BlockForceGame({
       yaw -= dx * sens;
       const ySign = account.settings.invertY ? 1 : -1;
       pitch = Math.max(-1.05, Math.min(1.05, pitch + dy * sens * ySign));
+      lookInertiaX = THREE.MathUtils.clamp(lookInertiaX - dx * 0.0008, -0.04, 0.04);
+      lookInertiaY = THREE.MathUtils.clamp(lookInertiaY + dy * 0.0008 * ySign, -0.04, 0.04);
     };
     const onPointerUpLook = (e: PointerEvent) => {
       if (e.pointerId === inputRef.current.lookId) {
@@ -1064,6 +1689,15 @@ export function BlockForceGame({
       renderer.setSize(w, h);
     };
 
+    const onPointerLockChange = () => {
+      if (!document.pointerLockElement && !gameOver && !pausedRef.current) {
+        pausedRef.current = true;
+        soundEngine.stopAk47Foley();
+        setHud((prev) => ({ ...prev, paused: true }));
+      }
+    };
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('mousemove', onMouseMove);
@@ -1076,6 +1710,15 @@ export function BlockForceGame({
     window.addEventListener('pointercancel', onPointerUpLook);
     window.addEventListener('resize', onResize);
 
+    // Pre-compile WebGL shaders for both world (layer 0) and viewmodel (layer 1) before gameplay starts
+    try {
+      camera.layers.enableAll();
+      renderer.compile(scene, camera);
+      camera.layers.set(0);
+    } catch {
+      camera.layers.set(0);
+    }
+
     // Main loop
     const clock = new THREE.Clock();
     let elapsed = 0;
@@ -1083,9 +1726,13 @@ export function BlockForceGame({
     let fpsAccum = 0;
     let fpsFrames = 0;
     let fpsDisplay = 60;
+    let enemyAimedNow = false;
+    let crosshairSpreadNow = 6;
+    let lastHudKey = '';
     let disposed = false;
     let timerId = 0;
     let isTimeout = false;
+    let adsReloadEffectAlpha = 0;
 
     const tick = () => {
       if (disposed) return;
@@ -1099,6 +1746,7 @@ export function BlockForceGame({
         fpsFrames = 0;
       }
 
+      let isAdsReload = false;
       if (!pausedRef.current && !gameOver) {
         // Discrete action triggers
         if (inputRef.current.wantReload) {
@@ -1111,7 +1759,20 @@ export function BlockForceGame({
         }
         if (inputRef.current.wantInspect) {
           inputRef.current.wantInspect = false;
-          if (!reloading && ak47Rig) {
+          const activeAnim = ak47Rig?.getActiveAction() ?? null;
+          const isShootingActive =
+            inputRef.current.firing ||
+            fireCooldown > 0 ||
+            muzzleFlashTimer > 0 ||
+            isFireAction(activeAnim);
+          // Lock out inspect while firing or shooting, during reload, or while inspect/reload animation has not ended
+          if (
+            !isShootingActive &&
+            !reloading &&
+            !isReloadAction(activeAnim) &&
+            !isInspectAction(activeAnim) &&
+            ak47Rig
+          ) {
             ak47Rig.playAction(ammo > 0 ? 'animation.ak47.inspect' : 'animation.ak47.emptyinspect');
           }
         }
@@ -1153,53 +1814,6 @@ export function BlockForceGame({
         }
         resolveHorizontal(playerPos, PLAYER_RADIUS);
 
-        camera.position.copy(playerPos);
-        const euler = new THREE.Euler(pitch, yaw, 0, 'YXZ');
-        camera.quaternion.setFromEuler(euler);
-
-        // Weapon cooldown / reload / auto-fire
-        fireCooldown = Math.max(0, fireCooldown - dt);
-        if (reloading) {
-          reloadTimer -= dt;
-          if (reloadTimer <= 0) {
-            reloading = false;
-            ammo = getCurrentWeapon().magSize;
-          }
-        }
-
-        let shouldAutoFire = false;
-        if (account.settings.autoFire && !reloading) {
-          camera.getWorldDirection(_aimDir);
-          for (const e of enemies) {
-            const toE = e.pos.clone().add(new THREE.Vector3(0, 1.15, 0)).sub(camera.position).normalize();
-            if (toE.dot(_aimDir) > 0.965) {
-              shouldAutoFire = true;
-              break;
-            }
-          }
-          for (const t of targets) {
-            const toT = t.mesh.position.clone().sub(camera.position).normalize();
-            if (toT.dot(_aimDir) > 0.965) {
-              shouldAutoFire = true;
-              break;
-            }
-          }
-        }
-
-        if (inputRef.current.firing || shouldAutoFire) {
-          fireWeapon();
-        }
-
-        // Viewmodel AK-47 Bedrock animation update, ADS blend, walk bob, & muzzle flash
-        const moving = _moveVec.length() > 0.1 ? 1 : 0;
-        const activeAnim = ak47Rig?.getActiveAction();
-        const isAdsReload =
-          activeAnim === 'animation.ak47.reload_ads' ||
-          activeAnim === 'animation.ak47.tacreload_ads';
-        const adsTarget = inputRef.current.aiming && (!reloading || isAdsReload) ? 1 : 0;
-        adsBlend = THREE.MathUtils.damp(adsBlend, adsTarget, 14, dt);
-        recoilKick = THREE.MathUtils.damp(recoilKick, 0, 12, dt);
-
         // Player blast knockback & horizontal friction when airborne or knocked
         playerVel.x = THREE.MathUtils.damp(playerVel.x, 0, 7.5, dt);
         playerVel.z = THREE.MathUtils.damp(playerVel.z, 0, 7.5, dt);
@@ -1207,10 +1821,60 @@ export function BlockForceGame({
           playerPos.x += playerVel.x * dt;
           playerPos.z += playerVel.z * dt;
           resolveHorizontal(playerPos, PLAYER_RADIUS);
-          camera.position.copy(playerPos);
         }
 
-        // Explosion FOV punch & camera trauma shake
+        // Base camera look + dynamic weapon recoil kick
+        const effPitch = THREE.MathUtils.clamp(pitch + recoilCamPitch, -1.15, 1.15);
+        const effYaw = yaw + recoilCamYaw;
+        camera.position.copy(playerPos);
+        const euler = new THREE.Euler(effPitch, effYaw, 0, 'YXZ');
+        camera.quaternion.setFromEuler(euler);
+        camera.getWorldDirection(_aimDir);
+
+        // Wall distance probe for muzzle flash positioning against nearby cover
+        const wallProbe = raycastColliders(camera.position, _aimDir, 1.85, false);
+        const floorProbeDist =
+          _aimDir.y < -1e-4 && camera.position.y > 0.01 ? -camera.position.y / _aimDir.y : 99;
+        wallClampDist = Math.min(wallProbe ? wallProbe.dist : 99, floorProbeDist);
+
+        // Weapon cooldown, spray bloom recovery & recoil decay driven by weapon stats
+        const wActive = getCurrentWeapon();
+        fireCooldown = Math.max(0, fireCooldown - dt);
+        if (sprayPauseTimer > 0) {
+          sprayPauseTimer = Math.max(0, sprayPauseTimer - dt);
+        } else {
+          sprayHeat = Math.max(0, sprayHeat - dt * wActive.sprayRecoveryRate);
+          if (sprayHeat <= 0.04) shotsInBurst = 0;
+        }
+        const recoilRecoverSpeed = inputRef.current.firing
+          ? wActive.recoilRecoveryRate * 0.42
+          : wActive.recoilRecoveryRate;
+        recoilCamPitch = THREE.MathUtils.damp(recoilCamPitch, 0, recoilRecoverSpeed, dt);
+        recoilCamYaw = THREE.MathUtils.damp(recoilCamYaw, 0, recoilRecoverSpeed, dt);
+        weaponRecoilZ = THREE.MathUtils.damp(weaponRecoilZ, 0, 16, dt);
+
+        if (reloading) {
+          reloadTimer -= dt;
+          if (reloadTimer <= 0) {
+            reloading = false;
+            ammo = wActive.magSize;
+          }
+        }
+
+        // Update ADS, viewmodel bob/pull-back, shake & camera animation offset BEFORE firing
+        // so camera.getWorldDirection matches the exact crosshair rendered on screen
+        const moving = _moveVec.lengthSq() > 0.01 ? 1 : 0;
+        const activeAnim = ak47Rig?.getActiveAction();
+        isAdsReload =
+          activeAnim === 'animation.ak47.reload_ads' ||
+          activeAnim === 'animation.ak47.tacreload_ads';
+        const adsTarget =
+          inputRef.current.aiming && (!reloading || isAdsReload)
+            ? 1
+            : 0;
+        adsBlend = THREE.MathUtils.damp(adsBlend, adsTarget, 14, dt);
+        recoilKick = THREE.MathUtils.damp(recoilKick, 0, 12, dt);
+
         fovPunch = THREE.MathUtils.damp(fovPunch, 0, 8.5, dt);
         const targetFov = account.settings.fov - adsBlend * 12 + fovPunch;
         if (Math.abs(camera.fov - targetFov) > 0.05) {
@@ -1239,35 +1903,144 @@ export function BlockForceGame({
           blastFlashLight.intensity = 0;
         }
 
+        // Dynamic physical camera motion: recover impulses and calculate organic sway
+        reloadCamKickPitch = THREE.MathUtils.damp(reloadCamKickPitch, 0, 15, dt);
+        reloadCamKickYaw = THREE.MathUtils.damp(reloadCamKickYaw, 0, 15, dt);
+        reloadCamKickRoll = THREE.MathUtils.damp(reloadCamKickRoll, 0, 15, dt);
+        lookInertiaX = THREE.MathUtils.damp(lookInertiaX, 0, 14, dt);
+        lookInertiaY = THREE.MathUtils.damp(lookInertiaY, 0, 14, dt);
+
+        // Tactical scope breathing & handling sway
+        const adsSwayPitch = Math.sin(elapsed * 2.2) * 0.003 * adsBlend;
+        const adsSwayYaw = Math.cos(elapsed * 1.1) * 0.0025 * adsBlend;
+        const adsSwayRoll = Math.sin(elapsed * 1.6) * 0.0018 * adsBlend;
+
+        // Movement head sway
+        const moveSwayY = Math.abs(Math.cos(elapsed * 9.5)) * 0.0035 * moving * (1 - adsBlend * 0.65);
+        const moveSwayX = Math.sin(elapsed * 9.5) * 0.003 * moving * (1 - adsBlend * 0.65);
+        const moveSwayRoll = Math.sin(elapsed * 9.5) * 0.0025 * moving * (1 - adsBlend * 0.65);
+
         vmPivot.position.set(
-          vmBasePos.x + Math.sin(elapsed * 9.5) * 0.006 * moving * bobScale + shakeX * 0.015,
-          vmBasePos.y + Math.abs(Math.cos(elapsed * 9.5)) * 0.007 * moving * bobScale + shakeY * 0.015,
-          vmBasePos.z,
+          vmBasePos.x + Math.sin(elapsed * 9.5) * 0.006 * moving * bobScale + shakeX * 0.015 + lookInertiaX * 0.35,
+          vmBasePos.y + Math.abs(Math.cos(elapsed * 9.5)) * 0.007 * moving * bobScale + shakeY * 0.015 - lookInertiaY * 0.35,
+          vmBasePos.z + weaponRecoilZ * (1 - adsBlend * 0.35) - Math.abs(reloadCamKickPitch) * 0.15,
         );
-        vmPivot.rotation.set(0, 0, shakeRoll * 0.4);
+        vmPivot.rotation.set(
+          -lookInertiaY * 0.45 + reloadCamKickPitch * 0.5,
+          lookInertiaX * 0.45 + reloadCamKickYaw * 0.5,
+          shakeRoll * 0.4 + reloadCamKickRoll * 0.5,
+        );
 
         if (ak47Rig) {
           ak47Rig.setAds(adsBlend);
           ak47Rig.update(dt);
           ak47Rig.getCameraRotationOffset(_camAnimRot);
-          const camScale = 1 - adsBlend * 0.45;
-          _camAnimEuler.set(
-            _camAnimRot.x * camScale,
-            _camAnimRot.y * camScale,
-            _camAnimRot.z * camScale,
-            'ZYX',
-          );
+          const baseCamAnimScale = 1 - adsBlend * 0.35;
+          const totalPitch =
+            _camAnimRot.x * baseCamAnimScale + reloadCamKickPitch + adsSwayPitch + moveSwayY + lookInertiaY * 0.25;
+          const totalYaw =
+            _camAnimRot.y * baseCamAnimScale + reloadCamKickYaw + adsSwayYaw + moveSwayX + lookInertiaX * 0.25;
+          const totalRoll =
+            _camAnimRot.z * baseCamAnimScale + reloadCamKickRoll + adsSwayRoll + moveSwayRoll + shakeRoll * 0.4;
+
+          _camAnimEuler.set(totalPitch, totalYaw, totalRoll, 'ZYX');
           camera.quaternion.multiply(_projQuat.setFromEuler(_camAnimEuler));
         }
+
+        camera.updateMatrixWorld();
+        camera.getWorldDirection(_aimDir);
+
+        let shouldAutoFire = false;
+        if (account.settings.autoFire && !reloading) {
+          for (let ei = 0; ei < enemies.length; ei++) {
+            const e = enemies[ei];
+            _tmpV1.set(e.pos.x, e.pos.y + 1.15, e.pos.z).sub(camera.position).normalize();
+            if (_tmpV1.dot(_aimDir) > 0.965) {
+              shouldAutoFire = true;
+              break;
+            }
+          }
+          if (!shouldAutoFire) {
+            for (let ti = 0; ti < targets.length; ti++) {
+              _tmpV1.copy(targets[ti].mesh.position).sub(camera.position).normalize();
+              if (_tmpV1.dot(_aimDir) > 0.965) {
+                shouldAutoFire = true;
+                break;
+              }
+            }
+          }
+        }
+
+        if (inputRef.current.firing || shouldAutoFire) {
+          fireWeapon();
+        }
+
+        // Crosshair enemy detection (occluded by solid cover)
+        const wallSightHit = raycastColliders(camera.position, _aimDir, 65, false);
+        const maxSightDist = wallSightHit ? wallSightHit.dist : 65;
+        enemyAimedNow = false;
+        if (mode === 'skirmish') {
+          for (let ei = 0; ei < enemies.length; ei++) {
+            const e = enemies[ei];
+            const ex = e.pos.x - camera.position.x;
+            const ey = e.pos.y + 1.15 - camera.position.y;
+            const ez = e.pos.z - camera.position.z;
+            const along = ex * _aimDir.x + ey * _aimDir.y + ez * _aimDir.z;
+            if (along <= 0.5 || along >= maxSightDist) continue;
+            const px = camera.position.x + _aimDir.x * along;
+            const py = camera.position.y + _aimDir.y * along;
+            const pz = camera.position.z + _aimDir.z * along;
+            const dx = px - e.pos.x;
+            const dz = pz - e.pos.z;
+            if (dx * dx + dz * dz <= 0.62 * 0.62 && py >= e.pos.y && py <= e.pos.y + 2.25) {
+              enemyAimedNow = true;
+              break;
+            }
+          }
+        } else {
+          for (let ti = 0; ti < targets.length; ti++) {
+            const t = targets[ti];
+            const tx = t.mesh.position.x - camera.position.x;
+            const ty = t.mesh.position.y - camera.position.y;
+            const tz = t.mesh.position.z - camera.position.z;
+            const along = tx * _aimDir.x + ty * _aimDir.y + tz * _aimDir.z;
+            if (along <= 0.5 || along >= maxSightDist) continue;
+            const px = camera.position.x + _aimDir.x * along;
+            const py = camera.position.y + _aimDir.y * along;
+            const pz = camera.position.z + _aimDir.z * along;
+            const distSq =
+              (px - t.mesh.position.x) * (px - t.mesh.position.x) +
+              (py - t.mesh.position.y) * (py - t.mesh.position.y) +
+              (pz - t.mesh.position.z) * (pz - t.mesh.position.z);
+            if (distSq <= 0.85 * 0.85) {
+              enemyAimedNow = true;
+              break;
+            }
+          }
+        }
+        crosshairSpreadNow = Math.round(
+          2 + wActive.spread * 140 + sprayHeat * (4 + wActive.maxSpraySpread * 120) + moving * 3,
+        );
 
         if (muzzleFlashTimer > 0) {
           muzzleFlashTimer = Math.max(0, muzzleFlashTimer - dt);
           if (ak47Rig) {
             ak47Rig.getMuzzleWorldPosition(muzzleFlashMesh.position);
+            const rawAlong = _tmpV1.copy(muzzleFlashMesh.position).sub(camera.position).dot(_aimDir);
+            if (rawAlong > wallClampDist - 0.12) {
+              muzzleFlashMesh.position.copy(camera.position).addScaledVector(_aimDir, Math.max(0.24, wallClampDist - 0.12));
+            }
+            muzzleFlashLight.position.copy(muzzleFlashMesh.position).addScaledVector(_aimDir, 0.14);
           }
           muzzleFlashMesh.visible = muzzleFlashTimer > 0;
         } else {
           muzzleFlashMesh.visible = false;
+        }
+        if (muzzleLightIntensity > 0.05) {
+          muzzleLightIntensity = THREE.MathUtils.damp(muzzleLightIntensity, 0, 34, dt);
+          muzzleFlashLight.intensity = muzzleLightIntensity;
+        } else {
+          muzzleFlashLight.intensity = 0;
         }
 
         // Update primed TNT charges (with authentic Minecraft white flash & rising fuse smoke)
@@ -1363,19 +2136,19 @@ export function BlockForceGame({
         if (mode === 'skirmish') {
           for (let i = enemies.length - 1; i >= 0; i--) {
             const e = enemies[i];
-            const toPlayer = new THREE.Vector3(playerPos.x - e.pos.x, 0, playerPos.z - e.pos.z);
-            const dist = toPlayer.length() || 0.001;
-            const dir = toPlayer.multiplyScalar(1 / dist);
-            const perp = new THREE.Vector3(-dir.z * e.strafeDir, 0, dir.x * e.strafeDir);
+            _tmpV1.set(playerPos.x - e.pos.x, 0, playerPos.z - e.pos.z);
+            const dist = _tmpV1.length() || 0.001;
+            _tmpV1.multiplyScalar(1 / dist); // dir
+            _tmpV2.set(-_tmpV1.z * e.strafeDir, 0, _tmpV1.x * e.strafeDir); // perp
 
-            const move = new THREE.Vector3();
-            if (dist > 7.5) move.add(dir);
-            else if (dist < 4.5) move.addScaledVector(dir, -0.7);
-            move.addScaledVector(perp, 0.55);
-            if (move.lengthSq() > 0.01) move.normalize();
+            _tmpV3.set(0, 0, 0);
+            if (dist > 7.5) _tmpV3.add(_tmpV1);
+            else if (dist < 4.5) _tmpV3.addScaledVector(_tmpV1, -0.7);
+            _tmpV3.addScaledVector(_tmpV2, 0.55);
+            if (_tmpV3.lengthSq() > 0.01) _tmpV3.normalize();
 
-            e.pos.x += move.x * e.speed * dt;
-            e.pos.z += move.z * e.speed * dt;
+            e.pos.x += _tmpV3.x * e.speed * dt;
+            e.pos.z += _tmpV3.z * e.speed * dt;
             resolveHorizontal(e.pos, 0.55);
 
             e.walkPhase += dt * e.speed * 3.1;
@@ -1388,20 +2161,28 @@ export function BlockForceGame({
             if (e.fireTimer <= 0 && dist < 34) {
               e.fireTimer = e.variant === 'heavy' ? 1.55 : 1.9 + Math.random() * 0.8;
               soundEngine.playEnemyShot(dist);
-              const start = e.pos.clone().add(new THREE.Vector3(0, 1.35, 0));
-              const aim = playerPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.9, -0.25, (Math.random() - 0.5) * 0.9)).sub(start).normalize();
-              const mesh = new THREE.Mesh(projGeo, enemyProjMat);
+              const start = new THREE.Vector3(e.pos.x, e.pos.y + 1.35, e.pos.z);
+              _tmpV4
+                .set(
+                  playerPos.x + (Math.random() - 0.5) * 0.9,
+                  playerPos.y - 0.25,
+                  playerPos.z + (Math.random() - 0.5) * 0.9,
+                )
+                .sub(start)
+                .normalize();
+              const mesh = createBulletObject(false);
               mesh.position.copy(start);
-              _projTarget.copy(start).add(aim);
+              _projTarget.copy(start).add(_tmpV4);
               mesh.lookAt(_projTarget);
               dynamicGroup.add(mesh);
               projectiles.push({
                 mesh,
                 pos: start,
-                vel: aim.multiplyScalar(22),
+                vel: _tmpV4.clone().multiplyScalar(22),
                 life: 2.0,
                 fromPlayer: false,
                 damage: e.variant === 'heavy' ? 11 : 7,
+                hitLeaves: new Set<ArenaCollider>(),
               });
             }
           }
@@ -1410,6 +2191,10 @@ export function BlockForceGame({
             if (wave >= MAX_WAVES) {
               finishGame(true);
             } else {
+              if (waveTransitionTimer === 0) {
+                banner = `Wave ${wave} Cleared!`;
+                bannerTimer = 1.4;
+              }
               waveTransitionTimer += dt;
               if (waveTransitionTimer >= 1.2) {
                 waveTransitionTimer = 0;
@@ -1423,7 +2208,8 @@ export function BlockForceGame({
         } else {
           // Target Range mode
           timeLeft = Math.max(0, timeLeft - dt);
-          for (const t of targets) {
+          for (let ti = 0; ti < targets.length; ti++) {
+            const t = targets[ti];
             t.mesh.position.x = t.basePos.x + Math.sin(elapsed * t.speed + t.phase) * t.amp;
             t.mesh.position.y = t.basePos.y + Math.sin(elapsed * 1.4 + t.phase) * 0.35;
           }
@@ -1432,87 +2218,200 @@ export function BlockForceGame({
           }
         }
 
-        // Update projectiles & hits
+        // Ambient floating leaves drifting from the oak canopy (classic Minecraft ambiance)
+        if (Math.random() < 0.04 && particles.length < 150) {
+          const canopyX = (Math.random() - 0.5) * 28;
+          const canopyZ = -6 - Math.random() * 14;
+          const mat = leafMats[Math.floor(Math.random() * leafMats.length)];
+          const lMesh = new THREE.Mesh(leafFlakeGeo, mat);
+          lMesh.position.set(canopyX, 4.8 + Math.random() * 1.8, canopyZ);
+          lMesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, 0);
+          dynamicGroup.add(lMesh);
+          particles.push({
+            mesh: lMesh,
+            vel: new THREE.Vector3((Math.random() - 0.5) * 0.4, -0.65 - Math.random() * 0.35, (Math.random() - 0.5) * 0.4),
+            rotVel: new THREE.Vector3(0, (Math.random() - 0.5) * 2, 0),
+            life: 0,
+            maxLife: 5.5 + Math.random() * 2.5,
+            gravity: 0.42,
+            drag: 2.2,
+            bounce: 0,
+            baseScale: 0.85 + Math.random() * 0.4,
+            kind: 'leaf',
+            swaySeed: Math.random() * Math.PI * 2,
+          });
+        }
+
+        // Update projectiles & hits with swept segment checks (zero tunneling, zero cover pass-through)
         for (let i = projectiles.length - 1; i >= 0; i--) {
           const p = projectiles[i];
+          _tmpPrevPos.copy(p.pos);
           p.life -= dt;
           p.pos.addScaledVector(p.vel, dt);
           p.mesh.position.copy(p.pos);
 
-          let remove = p.life <= 0 || p.pos.y <= 0;
+          let remove = p.life <= 0;
 
-          // Collide with arena cover
-          if (!remove) {
-            for (const c of colliders) {
+          _tmpV1.copy(p.pos).sub(_tmpPrevPos);
+          const segLen = _tmpV1.length();
+          let solidDist = segLen;
+          let solidHit: ReturnType<typeof raycastColliders> = null;
+
+          if (segLen > 1e-4) {
+            _tmpSegDir.copy(_tmpV1).multiplyScalar(1 / segLen);
+
+            // Burst fluttering leaf particles when piercing foliage without stopping bullet
+            for (let ci = 0; ci < colliders.length; ci++) {
+              const c = colliders[ci];
+              if (c.surface !== 'leaves' || p.hitLeaves?.has(c)) continue;
               if (
-                p.pos.x >= c.minX &&
-                p.pos.x <= c.maxX &&
-                p.pos.y >= c.minY &&
-                p.pos.y <= c.maxY &&
-                p.pos.z >= c.minZ &&
-                p.pos.z <= c.maxZ
+                Math.max(_tmpPrevPos.x, p.pos.x) >= c.minX &&
+                Math.min(_tmpPrevPos.x, p.pos.x) <= c.maxX &&
+                Math.max(_tmpPrevPos.y, p.pos.y) >= c.minY &&
+                Math.min(_tmpPrevPos.y, p.pos.y) <= c.maxY &&
+                Math.max(_tmpPrevPos.z, p.pos.z) >= c.minZ &&
+                Math.min(_tmpPrevPos.z, p.pos.z) <= c.maxZ
               ) {
-                spawnParticles(p.pos, '#d9d9d9', 3, 2.5);
-                remove = true;
-                break;
+                p.hitLeaves?.add(c);
+                _tmpV2.copy(_tmpPrevPos).lerp(p.pos, 0.5);
+                spawnLeafBurst(_tmpV2);
               }
+            }
+
+            solidHit = raycastColliders(_tmpPrevPos, _tmpSegDir, segLen, false);
+            if (solidHit) {
+              solidDist = solidHit.dist;
             }
           }
 
-          if (!remove && p.fromPlayer) {
+          // Check player projectile against enemies / targets BEFORE solid cover behind them
+          if (p.fromPlayer && segLen > 1e-4) {
             if (mode === 'skirmish') {
+              let bestEnemyIdx = -1;
+              let bestT = solidDist;
+              const segXZx = p.pos.x - _tmpPrevPos.x;
+              const segXZz = p.pos.z - _tmpPrevPos.z;
+              const segXZLenSq = segXZx * segXZx + segXZz * segXZz;
+
               for (let eIdx = enemies.length - 1; eIdx >= 0; eIdx--) {
                 const e = enemies[eIdx];
-                const dx = p.pos.x - e.pos.x;
-                const dz = p.pos.z - e.pos.z;
-                if (dx * dx + dz * dz < 0.72 * 0.72 && p.pos.y >= 0 && p.pos.y <= 2.35) {
-                  e.hp -= p.damage;
-                  shotsHit += 1;
-                  hitTimer = 0.14;
-                  remove = true;
-                  if (e.hp <= 0) {
-                    kills += 1;
-                    score += e.variant === 'heavy' ? 180 : 120;
-                    killTimer = 0.25;
-                    soundEngine.playHit(true);
-                    spawnParticles(p.pos, '#ff453a', 10, 6);
-                    dynamicGroup.remove(e.rig.group);
-                    e.rig.dispose();
-                    enemies.splice(eIdx, 1);
-                  } else {
-                    soundEngine.playHit(false);
-                    spawnParticles(p.pos, '#ffd24d', 4, 3.5);
+                if (segXZLenSq <= 1e-6) {
+                  const dx = _tmpPrevPos.x - e.pos.x;
+                  const dz = _tmpPrevPos.z - e.pos.z;
+                  const minY = Math.min(_tmpPrevPos.y, p.pos.y);
+                  const maxY = Math.max(_tmpPrevPos.y, p.pos.y);
+                  if (dx * dx + dz * dz <= 0.68 * 0.68 && maxY >= e.pos.y - 0.05 && minY <= e.pos.y + 2.35) {
+                    const hitDist = Math.max(0, Math.min(segLen, (_tmpPrevPos.y - (e.pos.y + 1.15)) * Math.sign(_tmpPrevPos.y - p.pos.y || 1)));
+                    if (hitDist <= bestT) {
+                      bestT = hitDist;
+                      bestEnemyIdx = eIdx;
+                    }
                   }
-                  break;
+                  continue;
+                }
+                const u = THREE.MathUtils.clamp(
+                  ((e.pos.x - _tmpPrevPos.x) * segXZx + (e.pos.z - _tmpPrevPos.z) * segXZz) / segXZLenSq,
+                  0,
+                  1,
+                );
+                const hitDist = u * segLen;
+                if (hitDist > bestT) continue;
+                const cx = _tmpPrevPos.x + segXZx * u;
+                const cz = _tmpPrevPos.z + segXZz * u;
+                const cy = _tmpPrevPos.y + (p.pos.y - _tmpPrevPos.y) * u;
+                const dx = cx - e.pos.x;
+                const dz = cz - e.pos.z;
+                if (dx * dx + dz * dz <= 0.68 * 0.68 && cy >= e.pos.y - 0.05 && cy <= e.pos.y + 2.35) {
+                  bestT = hitDist;
+                  bestEnemyIdx = eIdx;
+                }
+              }
+
+              if (bestEnemyIdx !== -1) {
+                const e = enemies[bestEnemyIdx];
+                _tmpV2.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, bestT);
+                e.hp -= p.damage;
+                shotsHit += 1;
+                hitTimer = 0.14;
+                remove = true;
+                solidHit = null;
+                if (e.hp <= 0) {
+                  kills += 1;
+                  score += e.variant === 'heavy' ? 180 : 120;
+                  killTimer = 0.25;
+                  soundEngine.playHit(true);
+                  spawnParticles(_tmpV2, '#ff453a', 10, 6);
+                  dynamicGroup.remove(e.rig.group);
+                  e.rig.dispose();
+                  enemies.splice(bestEnemyIdx, 1);
+                } else {
+                  soundEngine.playHit(false);
+                  spawnParticles(_tmpV2, '#ffd24d', 4, 3.5);
                 }
               }
             } else {
-              for (const t of targets) {
-                if (p.pos.distanceTo(t.mesh.position) < 0.92) {
-                  shotsHit += 1;
-                  score += 50;
-                  kills += 1;
-                  hitTimer = 0.14;
-                  killTimer = 0.2;
-                  soundEngine.playHit(true);
-                  spawnParticles(t.mesh.position, '#ff594d', 8, 5);
-                  // Respawn target at shifted offset
-                  t.basePos.x = (Math.random() - 0.5) * 20;
-                  t.basePos.y = 2.0 + Math.random() * 2.2;
-                  remove = true;
-                  break;
+              let hitTarget: TargetEntity | null = null;
+              let bestT = solidDist;
+              for (let ti = 0; ti < targets.length; ti++) {
+                const t = targets[ti];
+                _tmpV2.copy(t.mesh.position).sub(_tmpPrevPos);
+                const proj = THREE.MathUtils.clamp(_tmpV2.dot(_tmpSegDir), 0, segLen);
+                if (proj > bestT) continue;
+                _tmpV3.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, proj);
+                if (_tmpV3.distanceToSquared(t.mesh.position) <= 0.92 * 0.92) {
+                  bestT = proj;
+                  hitTarget = t;
                 }
               }
+              if (hitTarget) {
+                shotsHit += 1;
+                score += 50;
+                kills += 1;
+                hitTimer = 0.14;
+                killTimer = 0.2;
+                soundEngine.playHit(true);
+                spawnParticles(hitTarget.mesh.position, '#ff594d', 8, 5);
+                hitTarget.basePos.x = (Math.random() - 0.5) * 20;
+                hitTarget.basePos.y = 2.0 + Math.random() * 2.2;
+                remove = true;
+                solidHit = null;
+              }
             }
-          } else if (!remove && !p.fromPlayer) {
-            if (p.pos.distanceTo(playerPos) < 0.95) {
+          } else if (!p.fromPlayer && segLen > 1e-4) {
+            _tmpV2.copy(playerPos).sub(_tmpPrevPos);
+            const proj = THREE.MathUtils.clamp(_tmpV2.dot(_tmpSegDir), 0, solidDist);
+            _tmpV3.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, proj);
+            if (_tmpV3.distanceToSquared(playerPos) < 0.92 * 0.92) {
               hp = Math.max(0, hp - p.damage);
               damageFlash = 0.55;
               remove = true;
+              solidHit = null;
               if (hp <= 0) {
                 finishGame(false);
               }
             }
+          }
+
+          let floorHitDist = Infinity;
+          if (!remove && p.pos.y <= 0 && _tmpV1.y < -1e-4 && _tmpPrevPos.y > 0) {
+            const tFloor = -_tmpPrevPos.y / _tmpV1.y;
+            if (tFloor >= 0 && tFloor <= 1) {
+              floorHitDist = tFloor * segLen;
+            }
+          }
+
+          if (!remove && solidHit && solidDist <= floorHitDist) {
+            spawnBlockImpact(solidHit.point, solidHit.normal, solidHit.collider.surface ?? 'stone', true);
+            remove = true;
+          } else if (!remove && p.pos.y <= 0) {
+            if (Number.isFinite(floorHitDist) && segLen > 1e-4) {
+              _tmpV2.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, floorHitDist);
+              _tmpV2.y = 0.015;
+            } else {
+              _tmpV2.set(p.pos.x, 0.015, p.pos.z);
+            }
+            spawnBlockImpact(_tmpV2, _up, 'stone', true);
+            remove = true;
           }
 
           if (remove) {
@@ -1521,7 +2420,16 @@ export function BlockForceGame({
           }
         }
 
-        // Particles update (handles billowing smoke, bouncy embers, and voxel shrapnel)
+        // Cap total particles smoothly so explosions + sustained fire never pile up on low-end devices
+        while (particles.length > 180) {
+          const oldestPt = particles.shift();
+          if (oldestPt) {
+            dynamicGroup.remove(oldestPt.mesh);
+            oldestPt.ownedMat?.dispose();
+          }
+        }
+
+        // Particles update (handles billowing smoke, fluttering leaves, bouncy embers, and voxel shrapnel)
         for (let i = particles.length - 1; i >= 0; i--) {
           const pt = particles[i];
           pt.life += dt;
@@ -1539,12 +2447,43 @@ export function BlockForceGame({
             if (pt.kind === 'smoke') pt.vel.y *= Math.exp(-0.9 * dt);
           }
           pt.vel.y -= pt.gravity * dt;
-          pt.mesh.position.addScaledVector(pt.vel, dt);
+          if (pt.kind === 'leaf') {
+            const isGrounded = pt.mesh.position.y <= 0.025;
+            if (!isGrounded) {
+              // Terminal downward fall velocity capping (~0.82 m/s) so leaves float gracefully like in Minecraft
+              if (pt.vel.y < -0.85) {
+                pt.vel.y = THREE.MathUtils.damp(pt.vel.y, -0.82, 4.5, dt);
+              }
+              // Harmonic wind sway & air turbulence
+              const flutterX = Math.sin(elapsed * 4.8 + (pt.swaySeed ?? 0)) * 0.65;
+              const flutterZ = Math.cos(elapsed * 3.6 + (pt.swaySeed ?? 0) * 1.3) * 0.55;
+              pt.mesh.position.x += (pt.vel.x + flutterX) * dt;
+              pt.mesh.position.y += pt.vel.y * dt;
+              pt.mesh.position.z += (pt.vel.z + flutterZ) * dt;
+
+              // Aerodynamic pendulum rocking (roll & pitch oscillate like a falling leaf)
+              const rockRoll = Math.sin(elapsed * 5.2 + (pt.swaySeed ?? 0)) * 0.72;
+              const rockPitch = Math.cos(elapsed * 4.2 + (pt.swaySeed ?? 0)) * 0.48;
+              pt.mesh.rotation.z = rockRoll;
+              pt.mesh.rotation.x = rockPitch;
+              pt.mesh.rotation.y += pt.rotVel.y * 0.65 * dt;
+
+              if (pt.mesh.position.y <= 0.025) {
+                pt.mesh.position.y = 0.025;
+                pt.vel.set(0, 0, 0);
+                pt.mesh.rotation.set(-Math.PI / 2, 0, pt.swaySeed ?? 0);
+              }
+            } else {
+              pt.vel.set(0, 0, 0);
+            }
+          } else {
+            pt.mesh.position.addScaledVector(pt.vel, dt);
+          }
           pt.mesh.rotation.x += pt.rotVel.x * dt;
           pt.mesh.rotation.y += pt.rotVel.y * dt;
           pt.mesh.rotation.z += pt.rotVel.z * dt;
 
-          if (pt.bounce > 0 && pt.mesh.position.y < 0.12) {
+          if (pt.bounce > 0 && pt.kind !== 'leaf' && pt.mesh.position.y < 0.12) {
             pt.mesh.position.y = 0.12;
             pt.vel.y = Math.abs(pt.vel.y) * pt.bounce;
             pt.vel.x *= 0.72;
@@ -1554,14 +2493,32 @@ export function BlockForceGame({
           if (pt.kind === 'smoke') {
             // Puff expands as it billows upward, then shrinks gently while fading
             const swell = tNorm < 0.25 ? 0.65 + (tNorm / 0.25) * 0.9 : 1.55 + (tNorm - 0.25) * 0.55;
-            pt.mesh.scale.setScalar(pt.baseScale * swell);
+            const shrink = pt.ownedMat ? 1 : Math.max(0.01, 1 - Math.max(0, tNorm - 0.45) / 0.55);
+            pt.mesh.scale.setScalar(pt.baseScale * swell * shrink);
             if (pt.ownedMat) {
               pt.ownedMat.opacity = Math.max(0, 0.88 * (1 - tNorm * tNorm));
             }
+          } else if (pt.kind === 'leaf') {
+            const remain = 1 - tNorm;
+            const sc = remain < 0.2 ? Math.max(0.01, (remain / 0.2) * pt.baseScale) : pt.baseScale;
+            pt.mesh.scale.setScalar(sc);
           } else {
             const sc = Math.max(0.01, pt.baseScale * (1 - tNorm));
             pt.mesh.scale.setScalar(sc);
           }
+        }
+
+        // Fade bullet hole decals cleanly via scale at end of lifetime (zero material allocations)
+        for (let i = bulletHoles.length - 1; i >= 0; i--) {
+          const bh = bulletHoles[i];
+          bh.life += dt;
+          if (bh.life >= bh.maxLife) {
+            dynamicGroup.remove(bh.mesh);
+            bulletHoles.splice(i, 1);
+            continue;
+          }
+          const remain = 1 - bh.life / bh.maxLife;
+          bh.mesh.scale.setScalar(remain < 0.12 ? Math.max(0.01, remain / 0.12) : 1);
         }
 
         // Expanding blast core, shockwave ring, and fading ground scorch decals
@@ -1587,31 +2544,100 @@ export function BlockForceGame({
       }
 
       env.update(elapsed, camera, false);
+
+      // Two-pass render: Pass 1 world (layer 0), then clearDepth + Pass 2 viewmodel weapon (layer 1)
+      // Guarantees 0% block penetration and maximum depth precision on layered gun textures
+      const savedNear = camera.near;
+      const savedFar = camera.far;
+      renderer.clear(true, true, true);
+      camera.layers.set(0);
       renderer.render(scene, camera);
 
+      renderer.clearDepth();
+      camera.layers.set(1);
+      camera.near = 0.035;
+      camera.far = 4.5;
+      camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+
+      camera.near = savedNear;
+      camera.far = savedFar;
+      camera.updateProjectionMatrix();
+      camera.layers.set(0);
+
+      // Update crosshair & damage vignette directly via DOM refs every frame (silky 60fps, ZERO React lag)
+      const isAimingNow = adsBlend > 0.25;
+      const cw = crosshairWrapRef.current;
+      if (cw) {
+        cw.style.display = pausedRef.current || gameOver || isAimingNow ? 'none' : 'flex';
+      }
+      const ci = crosshairInnerRef.current;
+      if (ci) {
+        ci.style.transform = killTimer > 0 ? 'scale(1.25)' : hitTimer > 0 ? 'scale(1.1)' : 'scale(1)';
+      }
+      const tickColor =
+        killTimer > 0
+          ? '#ff3b30'
+          : hitTimer > 0
+            ? '#ffd24d'
+            : enemyAimedNow
+              ? '#ff3b30'
+              : '#ffffff';
+      const gap = crosshairSpreadNow;
+      if (crosshairLeftRef.current) {
+        crosshairLeftRef.current.style.backgroundColor = tickColor;
+        crosshairLeftRef.current.style.transform = `translate(-${gap + 10}px, -50%)`;
+      }
+      if (crosshairRightRef.current) {
+        crosshairRightRef.current.style.backgroundColor = tickColor;
+        crosshairRightRef.current.style.transform = `translate(${gap}px, -50%)`;
+      }
+      if (crosshairTopRef.current) {
+        crosshairTopRef.current.style.backgroundColor = tickColor;
+        crosshairTopRef.current.style.transform = `translate(-50%, -${gap + 10}px)`;
+      }
+      if (crosshairBottomRef.current) {
+        crosshairBottomRef.current.style.backgroundColor = tickColor;
+        crosshairBottomRef.current.style.transform = `translate(-50%, ${gap}px)`;
+      }
+      if (damageVignetteRef.current) {
+        damageVignetteRef.current.style.boxShadow =
+          damageFlash > 0.01 ? `inset 0 0 110px rgba(220, 38, 38, ${damageFlash * 0.85})` : 'none';
+      }
+
+      // Only push React HUD updates when numeric/text HUD values actually change (~10Hz max)
       hudTimer += dt;
-      if (hudTimer >= 0.08) {
+      if (hudTimer >= 0.1) {
         hudTimer = 0;
         const w = getCurrentWeapon();
-        setHud({
-          hp,
-          maxHp: 100,
-          ammo,
-          magSize: w.magSize,
-          reloading,
-          kitCharges,
-          score,
-          kills,
-          wave,
-          enemiesLeft: enemies.length,
-          timeLeft: Math.ceil(timeLeft),
-          fps: fpsDisplay,
-          hitFlash: hitTimer > 0,
-          killFlash: killTimer > 0,
-          damageFlash,
-          paused: pausedRef.current,
-          banner: bannerTimer > 0 ? banner : '',
-        });
+        const activeBanner = bannerTimer > 0 ? banner : '';
+        const tLeft = Math.ceil(timeLeft);
+        const key = `${hp}|${ammo}|${reloading}|${kitCharges}|${score}|${kills}|${wave}|${enemies.length}|${tLeft}|${fpsDisplay}|${pausedRef.current}|${activeBanner}`;
+        if (key !== lastHudKey) {
+          lastHudKey = key;
+          setHud({
+            hp,
+            maxHp: 100,
+            ammo,
+            magSize: w.magSize,
+            reloading,
+            kitCharges,
+            score,
+            kills,
+            wave,
+            enemiesLeft: enemies.length,
+            timeLeft: tLeft,
+            fps: fpsDisplay,
+            hitFlash: false,
+            killFlash: false,
+            damageFlash: 0,
+            paused: pausedRef.current,
+            banner: activeBanner,
+            aiming: isAimingNow,
+            enemyAimed: enemyAimedNow,
+            crosshairSpread: crosshairSpreadNow,
+          });
+        }
       }
 
       scheduleNextFrame(renderer, isSoftwareGl, tick, (id, t) => {
@@ -1643,6 +2669,7 @@ export function BlockForceGame({
       window.removeEventListener('pointerup', onPointerUpLook);
       window.removeEventListener('pointercancel', onPointerUpLook);
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.exitPointerLock?.();
       rigDisposed = true;
       soundEngine.stopAk47Foley();
@@ -1652,13 +2679,30 @@ export function BlockForceGame({
         ak47Rig = null;
       }
       fpsSkinTex.dispose();
-      muzzleFlashGeo.dispose();
+      leafTex0.dispose();
+      leafTex1.dispose();
+      leafTex2.dispose();
+      leafMats.forEach((m) => m.dispose());
+      muzzleFlashPlaneGeo.dispose();
+      muzzleCoreGeo.dispose();
       muzzleFlashMat.dispose();
+      muzzleCoreMat.dispose();
       clearDynamicEntities();
-      projGeo.dispose();
-      playerProjMat.dispose();
-      enemyProjMat.dispose();
+      bulletTipGeo.dispose();
+      bulletBodyGeo.dispose();
+      bulletStreakGeo.dispose();
+      bulletCopperMat.dispose();
+      bulletBrassMat.dispose();
+      playerStreakMat.dispose();
+      enemyBulletMat.dispose();
+      enemyStreakMat.dispose();
+      bulletHoleTex.dispose();
+      bulletHoleGeo.dispose();
+      sharedBulletHoleMat.dispose();
+      gunSmokeMats.forEach((m) => m.dispose());
+      impactDustMat.dispose();
       particleGeo.dispose();
+      leafFlakeGeo.dispose();
       smokeCubeGeo.dispose();
       debrisGeo.dispose();
       blastCoreGeo.dispose();
@@ -1749,75 +2793,63 @@ export function BlockForceGame({
       {/* Live 3D First-Person Arena */}
       <div ref={mountRef} className="absolute inset-0 h-full w-full" />
 
-      {/* Damage red vignette */}
-      {hud.damageFlash > 0 && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            boxShadow: `inset 0 0 110px rgba(220, 38, 38, ${hud.damageFlash * 0.85})`,
-          }}
-        />
-      )}
+      {/* Damage red vignette (updated via ref for zero-re-render performance) */}
+      <div
+        ref={damageVignetteRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+      />
 
-      {/* Center Crosshair */}
-      {!hud.paused && !result && (
-        <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center">
-          <div
-            className={`relative h-6 w-6 transition-transform duration-75 ${
-              hud.killFlash ? 'scale-125' : hud.hitFlash ? 'scale-110' : 'scale-100'
-            }`}
-          >
-            <span
-              className={`absolute top-1/2 left-0 h-[2px] w-2 -translate-y-1/2 ${
-                hud.killFlash ? 'bg-[#ff423d]' : hud.hitFlash ? 'bg-[#ffd24d]' : 'bg-white'
-              } shadow-[0_1px_0_#000]`}
-            />
-            <span
-              className={`absolute top-1/2 right-0 h-[2px] w-2 -translate-y-1/2 ${
-                hud.killFlash ? 'bg-[#ff423d]' : hud.hitFlash ? 'bg-[#ffd24d]' : 'bg-white'
-              } shadow-[0_1px_0_#000]`}
-            />
-            <span
-              className={`absolute top-0 left-1/2 h-2 w-[2px] -translate-x-1/2 ${
-                hud.killFlash ? 'bg-[#ff423d]' : hud.hitFlash ? 'bg-[#ffd24d]' : 'bg-white'
-              } shadow-[0_1px_0_#000]`}
-            />
-            <span
-              className={`absolute bottom-0 left-1/2 h-2 w-[2px] -translate-x-1/2 ${
-                hud.killFlash ? 'bg-[#ff423d]' : hud.hitFlash ? 'bg-[#ffd24d]' : 'bg-white'
-              } shadow-[0_1px_0_#000]`}
-            />
-          </div>
+      {/* Center Crosshair (hidden while scoping ADS; no center dot; turns red when aimed at an enemy; updated via refs for silky 60fps) */}
+      <div
+        ref={crosshairWrapRef}
+        className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center"
+        style={{ display: !hud.paused && !result ? 'flex' : 'none' }}
+      >
+        <div ref={crosshairInnerRef} className="relative h-12 w-12">
+          <span
+            ref={crosshairLeftRef}
+            className="absolute top-1/2 left-1/2 h-[2px] w-2.5 bg-white shadow-[0_1px_0_#000]"
+            style={{ transform: 'translate(-16px, -50%)' }}
+          />
+          <span
+            ref={crosshairRightRef}
+            className="absolute top-1/2 left-1/2 h-[2px] w-2.5 bg-white shadow-[0_1px_0_#000]"
+            style={{ transform: 'translate(6px, -50%)' }}
+          />
+          <span
+            ref={crosshairTopRef}
+            className="absolute top-1/2 left-1/2 h-2.5 w-[2px] bg-white shadow-[0_1px_0_#000]"
+            style={{ transform: 'translate(-50%, -16px)' }}
+          />
+          <span
+            ref={crosshairBottomRef}
+            className="absolute top-1/2 left-1/2 h-2.5 w-[2px] bg-white shadow-[0_1px_0_#000]"
+            style={{ transform: 'translate(-50%, 6px)' }}
+          />
         </div>
-      )}
+      </div>
 
-      {/* Top-left HUD — Edge-docked slanted Ore UI counters (Pause button only on Android/tablet; Esc on Windows) */}
+      {/* Top-left HUD — Edge-docked slanted Ore UI Pause button & match counters (all platforms) */}
       <div className="pointer-events-none fixed top-0 left-0 z-20 flex items-stretch">
-        {isTouchHud && (
-          <button
-            type="button"
-            onClick={() => {
-              pausedRef.current = !pausedRef.current;
-              document.exitPointerLock?.();
-              setHud((prev) => ({ ...prev, paused: pausedRef.current }));
-              soundEngine.playClick();
-            }}
-            aria-label="Pause"
-            className="ore-dock-btn ore-dock-stone ore-skew-left pointer-events-auto -ml-5 flex min-h-[44px] cursor-pointer items-center border-t-0 pl-8 pr-4 sm:min-h-[48px]"
-          >
-            <span className="ore-unskew-left flex items-center gap-1.5">
-              <Pause className="h-4 w-4" />
-              <span className="font-mc-ten text-xs uppercase sm:text-sm">Pause</span>
-            </span>
-          </button>
-        )}
-
-        <div
-          className={`ore-dock-panel ore-skew-left flex min-h-[44px] items-center border-t-0 sm:min-h-[48px] ${
-            isTouchHud ? '-ml-[3px] px-4 sm:px-5' : '-ml-5 pl-8 pr-5'
-          }`}
+        <button
+          type="button"
+          onClick={() => {
+            pausedRef.current = !pausedRef.current;
+            document.exitPointerLock?.();
+            setHud((prev) => ({ ...prev, paused: pausedRef.current }));
+            soundEngine.playClick();
+          }}
+          aria-label="Pause"
+          className="ore-dock-btn ore-dock-stone ore-skew-left pointer-events-auto -ml-5 flex min-h-[44px] cursor-pointer items-center border-t-0 pl-8 pr-4 sm:min-h-[48px]"
         >
+          <span className="ore-unskew-left flex items-center gap-1.5">
+            <Pause className="h-4 w-4" />
+            <span className="font-mc-ten text-xs uppercase sm:text-sm">Pause</span>
+          </span>
+        </button>
+
+        <div className="ore-dock-panel ore-skew-left -ml-[3px] flex min-h-[44px] items-center border-t-0 px-4 sm:min-h-[48px] sm:px-5">
           <div className="ore-unskew-left flex items-center gap-3 text-xs sm:text-sm">
             {mode === 'skirmish' ? (
               <>
@@ -1974,13 +3006,41 @@ export function BlockForceGame({
         </div>
       )}
 
-      {/* Wave/Mode Banner */}
+      {/* Wave/Mode Warning Banner (shown across Windows, Android, and tablet) */}
       {hud.banner && !hud.paused && !result && (
-        <div className="pointer-events-none fixed inset-x-0 top-16 z-20 flex justify-center">
-          <div className="ore-panel px-5 py-2">
-            <span className="font-mc-ten text-lg tracking-widest text-[#ffd24d] uppercase sm:text-2xl">
+        <div className="pointer-events-none fixed inset-x-0 top-14 z-20 flex justify-center px-4 sm:top-16">
+          <div className="ore-warning px-5 py-2 shadow-[0_6px_0_rgba(0,0,0,0.45)]">
+            <span className="font-mc-ten text-base tracking-widest text-[#ffd24d] uppercase [text-shadow:0_2px_0_#141516] sm:text-2xl">
               {hud.banner}
             </span>
+          </div>
+        </div>
+      )}
+
+      {/* Windows / Desktop Action Keybind HUD strip (mirrors all touch action controls cleanly on desktop) */}
+      {!isTouchHud && !hud.paused && !result && (
+        <div className="pointer-events-none fixed bottom-0 left-0 z-20">
+          <div className="ore-dock-panel ore-skew-left -ml-5 flex min-h-[42px] items-center border-b-0 border-l-0 pl-8 pr-5">
+            <div className="ore-unskew-left flex flex-wrap items-center gap-2.5 text-[10px] text-[#cfd4dc] sm:gap-3 sm:text-[11px]">
+              <span className="font-mc-ten">
+                <span className="text-[#ffd24d]">[LMB]</span> Fire
+              </span>
+              <span className="font-mc-ten">
+                <span className="text-[#ffd24d]">[RMB]</span> Scope
+              </span>
+              <span className="font-mc-ten">
+                <span className="text-[#ffd24d]">[R]</span> Reload
+              </span>
+              <span className="font-mc-ten">
+                <span className="text-[#ffd24d]">[F]</span> Inspect
+              </span>
+              <span className="font-mc-ten">
+                <span className="text-[#ffd24d]">[B]</span> Kit
+              </span>
+              <span className="font-mc-ten">
+                <span className="text-[#ffd24d]">[Space]</span> Jump
+              </span>
+            </div>
           </div>
         </div>
       )}
@@ -2019,7 +3079,9 @@ export function BlockForceGame({
                 type="button"
                 onPointerDown={() => {
                   soundEngine.unlock();
-                  inputRef.current.wantInspect = true;
+                  if (!inputRef.current.firing) {
+                    inputRef.current.wantInspect = true;
+                  }
                 }}
                 style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
                 aria-label="Inspect weapon"
@@ -2159,6 +3221,11 @@ export function BlockForceGame({
                   pausedRef.current = false;
                   setHud((prev) => ({ ...prev, paused: false }));
                   soundEngine.playClick();
+                  if (window.matchMedia('(pointer: fine)').matches) {
+                    try {
+                      mountRef.current?.querySelector('canvas')?.requestPointerLock?.();
+                    } catch {}
+                  }
                 }}
                 className="ore-btn-green font-mc-ten flex min-h-[46px] cursor-pointer items-center justify-center gap-2 text-base uppercase"
               >
