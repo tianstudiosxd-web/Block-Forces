@@ -91,7 +91,7 @@ async function hashLocalPassword(
 ): Promise<{ saltHex: string; hashHex: string }> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) {
-    throw new Error('Browser tidak mendukung enkripsi lokal pada alamat non-HTTPS ini.');
+    throw new Error('This browser does not support local encryption on this non-HTTPS address.');
   }
   const saltBytes = saltHex
     ? hexToBytes(saltHex)
@@ -149,18 +149,18 @@ function validateLocalCredentials(
 ): { cleaned: string; lower: string } {
   const cleaned = username.replace(/\s+/g, ' ').trim();
   if (cleaned.length < 3 || cleaned.length > 18) {
-    throw new Error('Username harus 3 sampai 18 karakter.');
+    throw new Error('Username must be 3 to 18 characters.');
   }
   if (!/^[a-zA-Z0-9 _.-]+$/.test(cleaned)) {
     throw new Error(
-      'Username hanya boleh berisi huruf, angka, spasi, titik, strip, atau garis bawah.',
+      'Username can only contain letters, numbers, spaces, dots, hyphens, or underscores.',
     );
   }
   if (password.length < 6) {
-    throw new Error('Password minimal 6 karakter.');
+    throw new Error('Password must be at least 6 characters.');
   }
   if (password.length > 72) {
-    throw new Error('Password maksimal 72 karakter.');
+    throw new Error('Password must be 72 characters or fewer.');
   }
   return { cleaned, lower: cleaned.toLowerCase() };
 }
@@ -172,7 +172,7 @@ async function registerLocalAccount(
   const { cleaned, lower } = validateLocalCredentials(username, password);
   const store = readLocalAccounts();
   if (store[lower]) {
-    throw new Error('Username sudah dipakai. Silakan pilih username lain atau pindah ke tab Masuk.');
+    throw new Error('Username is already taken. Choose another username or switch to Sign In.');
   }
   const existingIds = new Set(Object.values(store).map((rec) => rec.idNumber));
   let idNumber = generatePlayerId();
@@ -217,17 +217,17 @@ async function loginLocalAccount(
 ): Promise<PlayerAccount> {
   const lower = username.replace(/\s+/g, ' ').trim().toLowerCase();
   if (!lower || !password) {
-    throw new Error('Masukkan username dan password.');
+    throw new Error('Enter your username and password.');
   }
   const store = readLocalAccounts();
   const record = store[lower];
   if (!record) {
-    throw new Error('Username atau password salah.');
+    throw new Error('Invalid username or password.');
   }
   const { hashHex } = await hashLocalPassword(password, record.saltHex);
   const match = timingSafeEqualBytes(hexToBytes(hashHex), hexToBytes(record.hashHex));
   if (!match) {
-    throw new Error('Username atau password salah.');
+    throw new Error('Invalid username or password.');
   }
   usingLocalFallback = true;
   inMemorySessionToken = null;
@@ -324,7 +324,7 @@ export async function registerGameAccount(
   }
 
   if (!res.ok) {
-    throw new Error(await readErrorMessage(res, 'Gagal membuat akun. Silakan coba lagi.'));
+    throw new Error(await readErrorMessage(res, 'Failed to create account. Please try again.'));
   }
 
   const data = (await res.json()) as {
@@ -364,7 +364,7 @@ export async function loginGameAccount(
   }
 
   if (!res.ok) {
-    throw new Error(await readErrorMessage(res, 'Username atau password salah.'));
+    throw new Error(await readErrorMessage(res, 'Invalid username or password.'));
   }
 
   const data = (await res.json()) as {

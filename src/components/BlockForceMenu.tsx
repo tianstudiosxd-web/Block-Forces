@@ -118,6 +118,8 @@ interface BlockForceMenuProps {
   onReplayIntro: () => void;
   onResetAccount: () => void;
   wsConnected: boolean;
+  wsOffline: boolean;
+  onReconnect: () => void;
   team: TeamLobbyState | null;
   friends: PublicPlayerSummary[];
   incomingRequests: FriendRequestItem[];
@@ -128,7 +130,9 @@ interface BlockForceMenuProps {
   onSendFriendRequest: (target: PublicPlayerSummary) => void;
   onRespondRequest: (req: FriendRequestItem, accept: boolean) => void;
   onRemoveFriend: (friendIdNumber: string) => void;
-  onJoinTeamCode: (code: string) => void;
+  onJoinTeamCode: (code: string) => boolean;
+  onKickMember: (targetIdNumber: string) => void;
+  onRegenerateTeamCode: () => void;
   onInviteFriend: (friendIdNumber: string) => void;
   onLeaveTeam: () => void;
 }
@@ -147,6 +151,8 @@ export function BlockForceMenu({
   onReplayIntro,
   onResetAccount,
   wsConnected,
+  wsOffline,
+  onReconnect,
   team,
   friends,
   incomingRequests,
@@ -158,6 +164,8 @@ export function BlockForceMenu({
   onRespondRequest,
   onRemoveFriend,
   onJoinTeamCode,
+  onKickMember,
+  onRegenerateTeamCode,
   onInviteFriend,
   onLeaveTeam,
 }: BlockForceMenuProps) {
@@ -642,6 +650,8 @@ export function BlockForceMenu({
         onToggleOpen={() => setFriendsOpen((prev) => !prev)}
         account={account}
         wsConnected={wsConnected}
+        wsOffline={wsOffline}
+        onReconnect={onReconnect}
         team={team}
         friends={friends}
         incomingRequests={incomingRequests}
@@ -653,6 +663,8 @@ export function BlockForceMenu({
         onRespondRequest={onRespondRequest}
         onRemoveFriend={onRemoveFriend}
         onJoinTeamCode={onJoinTeamCode}
+        onKickMember={onKickMember}
+        onRegenerateTeamCode={onRegenerateTeamCode}
         onInviteFriend={onInviteFriend}
         onLeaveTeam={onLeaveTeam}
         onStartDuel={() => onLaunchMode('duel')}

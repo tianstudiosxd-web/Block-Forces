@@ -223,7 +223,7 @@ export function TouchHudEditor({
     <div
       className="fixed inset-0 z-[70] touch-none overflow-hidden bg-[#18212b]/90 select-none"
       role="dialog"
-      aria-label="Atur Layout HUD"
+      aria-label="Edit HUD Layout"
     >
       {/* Subtle safe-area grid guide */}
       <div
@@ -283,10 +283,10 @@ export function TouchHudEditor({
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="font-mc-ten truncate text-xs tracking-wider text-[#ffd24d] uppercase">
-                Atur HUD · {TOUCH_HUD_BASE_SIZES[selectedId].label}
+                Edit HUD · {TOUCH_HUD_BASE_SIZES[selectedId].label}
               </div>
               <div className="font-mc-ten text-[10px] text-[#b9c0c7]">
-                Geser tombol & atur ukuran
+                Drag controls &amp; resize
               </div>
             </div>
             <div className="flex items-center gap-1.5">
@@ -306,21 +306,21 @@ export function TouchHudEditor({
                 }}
                 className="ore-btn-stone font-mc-ten min-h-[34px] cursor-pointer px-2.5 text-[11px] uppercase"
               >
-                Batal
+                Cancel
               </button>
               <button
                 type="button"
                 onClick={handleSave}
                 className="ore-btn-green font-mc-ten min-h-[34px] cursor-pointer px-3 text-[11px] uppercase"
               >
-                Simpan
+                Save
               </button>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
             <span className="font-mc-ten shrink-0 text-[11px] text-[#cfd4dc] uppercase">
-              Ukuran
+              Size
             </span>
             <input
               type="range"

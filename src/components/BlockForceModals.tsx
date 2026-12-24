@@ -120,12 +120,12 @@ export function ModeSelectModal({
       id: 'duel',
       title: 'Duel 1v1',
       subtitle: duelTooManyPlayers
-        ? 'Hanya Untuk 2 Pemain'
+        ? '2 Players Max'
         : teammateCount === 1
-          ? 'Mabar 1v1 Duel Ready'
+          ? '1v1 Friend Duel Ready'
           : 'Live 1v1 PvP Arena',
       detail: duelTooManyPlayers
-        ? `Lobi tim saat ini berisi ${teammateCount + 1} pemain. Mode Duel 1v1 hanya bisa dimulai jika maksimal 2 pemain di lobi.`
+        ? `Your lobby currently has ${teammateCount + 1} players. 1v1 Duel can only start with at most 2 players in the lobby.`
         : teammateCount === 1
           ? 'Challenge your lobby friend in a real-time 1v1 Best-of-5 gunfight inside the bastion.'
           : 'Enter live 1v1 matchmaking or invite 1 friend via Team Code to duel head-to-head.',
@@ -133,7 +133,7 @@ export function ModeSelectModal({
       icon: <Swords className="h-6 w-6" />,
       primary: !duelTooManyPlayers,
       disabled: duelTooManyPlayers,
-      cta: duelTooManyPlayers ? 'Maks 2 Pemain' : 'Play',
+      cta: duelTooManyPlayers ? 'Max 2 Players' : 'Play',
     },
     {
       id: 'skirmish',
@@ -797,7 +797,7 @@ export function SettingsModal({
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mc-ten text-xs text-white sm:text-sm">
-                  Pengaturan HUD (Posisi & Ukuran)
+                  HUD Layout (Position &amp; Size)
                 </span>
                 <button
                   type="button"
@@ -808,7 +808,7 @@ export function SettingsModal({
                   className="ore-btn-green font-mc-ten flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3.5 py-1.5 text-xs uppercase"
                 >
                   <SlidersHorizontal className="h-4 w-4" />
-                  Atur HUD
+                  Edit HUD
                 </button>
               </div>
             </>
@@ -868,7 +868,7 @@ export function SettingsModal({
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-mc-ten text-xs text-white sm:text-sm">Fullscreen Screen</span>
+            <span className="font-mc-ten text-xs text-white sm:text-sm">Fullscreen</span>
             <button
               type="button"
               onClick={toggleFullscreen}
@@ -917,7 +917,7 @@ export function SettingsModal({
               }}
               className="ore-btn-stone font-mc-ten min-h-[42px] cursor-pointer px-3 py-2 text-xs uppercase text-[#ffb4a2]"
             >
-              Keluar Akun
+              Log Out
             </button>
           ) : (
             <button
@@ -928,7 +928,7 @@ export function SettingsModal({
               }}
               className="font-mc-ten min-h-[42px] cursor-pointer border-[3px] border-[#1e1e1f] bg-[#a82828] px-3 py-2 text-xs uppercase text-white shadow-[inset_0_3px_0_#d94b4b,inset_0_-4px_0_#6b1717]"
             >
-              Yakin Keluar
+              Confirm Log Out
             </button>
           )}
         </div>

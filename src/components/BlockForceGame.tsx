@@ -248,7 +248,7 @@ export function BlockForceGame({
     paused: false,
     banner:
       mode === 'duel'
-        ? `Duel Ronde ${duelRoom?.round ?? 1}`
+        ? `Duel Round ${duelRoom?.round ?? 1}`
         : mode === 'skirmish'
           ? 'Wave 1'
           : 'Target Range',
@@ -749,7 +749,7 @@ export function BlockForceGame({
     let damageFlash = 0;
     let banner =
       mode === 'duel'
-        ? `Duel Ronde ${duelRoom?.round ?? 1}`
+        ? `Duel Round ${duelRoom?.round ?? 1}`
         : mode === 'skirmish'
           ? 'Wave 1'
           : 'Target Range';
@@ -1538,7 +1538,7 @@ export function BlockForceGame({
         });
       }
       ak47Rig?.playAction(`animation.${weaponAnimPrefix}.draw`);
-      banner = `Duel Ronde ${roundNum}`;
+      banner = `Duel Round ${roundNum}`;
       bannerTimer = 2.0;
     };
 
@@ -1747,7 +1747,7 @@ export function BlockForceGame({
                     6.5,
                   );
                 }
-                banner = iWonRound ? 'Ronde Menang!' : 'Ronde Kalah!';
+                banner = iWonRound ? 'Round Won!' : 'Round Lost!';
                 bannerTimer = 2.4;
               } else if (msgType === 'duel:match_end') {
                 const iWonMatch = snap.matchWinnerId === account.idNumber;
@@ -3984,7 +3984,7 @@ export function BlockForceGame({
         <div className="pointer-events-none fixed inset-x-0 top-1.5 z-20 flex justify-center px-4">
           <div className="ore-panel flex items-center gap-3 px-3.5 py-1.5 shadow-[0_4px_0_rgba(0,0,0,0.45)] sm:px-5">
             <div className="text-right">
-              <div className="font-mc-ten text-[9px] text-[#8fe06a] uppercase">Kamu</div>
+              <div className="font-mc-ten text-[9px] text-[#8fe06a] uppercase">You</div>
               <div className="font-mc-ten text-base leading-none text-white tabular-nums sm:text-lg">
                 {hud.duelMyWins}
               </div>
@@ -4009,7 +4009,7 @@ export function BlockForceGame({
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
           <div className="ore-panel px-6 py-4 text-center shadow-[0_8px_0_rgba(0,0,0,0.5)]">
             <div className="font-mc-ten text-xs tracking-widest text-[#ffd24d] uppercase">
-              Ronde {hud.duelRound} Bersiap
+              Round {hud.duelRound} Ready
             </div>
             <div className="font-mc-ten mt-1 text-5xl text-white tabular-nums [text-shadow:0_4px_0_#141516] sm:text-6xl">
               {hud.duelCountdown}
@@ -4492,7 +4492,7 @@ export function BlockForceGame({
                 }}
                 className="ore-btn-stone font-mc-ten min-h-[44px] cursor-pointer text-sm uppercase"
               >
-                {mode === 'duel' ? 'Keluar Duel' : 'Main Menu'}
+                {mode === 'duel' ? 'Leave Duel' : 'Main Menu'}
               </button>
             </div>
           </div>

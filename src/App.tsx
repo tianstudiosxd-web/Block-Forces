@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Swords, X } from 'lucide-react';
+import { Check, Copy, RefreshCw, Swords, X } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BlockForceIntro } from './components/BlockForceIntro';
 import { BlockForceLogin } from './components/BlockForceLogin';
@@ -47,6 +47,11 @@ export default function App() {
 
   // Realtime WebSocket multiplayer & social state (zero Firebase)
   const [wsConnected, setWsConnected] = useState(false);
+  const [wsOffline, setWsOffline] = useState(false);
+  const [serverStats, setServerStats] = useState<{ onlineCount: number; duelQueueCount: number }>({
+    onlineCount: 0,
+    duelQueueCount: 0,
+  });
   const [team, setTeam] = useState<TeamLobbyState | null>(null);
   const [friends, setFriends] = useState<PublicPlayerSummary[]>([]);
   const [incomingRequests, setIncomingRequests] = useState<FriendRequestItem[]>([]);
@@ -58,6 +63,7 @@ export default function App() {
   // Duel 1v1 state
   const [duelRoom, setDuelRoom] = useState<DuelRoomSnapshot | null>(null);
   const [duelSearching, setDuelSearching] = useState(false);
+  const [copiedDuelCode, setCopiedDuelCode] = useState(false);
 
   const seenPopupIdsRef = useRef<Set<string>>(new Set());
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,15 +134,27 @@ export default function App() {
 
     const unsub = multiplayerClient.subscribe((type, payload) => {
       if (type === 'ws:status') {
-        const s = payload as { connected?: boolean };
+        const s = payload as { connected?: boolean; offline?: boolean };
         setWsConnected(Boolean(s.connected));
+        setWsOffline(Boolean(s.offline));
+        if (!s.connected && s.offline) {
+          setDuelSearching(false);
+        }
+        return;
+      }
+      if (type === 'server:stats') {
+        const s = payload as { onlineCount?: number; duelQueueCount?: number };
+        setServerStats({
+          onlineCount: Number(s.onlineCount) || 0,
+          duelQueueCount: Number(s.duelQueueCount) || 0,
+        });
         return;
       }
       if (type === 'auth:required') {
         const s = payload as { message?: string };
         setLoginMode('login');
         setLoginNotice(
-          s.message || 'Silakan masuk ulang dengan username & password akunmu.',
+          s.message || 'Please sign in again with your username and password.',
         );
         setScreen('login');
         return;
@@ -177,8 +195,15 @@ export default function App() {
         return;
       }
       if (type === 'duel:queued') {
-        const s = payload as { waiting?: boolean };
+        const s = payload as { waiting?: boolean; onlineCount?: number; duelQueueCount?: number };
         setDuelSearching(Boolean(s.waiting));
+        if (typeof s.onlineCount === 'number' || typeof s.duelQueueCount === 'number') {
+          setServerStats((prev) => ({
+            onlineCount: typeof s.onlineCount === 'number' ? s.onlineCount : prev.onlineCount,
+            duelQueueCount:
+              typeof s.duelQueueCount === 'number' ? s.duelQueueCount : prev.duelQueueCount,
+          }));
+        }
         return;
       }
       if (type === 'duel:matched') {
@@ -225,7 +250,7 @@ export default function App() {
       setAccount(created);
       multiplayerClient.connect(created, getSessionToken());
       setScreen('menu');
-      showNotice(`Akun ${created.name} berhasil dibuat! Siap mabar & Duel 1v1.`);
+      showNotice(`Account ${created.name} created! Ready for Squad Play & 1v1 Duels.`);
     },
     [showNotice],
   );
@@ -237,7 +262,7 @@ export default function App() {
       setAccount(loggedIn);
       multiplayerClient.connect(loggedIn, getSessionToken());
       setScreen('menu');
-      showNotice(`Selamat datang kembali, ${loggedIn.name}!`);
+      showNotice(`Welcome back, ${loggedIn.name}!`);
     },
     [showNotice],
   );
@@ -357,7 +382,7 @@ export default function App() {
     (req: FriendRequestItem, accept: boolean) => {
       multiplayerClient.respondFriendRequest(req.id, accept);
       setIncomingRequests((prev) => prev.filter((r) => r.id !== req.id));
-      showNotice(accept ? `${req.fromName} ditambahkan ke daftar teman.` : 'Permintaan ditolak.');
+      showNotice(accept ? `${req.fromName} was added to your friends list.` : 'Friend request declined.');
     },
     [showNotice],
   );
@@ -366,13 +391,39 @@ export default function App() {
     multiplayerClient.removeFriend(friendIdNumber);
   }, []);
 
-  const handleJoinTeamCode = useCallback((code: string) => {
-    multiplayerClient.joinTeamCode(code);
+  const handleReconnect = useCallback(() => {
+    multiplayerClient.reconnectNow();
+    showNotice('Reconnecting to multiplayer server...');
+  }, [showNotice]);
+
+  const handleJoinTeamCode = useCallback(
+    (code: string): boolean => {
+      const ok = multiplayerClient.joinTeamCode(code);
+      if (!ok) {
+        multiplayerClient.reconnectNow();
+        showNotice('Not connected to multiplayer server yet. Reconnecting...');
+      }
+      return ok;
+    },
+    [showNotice],
+  );
+
+  const handleKickMember = useCallback((targetIdNumber: string) => {
+    multiplayerClient.kickMember(targetIdNumber);
   }, []);
 
-  const handleInviteFriend = useCallback((friendIdNumber: string) => {
-    multiplayerClient.inviteFriendToLobby(friendIdNumber);
+  const handleRegenerateTeamCode = useCallback(() => {
+    multiplayerClient.regenerateTeamCode();
   }, []);
+
+  const handleInviteFriend = useCallback(
+    (friendIdNumber: string) => {
+      if (!multiplayerClient.inviteFriendToLobby(friendIdNumber)) {
+        showNotice('Multiplayer server is not connected yet.');
+      }
+    },
+    [showNotice],
+  );
 
   const handleLeaveTeam = useCallback(() => {
     multiplayerClient.leaveTeam();
@@ -405,9 +456,17 @@ export default function App() {
   const handleLaunchMode = useCallback(
     (mode: GameModeId) => {
       if (mode === 'duel') {
+        if (!multiplayerClient.connected) {
+          multiplayerClient.reconnectNow();
+          showNotice(
+            '1v1 Duel requires a live multiplayer server connection. Reconnecting...',
+          );
+          setDuelSearching(true);
+          return;
+        }
         const members = teamRef.current?.members ?? [];
         if (members.length > 2) {
-          showNotice('Mode Duel 1v1 hanya untuk 2 pemain. Kurangi anggota tim menjadi 2 orang.');
+          showNotice('1v1 Duel is for 2 players only. Reduce your team to 2 players.');
           return;
         }
         const teammates = members.filter(
@@ -480,6 +539,8 @@ export default function App() {
             onReplayIntro={() => setScreen('intro')}
             onResetAccount={handleResetAccount}
             wsConnected={wsConnected}
+            wsOffline={wsOffline}
+            onReconnect={handleReconnect}
             team={team}
             friends={friends}
             incomingRequests={incomingRequests}
@@ -491,6 +552,8 @@ export default function App() {
             onRespondRequest={handleRespondRequest}
             onRemoveFriend={handleRemoveFriend}
             onJoinTeamCode={handleJoinTeamCode}
+            onKickMember={handleKickMember}
+            onRegenerateTeamCode={handleRegenerateTeamCode}
             onInviteFriend={handleInviteFriend}
             onLeaveTeam={handleLeaveTeam}
           />
@@ -498,21 +561,73 @@ export default function App() {
           {/* Duel 1v1 Quick-Match Staging Overlay */}
           {duelSearching && (
             <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/68 p-4">
-              <div className="ore-panel w-full max-w-[380px] p-5 text-center text-white">
+              <div className="ore-panel w-full max-w-[390px] p-5 text-center text-white">
                 <div className="ore-frame mx-auto flex h-12 w-12 items-center justify-center bg-[#b33827]">
                   <Swords className="h-6 w-6 text-white" />
                 </div>
                 <h2 className="font-mc-ten mt-3 text-xl tracking-wider uppercase [text-shadow:0_2px_0_#141516]">
-                  Mencari Lawan Duel 1v1
+                  {wsConnected ? 'Finding 1v1 Duel Opponent' : 'Connecting to Server...'}
                 </h2>
-                <p className="font-mc-ten mt-1.5 text-xs leading-relaxed text-[#cfd4dc]">
-                  Menunggu pemain lain masuk antrean, atau ajak teman bergabung menggunakan Kode Tim:
-                </p>
-                <div className="ore-inset mt-3 px-3 py-2">
-                  <span className="font-mc-ten text-lg tracking-[0.14em] text-[#ffd24d] tabular-nums">
-                    {team?.teamCode ?? 'BF-...'}
-                  </span>
-                </div>
+                {wsConnected ? (
+                  <>
+                    <p className="font-mc-ten mt-1.5 text-xs leading-relaxed text-[#cfd4dc]">
+                      Online:{' '}
+                      <span className="text-[#8fe06a] tabular-nums">
+                        {Math.max(1, serverStats.onlineCount)}
+                      </span>{' '}
+                      · Duel Queue:{' '}
+                      <span className="text-[#ffd24d] tabular-nums">
+                        {Math.max(1, serverStats.duelQueueCount)}
+                      </span>
+                    </p>
+                    <p className="font-mc-ten mt-1 text-[11px] leading-relaxed text-[#9ea4ab]">
+                      Waiting for another player to queue for Duel, or share your Team Code with 1 friend to match instantly:
+                    </p>
+                    <div className="ore-inset mt-3 flex items-center justify-between gap-2 px-3 py-2">
+                      <span className="font-mc-ten text-lg tracking-[0.14em] text-[#ffd24d] tabular-nums">
+                        {team?.teamCode ?? 'BF-...'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClick();
+                          if (team?.teamCode) {
+                            void navigator.clipboard?.writeText(team.teamCode).catch(() => {});
+                            setCopiedDuelCode(true);
+                            setTimeout(() => setCopiedDuelCode(false), 1600);
+                          }
+                        }}
+                        className="ore-btn-stone font-mc-ten flex cursor-pointer items-center gap-1 px-2.5 py-1 text-[10px] uppercase"
+                      >
+                        {copiedDuelCode ? (
+                          <Check className="h-3 w-3 text-[#8fe06a]" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>{copiedDuelCode ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="ore-warning mt-3 p-2.5">
+                    <p className="font-mc-ten text-[11px] leading-snug text-[#ffe39c]">
+                      {wsOffline
+                        ? 'Multiplayer server is unreachable on this deployment. Make sure the game is running with the Node server (server.ts) for Squad Play & 1v1 Duels.'
+                        : 'Connecting to multiplayer server...'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        handleReconnect();
+                      }}
+                      className="ore-btn-stone font-mc-ten mt-2 inline-flex cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[10px] uppercase"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>Reconnect</span>
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -522,7 +637,7 @@ export default function App() {
                   className="ore-btn-stone font-mc-ten mt-4 flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 text-xs tracking-wider uppercase"
                 >
                   <X className="h-4 w-4" />
-                  <span>Batal</span>
+                  <span>Cancel</span>
                 </button>
               </div>
             </div>

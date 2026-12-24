@@ -5,10 +5,12 @@ import {
   ChevronRight,
   Copy,
   LogOut,
+  RefreshCw,
   Search,
   Send,
   Swords,
   Trash2,
+  UserMinus,
   UserPlus,
   Users,
   X,
@@ -29,6 +31,8 @@ interface FriendsDrawerProps {
   onToggleOpen: () => void;
   account: PlayerAccount;
   wsConnected: boolean;
+  wsOffline: boolean;
+  onReconnect: () => void;
   team: TeamLobbyState | null;
   friends: PublicPlayerSummary[];
   incomingRequests: FriendRequestItem[];
@@ -39,7 +43,9 @@ interface FriendsDrawerProps {
   onSendFriendRequest: (target: PublicPlayerSummary) => void;
   onRespondRequest: (req: FriendRequestItem, accept: boolean) => void;
   onRemoveFriend: (friendIdNumber: string) => void;
-  onJoinTeamCode: (code: string) => void;
+  onJoinTeamCode: (code: string) => boolean;
+  onKickMember: (targetIdNumber: string) => void;
+  onRegenerateTeamCode: () => void;
   onInviteFriend: (friendIdNumber: string) => void;
   onLeaveTeam: () => void;
   onStartDuel: () => void;
@@ -50,6 +56,8 @@ export function FriendsDrawer({
   onToggleOpen,
   account,
   wsConnected,
+  wsOffline,
+  onReconnect,
   team,
   friends,
   incomingRequests,
@@ -61,6 +69,8 @@ export function FriendsDrawer({
   onRespondRequest,
   onRemoveFriend,
   onJoinTeamCode,
+  onKickMember,
+  onRegenerateTeamCode,
   onInviteFriend,
   onLeaveTeam,
   onStartDuel,
@@ -96,10 +106,13 @@ export function FriendsDrawer({
 
   const handleSubmitTeamCode = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!teamCodeInput.trim()) return;
+    const cleaned = teamCodeInput.trim();
+    if (!cleaned) return;
     soundEngine.playClick();
-    onJoinTeamCode(teamCodeInput.trim());
-    setTeamCodeInput('');
+    const sent = onJoinTeamCode(cleaned);
+    if (sent) {
+      setTeamCodeInput('');
+    }
   };
 
   return (
@@ -143,7 +156,7 @@ export function FriendsDrawer({
             )}
           </span>
           <span className="font-mc-ten text-[9px] leading-none tracking-wider uppercase [writing-mode:vertical-rl] sm:text-[10px]">
-            Teman
+            Friends
           </span>
           {open ? (
             <ChevronRight className="h-3.5 w-3.5" />
@@ -155,7 +168,7 @@ export function FriendsDrawer({
 
       {/* Collapsible Right-Side Friends Drawer */}
       <aside
-        aria-label="Menu Pertemanan"
+        aria-label="Friends Menu"
         className={`fixed top-10 right-0 bottom-14 z-30 flex w-[min(86vw,340px)] flex-col transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:top-12 sm:bottom-16 ${
           open ? 'translate-x-0' : 'pointer-events-none translate-x-full'
         }`}
@@ -167,15 +180,40 @@ export function FriendsDrawer({
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 shrink-0 text-[#63c241]" />
                 <h2 className="font-mc-ten truncate text-sm tracking-wider uppercase sm:text-base">
-                  Pertemanan
+                  Friends
                 </h2>
               </div>
               <div className="font-mc-ten mt-0.5 flex items-center gap-1.5 text-[10px] text-[#cfd4dc]">
-                <span className={wsConnected ? 'text-[#8fe06a]' : 'text-[#ffd24d]'}>
-                  {wsConnected ? 'Live Server' : 'Connecting...'}
+                <span
+                  className={
+                    wsConnected
+                      ? 'text-[#8fe06a]'
+                      : wsOffline
+                        ? 'text-[#ffb4a2]'
+                        : 'text-[#ffd24d]'
+                  }
+                >
+                  {wsConnected
+                    ? 'Live Server'
+                    : wsOffline
+                      ? 'Server Offline'
+                      : 'Connecting...'}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums">Tim {members.length}/4</span>
+                <span className="tabular-nums">Team {members.length}/4</span>
+                {!wsConnected && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      onReconnect();
+                    }}
+                    className="font-mc-ten ml-1 inline-flex cursor-pointer items-center gap-0.5 text-[#ffd24d] underline"
+                  >
+                    <RefreshCw className="h-2.5 w-2.5" />
+                    <span>Retry</span>
+                  </button>
+                )}
               </div>
             </div>
             <button
@@ -218,7 +256,7 @@ export function FriendsDrawer({
 
             <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-[#1e1e1f] pt-1.5">
               <div className="font-mc-ten text-[10px] text-[#cfd4dc]">
-                Kode Tim:{' '}
+                Team Code:{' '}
                 <span className="text-[#ffd24d] tabular-nums">{myTeamCode}</span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -250,7 +288,7 @@ export function FriendsDrawer({
                 tab === 'friends' ? 'ore-btn-green' : 'ore-btn-stone'
               }`}
             >
-              Teman ({friends.length})
+              Friends ({friends.length})
             </button>
             <button
               type="button"
@@ -274,7 +312,7 @@ export function FriendsDrawer({
                 tab === 'team' ? 'ore-btn-green' : 'ore-btn-stone'
               }`}
             >
-              Kode Tim
+              Team Code
             </button>
           </div>
 
@@ -294,7 +332,7 @@ export function FriendsDrawer({
                 {incomingRequests.length > 0 && (
                   <div className="space-y-1.5">
                     <div className="font-mc-ten text-[10px] tracking-wider text-[#ffd24d] uppercase">
-                      Permintaan Masuk ({incomingRequests.length})
+                      Incoming Requests ({incomingRequests.length})
                     </div>
                     {incomingRequests.map((req) => (
                       <div key={req.id} className="ore-inset p-2">
@@ -341,7 +379,7 @@ export function FriendsDrawer({
                 <div>
                   <div className="mb-1.5 flex items-center justify-between">
                     <span className="font-mc-ten text-[10px] tracking-wider text-[#cfd4dc] uppercase">
-                      Di Lobi Ini ({members.length}/4)
+                      In This Lobby ({members.length}/4)
                     </span>
                     {teammateCount > 0 && !isHost && (
                       <button
@@ -353,7 +391,7 @@ export function FriendsDrawer({
                         className="ore-btn-stone font-mc-ten flex cursor-pointer items-center gap-1 px-2 py-0.5 text-[10px] uppercase"
                       >
                         <LogOut className="h-3 w-3" />
-                        <span>Keluar</span>
+                        <span>Leave</span>
                       </button>
                     )}
                   </div>
@@ -396,6 +434,20 @@ export function FriendsDrawer({
                               </div>
                             </div>
                           </div>
+                          {isHost && m.idNumber !== account.idNumber && (
+                            <button
+                              type="button"
+                              aria-label={`Kick ${m.name}`}
+                              title="Remove from lobby"
+                              onClick={() => {
+                                soundEngine.playClick();
+                                onKickMember(m.idNumber);
+                              }}
+                              className="ore-btn-stone flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center text-[#ffb4a2]"
+                            >
+                              <UserMinus className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       );
                     })}
@@ -403,7 +455,7 @@ export function FriendsDrawer({
                 </div>
 
                 {/* Quick Party Duel Launch (strictly 1v1 / 2 players only) */}
-                {teammateCount === 1 && isHost && (
+                {teammateCount === 1 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -413,7 +465,7 @@ export function FriendsDrawer({
                     className="ore-btn-green font-mc-ten flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-2 px-3 py-2 text-xs tracking-wider uppercase"
                   >
                     <Swords className="h-4 w-4" />
-                    <span>Mulai Mode Duel 1v1</span>
+                    <span>Start 1v1 Duel</span>
                   </button>
                 )}
 
@@ -421,10 +473,10 @@ export function FriendsDrawer({
                   <div className="ore-warning space-y-1.5 p-2.5 text-center">
                     <div className="font-mc-ten flex items-center justify-center gap-1.5 text-[11px] tracking-wider text-[#ffe39c] uppercase">
                       <Swords className="h-3.5 w-3.5 shrink-0" />
-                      <span>Duel 1v1 Khusus 2 Pemain</span>
+                      <span>1v1 Duel Is For 2 Players</span>
                     </div>
                     <p className="font-mc-ten text-[10px] leading-snug text-[#cfd4dc]">
-                      Lobi saat ini berisi {members.length} pemain. Sisakan 2 orang untuk mulai Duel 1v1.
+                      Your lobby currently has {members.length} players. Keep only 2 players to start a 1v1 Duel.
                     </p>
                   </div>
                 )}
@@ -432,12 +484,12 @@ export function FriendsDrawer({
                 {/* Friends List */}
                 <div>
                   <div className="font-mc-ten mb-1.5 text-[10px] tracking-wider text-[#cfd4dc] uppercase">
-                    Daftar Teman
+                    Friends List
                   </div>
                   {friends.length === 0 ? (
                     <div className="ore-inset p-3 text-center">
                       <p className="font-mc-ten text-[11px] leading-relaxed text-[#9ea4ab]">
-                        Belum ada teman. Buka tab Add Friend untuk cari ID atau Nama player.
+                        No friends yet. Open the Add Friend tab to search by player ID or name.
                       </p>
                     </div>
                   ) : (
@@ -484,10 +536,10 @@ export function FriendsDrawer({
                                       soundEngine.playClick();
                                       onInviteFriend(f.idNumber);
                                     }}
-                                    title="Undang ke Lobi"
+                                    title="Invite to Lobby"
                                     className="ore-btn-green font-mc-ten cursor-pointer px-2 py-1 text-[10px] uppercase"
                                   >
-                                    Undang
+                                    Invite
                                   </button>
                                   <button
                                     type="button"
@@ -495,16 +547,16 @@ export function FriendsDrawer({
                                       soundEngine.playClick();
                                       onJoinTeamCode(f.teamCode);
                                     }}
-                                    title="Gabung ke Lobi Teman"
+                                    title="Join Friend's Lobby"
                                     className="ore-btn-stone font-mc-ten cursor-pointer px-2 py-1 text-[10px] uppercase"
                                   >
-                                    Gabung
+                                    Join
                                   </button>
                                 </>
                               )}
                               <button
                                 type="button"
-                                aria-label="Hapus teman"
+                                aria-label="Remove friend"
                                 onClick={() => {
                                   soundEngine.playClick();
                                   onRemoveFriend(f.idNumber);
@@ -530,13 +582,13 @@ export function FriendsDrawer({
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Cari ID atau Nama..."
+                    placeholder="Search ID or Name..."
                     maxLength={20}
                     className="ore-inset font-mc-ten min-w-0 flex-1 px-2.5 py-2 text-xs text-white placeholder-[#7f848c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
                   />
                   <button
                     type="submit"
-                    aria-label="Cari Player"
+                    aria-label="Search Player"
                     className="ore-btn-green flex w-10 shrink-0 cursor-pointer items-center justify-center"
                   >
                     <Search className="h-4 w-4" />
@@ -546,7 +598,7 @@ export function FriendsDrawer({
                 {searchResults.length === 0 ? (
                   <div className="ore-inset p-3 text-center">
                     <p className="font-mc-ten text-[11px] leading-relaxed text-[#9ea4ab]">
-                      Masukkan 8-digit ID atau nama player yang sedang online/terdaftar untuk mengirim permintaan pertemanan.
+                      Enter an 8-digit player ID or name to send a friend request.
                     </p>
                   </div>
                 ) : (
@@ -577,11 +629,11 @@ export function FriendsDrawer({
                           </div>
                           {alreadyFriend ? (
                             <span className="font-mc-ten shrink-0 px-2 text-[10px] text-[#8fe06a] uppercase">
-                              Teman
+                              Friend
                             </span>
                           ) : sent ? (
                             <span className="font-mc-ten shrink-0 px-2 text-[10px] text-[#ffd24d] uppercase">
-                              Terkirim
+                              Sent
                             </span>
                           ) : (
                             <button
@@ -608,26 +660,43 @@ export function FriendsDrawer({
               <div className="space-y-3">
                 <div className="ore-inset p-3 text-center">
                   <div className="font-mc-ten text-[10px] tracking-wider text-[#9ea4ab] uppercase">
-                    Kode Tim Lobi Kamu
+                    Your Team Code
                   </div>
                   <div className="font-mc-ten mt-1 text-2xl tracking-[0.14em] text-[#ffd24d] tabular-nums">
                     {myTeamCode}
                   </div>
                   <p className="font-mc-ten mt-1 text-[10px] leading-relaxed text-[#cfd4dc]">
-                    Bagikan kode ini ke teman agar mereka masuk ke gudang bunker lobi kamu.
+                    Share this code with friends so they can join your bunker lobby.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => void copyText('bigteam', myTeamCode)}
-                    className="ore-btn-stone font-mc-ten mt-2.5 inline-flex cursor-pointer items-center gap-1.5 px-3 py-1.5 text-xs uppercase"
-                  >
-                    {copiedKey === 'bigteam' ? (
-                      <Check className="h-3.5 w-3.5 text-[#8fe06a]" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
+                  <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!wsConnected}
+                      onClick={() => void copyText('bigteam', myTeamCode)}
+                      className="ore-btn-stone font-mc-ten inline-flex cursor-pointer items-center gap-1.5 px-3 py-1.5 text-xs uppercase disabled:opacity-50"
+                    >
+                      {copiedKey === 'bigteam' ? (
+                        <Check className="h-3.5 w-3.5 text-[#8fe06a]" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copiedKey === 'bigteam' ? 'Copied!' : 'Copy Code'}</span>
+                    </button>
+                    {isHost && (
+                      <button
+                        type="button"
+                        disabled={!wsConnected}
+                        onClick={() => {
+                          soundEngine.playClick();
+                          onRegenerateTeamCode();
+                        }}
+                        className="ore-btn-stone font-mc-ten inline-flex cursor-pointer items-center gap-1.5 px-3 py-1.5 text-xs uppercase disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>New Code</span>
+                      </button>
                     )}
-                    <span>{copiedKey === 'bigteam' ? 'Tersalin!' : 'Salin Kode Tim'}</span>
-                  </button>
+                  </div>
                 </div>
 
                 <form onSubmit={handleSubmitTeamCode} className="ore-inset space-y-2 p-3">
@@ -635,7 +704,7 @@ export function FriendsDrawer({
                     htmlFor="bf-team-code-input"
                     className="font-mc-ten block text-xs text-white uppercase"
                   >
-                    Gabung Pakai Kode Tim
+                    Join With Team Code
                   </label>
                   <div className="flex items-stretch gap-1.5">
                     <input
@@ -643,7 +712,7 @@ export function FriendsDrawer({
                       type="text"
                       value={teamCodeInput}
                       onChange={(e) => setTeamCodeInput(e.target.value.toUpperCase())}
-                      placeholder="Contoh: BF-7K2M"
+                      placeholder="BF-7K2M or 7K2M"
                       maxLength={12}
                       className="ore-inset font-mc-ten min-w-0 flex-1 px-2.5 py-2 text-xs tracking-wider text-white uppercase placeholder-[#7f848c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
                     />
@@ -655,6 +724,13 @@ export function FriendsDrawer({
                       <span>Join</span>
                     </button>
                   </div>
+                  {!wsConnected && (
+                    <p className="font-mc-ten text-[10px] leading-snug text-[#ffb4a2]">
+                      {wsOffline
+                        ? 'Multiplayer server is unreachable on this deployment.'
+                        : 'Connecting to multiplayer server...'}
+                    </p>
+                  )}
                 </form>
 
                 {teammateCount > 0 && (
@@ -667,7 +743,7 @@ export function FriendsDrawer({
                     className="ore-btn-stone font-mc-ten flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 px-3 py-2 text-xs uppercase"
                   >
                     <LogOut className="h-4 w-4" />
-                    <span>Keluar Dari Lobi Tim</span>
+                    <span>Leave Team Lobby</span>
                   </button>
                 )}
               </div>

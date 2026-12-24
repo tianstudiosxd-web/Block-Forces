@@ -139,6 +139,24 @@ const teams = new Map<string, TeamRoom>();
 const duelRooms = new Map<string, DuelRoom>();
 const playerDuelRoom = new Map<string, string>();
 const duelQueue: string[] = [];
+const disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+const TEAM_DISCONNECT_GRACE_MS = 6000;
+
+function normalizeTeamCode(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (cleaned.startsWith('BF') && cleaned.length === 6) {
+    return `BF-${cleaned.slice(2)}`;
+  }
+  if (cleaned.length === 4) {
+    return `BF-${cleaned}`;
+  }
+  if (cleaned.length >= 4 && cleaned.length <= 10) {
+    return cleaned.startsWith('BF') ? `BF-${cleaned.slice(2)}` : cleaned;
+  }
+  return '';
+}
 
 function sanitizeName(raw: unknown): string {
   if (typeof raw !== 'string') return 'Operator';
@@ -148,27 +166,27 @@ function sanitizeName(raw: unknown): string {
 
 function validateUsername(raw: unknown): { ok: true; username: string; lower: string } | { ok: false; error: string } {
   if (typeof raw !== 'string') {
-    return { ok: false, error: 'Username wajib diisi.' };
+    return { ok: false, error: 'Username is required.' };
   }
   const cleaned = raw.replace(/\s+/g, ' ').trim();
   if (cleaned.length < 3 || cleaned.length > 18) {
-    return { ok: false, error: 'Username harus 3 sampai 18 karakter.' };
+    return { ok: false, error: 'Username must be 3 to 18 characters.' };
   }
   if (!/^[a-zA-Z0-9 _.-]+$/.test(cleaned)) {
-    return { ok: false, error: 'Username hanya boleh berisi huruf, angka, spasi, titik, strip, atau garis bawah.' };
+    return { ok: false, error: 'Username can only contain letters, numbers, spaces, dots, hyphens, or underscores.' };
   }
   return { ok: true, username: cleaned, lower: cleaned.toLowerCase() };
 }
 
 function validatePassword(raw: unknown): { ok: true; password: string } | { ok: false; error: string } {
   if (typeof raw !== 'string') {
-    return { ok: false, error: 'Password wajib diisi.' };
+    return { ok: false, error: 'Password is required.' };
   }
   if (raw.length < 6) {
-    return { ok: false, error: 'Password minimal 6 karakter.' };
+    return { ok: false, error: 'Password must be at least 6 characters.' };
   }
   if (raw.length > 72) {
-    return { ok: false, error: 'Password maksimal 72 karakter.' };
+    return { ok: false, error: 'Password must be 72 characters or fewer.' };
   }
   return { ok: true, password: raw };
 }
@@ -527,13 +545,56 @@ function sendToPlayer(idNumber: string, type: string, payload: unknown) {
   }
 }
 
+function pruneDuelQueue() {
+  const seen = new Set<string>();
+  for (let i = duelQueue.length - 1; i >= 0; i--) {
+    const id = duelQueue[i];
+    if (!isOnline(id) || playerDuelRoom.has(id) || seen.has(id)) {
+      duelQueue.splice(i, 1);
+    } else {
+      seen.add(id);
+    }
+  }
+}
+
+function broadcastServerStats() {
+  pruneDuelQueue();
+  const payload = {
+    onlineCount: socketsById.size,
+    duelQueueCount: duelQueue.length,
+  };
+  const serialized = JSON.stringify({ type: 'server:stats', payload });
+  for (const set of socketsById.values()) {
+    for (const ws of set) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(serialized);
+      }
+    }
+  }
+}
+
 function ensurePlayerTeam(idNumber: string): TeamRoom {
   const p = players.get(idNumber);
   if (p && p.teamCode && teams.has(p.teamCode)) {
     const existing = teams.get(p.teamCode)!;
     if (existing.memberIds.includes(idNumber)) return existing;
+    // If saved room still has space and no conflict, rejoin cleanly; else mint a fresh code
+    if (existing.memberIds.length < 4 && existing.memberIds.every((mid) => isOnline(mid))) {
+      const freshCode = generateTeamCode();
+      const room: TeamRoom = {
+        teamCode: freshCode,
+        hostIdNumber: idNumber,
+        memberIds: [idNumber],
+      };
+      teams.set(freshCode, room);
+      p.teamCode = freshCode;
+      return room;
+    }
   }
-  const code = p?.teamCode && !teams.has(p.teamCode) ? p.teamCode : generateTeamCode();
+  const code =
+    p?.teamCode && !teams.has(p.teamCode) && normalizeTeamCode(p.teamCode) === p.teamCode
+      ? p.teamCode
+      : generateTeamCode();
   const room: TeamRoom = {
     teamCode: code,
     hostIdNumber: idNumber,
@@ -810,7 +871,7 @@ async function startServer() {
   app.post('/api/auth/register', async (req, res) => {
     const ip = req.ip || 'unknown';
     if (!checkAuthRateLimit(ip)) {
-      res.status(429).json({ error: 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.' });
+      res.status(429).json({ error: 'Too many attempts. Please wait a moment and try again.' });
       return;
     }
 
@@ -827,7 +888,7 @@ async function startServer() {
     }
     if (accountsByUsername.has(userCheck.lower)) {
       res.status(409).json({
-        error: 'Username sudah dipakai. Silakan pilih username lain atau pindah ke tab Masuk.',
+        error: 'Username is already taken. Choose another username or switch to Sign In.',
       });
       return;
     }
@@ -891,21 +952,21 @@ async function startServer() {
       });
     } catch (err) {
       console.error('Register error:', err);
-      res.status(500).json({ error: 'Gagal membuat akun di server. Silakan coba lagi.' });
+      res.status(500).json({ error: 'Failed to create account on server. Please try again.' });
     }
   });
 
   app.post('/api/auth/login', async (req, res) => {
     const ip = req.ip || 'unknown';
     if (!checkAuthRateLimit(ip)) {
-      res.status(429).json({ error: 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.' });
+      res.status(429).json({ error: 'Too many attempts. Please wait a moment and try again.' });
       return;
     }
 
     const rawUser = typeof req.body?.username === 'string' ? req.body.username.replace(/\s+/g, ' ').trim().toLowerCase() : '';
     const rawPass = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!rawUser || !rawPass) {
-      res.status(400).json({ error: 'Masukkan username dan password.' });
+      res.status(400).json({ error: 'Enter your username and password.' });
       return;
     }
 
@@ -913,13 +974,13 @@ async function startServer() {
       const account = accountsByUsername.get(rawUser);
       if (!account) {
         await scryptAsync(rawPass.slice(0, 72), DUMMY_SALT);
-        res.status(401).json({ error: 'Username atau password salah.' });
+        res.status(401).json({ error: 'Invalid username or password.' });
         return;
       }
 
       const valid = await verifyPassword(rawPass, account.passwordSalt, account.passwordHash);
       if (!valid) {
-        res.status(401).json({ error: 'Username atau password salah.' });
+        res.status(401).json({ error: 'Invalid username or password.' });
         return;
       }
 
@@ -932,14 +993,14 @@ async function startServer() {
       });
     } catch (err) {
       console.error('Login error:', err);
-      res.status(500).json({ error: 'Gagal masuk ke akun di server. Silakan coba lagi.' });
+      res.status(500).json({ error: 'Failed to sign in on server. Please try again.' });
     }
   });
 
   app.get('/api/auth/me', (req, res) => {
     const authCtx = getAuthenticatedAccount(req);
     if (!authCtx) {
-      res.status(401).json({ error: 'Sesi tidak aktif.' });
+      res.status(401).json({ error: 'Session is not active.' });
       return;
     }
     res.json({
@@ -951,7 +1012,7 @@ async function startServer() {
 
   app.post('/api/auth/logout', (req, res) => {
     if (!isSameOriginAllowed(req)) {
-      res.status(403).json({ error: 'Permintaan lintas domain ditolak.' });
+      res.status(403).json({ error: 'Cross-origin request rejected.' });
       return;
     }
     const token = resolveSessionToken(req);
@@ -965,12 +1026,12 @@ async function startServer() {
 
   app.put('/api/account/sync', (req, res) => {
     if (!isSameOriginAllowed(req)) {
-      res.status(403).json({ error: 'Permintaan lintas domain ditolak.' });
+      res.status(403).json({ error: 'Cross-origin request rejected.' });
       return;
     }
     const authCtx = getAuthenticatedAccount(req);
     if (!authCtx) {
-      res.status(401).json({ error: 'Sesi tidak aktif.' });
+      res.status(401).json({ error: 'Session is not active.' });
       return;
     }
 
@@ -1060,7 +1121,7 @@ async function startServer() {
           const authCtx = getAuthenticatedAccount(req, payload.sessionToken);
           if (!authCtx || authCtx.account.idNumber !== idNumber) {
             sendJson(ws, 'auth:required', {
-              message: 'Silakan masuk ulang dengan username & password untuk terhubung ke server mabar.',
+              message: 'Please sign in again with your username and password to connect to multiplayer.',
             });
             return;
           }
@@ -1092,11 +1153,18 @@ async function startServer() {
         if (!socketsById.has(idNumber)) socketsById.set(idNumber, new Set());
         socketsById.get(idNumber)!.add(ws);
 
+        const pendingDisconnect = disconnectTimers.get(idNumber);
+        if (pendingDisconnect) {
+          clearTimeout(pendingDisconnect);
+          disconnectTimers.delete(idNumber);
+        }
+
         const team = ensurePlayerTeam(idNumber);
         schedulePersistSocial();
         broadcastTeam(team);
         sendFriendsSnapshot(idNumber);
         notifyFriendsPresence(idNumber);
+        broadcastServerStats();
         return;
       }
 
@@ -1146,12 +1214,12 @@ async function startServer() {
         const targetId = sanitizeId(payload.toIdNumber);
         const target = players.get(targetId);
         if (!target || targetId === myId) {
-          sendJson(ws, 'social:notice', { message: 'Player tidak ditemukan.' });
+          sendJson(ws, 'social:notice', { message: 'Player not found.' });
           return;
         }
         const myFriends = friendsMap.get(myId);
         if (myFriends?.has(targetId)) {
-          sendJson(ws, 'social:notice', { message: `${target.name} sudah ada di daftar teman.` });
+          sendJson(ws, 'social:notice', { message: `${target.name} is already on your friends list.` });
           return;
         }
 
@@ -1165,7 +1233,7 @@ async function startServer() {
           schedulePersistSocial();
           sendFriendsSnapshot(myId);
           sendFriendsSnapshot(targetId);
-          sendJson(ws, 'social:notice', { message: `${target.name} kini menjadi temanmu.` });
+          sendJson(ws, 'social:notice', { message: `${target.name} is now your friend.` });
           return;
         }
 
@@ -1186,7 +1254,7 @@ async function startServer() {
         sendFriendsSnapshot(myId);
         sendFriendsSnapshot(targetId);
         sendToPlayer(targetId, 'social:friend_request_popup', reqItem);
-        sendJson(ws, 'social:notice', { message: `Permintaan teman terkirim ke ${target.name}.` });
+        sendJson(ws, 'social:notice', { message: `Friend request sent to ${target.name}.` });
         return;
       }
 
@@ -1222,22 +1290,41 @@ async function startServer() {
       }
 
       if (type === 'team:join_code') {
-        const rawCode = typeof payload.teamCode === 'string' ? payload.teamCode : '';
-        let normalized = rawCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-        if (normalized.length === 4 && !normalized.startsWith('BF-')) {
-          normalized = `BF-${normalized}`;
+        const normalized = normalizeTeamCode(payload.teamCode);
+        if (!normalized) {
+          sendJson(ws, 'social:notice', {
+            message: 'Invalid team code format. Example: BF-7K2M or 7K2M.',
+          });
+          return;
         }
         const targetRoom = teams.get(normalized);
         if (!targetRoom) {
-          sendJson(ws, 'social:notice', { message: 'Kode tim tidak ditemukan atau sudah bubar.' });
+          sendJson(ws, 'social:notice', {
+            message: `Team code ${normalized} was not found or the host is offline.`,
+          });
           return;
         }
+        // Clean out any offline ghost members before checking room capacity
+        targetRoom.memberIds = targetRoom.memberIds.filter(
+          (mid) => isOnline(mid) || disconnectTimers.has(mid),
+        );
+        if (targetRoom.memberIds.length === 0) {
+          teams.delete(normalized);
+          sendJson(ws, 'social:notice', {
+            message: `Team code ${normalized} is no longer active.`,
+          });
+          return;
+        }
+        if (!targetRoom.memberIds.includes(targetRoom.hostIdNumber)) {
+          targetRoom.hostIdNumber = targetRoom.memberIds[0];
+        }
         if (targetRoom.memberIds.includes(myId)) {
-          sendJson(ws, 'social:notice', { message: 'Kamu sudah berada di lobi tim ini.' });
+          broadcastTeam(targetRoom);
+          sendJson(ws, 'social:notice', { message: `You are already in team lobby ${targetRoom.teamCode}.` });
           return;
         }
         if (targetRoom.memberIds.length >= 4) {
-          sendJson(ws, 'social:notice', { message: 'Lobi tim sudah penuh (maks 4 pemain).' });
+          sendJson(ws, 'social:notice', { message: 'Team lobby is full (max 4 players).' });
           return;
         }
 
@@ -1246,7 +1333,50 @@ async function startServer() {
         targetRoom.memberIds.push(myId);
         schedulePersistSocial();
         broadcastTeam(targetRoom);
-        sendJson(ws, 'social:notice', { message: `Berhasil bergabung ke tim ${targetRoom.teamCode}.` });
+        sendJson(ws, 'social:notice', { message: `Joined team ${targetRoom.teamCode}.` });
+        return;
+      }
+
+      if (type === 'team:kick') {
+        const targetId = sanitizeId(payload.targetIdNumber);
+        const team = ensurePlayerTeam(myId);
+        if (team.hostIdNumber !== myId) {
+          sendJson(ws, 'social:notice', { message: 'Only the lobby host can remove members.' });
+          return;
+        }
+        if (!targetId || targetId === myId || !team.memberIds.includes(targetId)) {
+          return;
+        }
+        const targetPlayer = players.get(targetId);
+        leaveCurrentTeam(targetId, isOnline(targetId));
+        sendToPlayer(targetId, 'social:notice', {
+          message: `You were removed from the team lobby by ${me.name}.`,
+        });
+        sendJson(ws, 'social:notice', {
+          message: `${targetPlayer?.name ?? 'Player'} was removed from the lobby.`,
+        });
+        schedulePersistSocial();
+        return;
+      }
+
+      if (type === 'team:regenerate_code') {
+        const team = ensurePlayerTeam(myId);
+        if (team.hostIdNumber !== myId && team.memberIds.length > 1) {
+          sendJson(ws, 'social:notice', { message: 'Only the lobby host can regenerate the team code.' });
+          return;
+        }
+        const oldCode = team.teamCode;
+        const newCode = generateTeamCode();
+        teams.delete(oldCode);
+        team.teamCode = newCode;
+        teams.set(newCode, team);
+        for (const mid of team.memberIds) {
+          const mp = players.get(mid);
+          if (mp) mp.teamCode = newCode;
+        }
+        schedulePersistSocial();
+        broadcastTeam(team);
+        sendJson(ws, 'social:notice', { message: `New team code generated: ${newCode}` });
         return;
       }
 
@@ -1254,12 +1384,12 @@ async function startServer() {
         const targetId = sanitizeId(payload.toIdNumber);
         const target = players.get(targetId);
         if (!target || !isOnline(targetId)) {
-          sendJson(ws, 'social:notice', { message: 'Teman sedang offline.' });
+          sendJson(ws, 'social:notice', { message: 'Friend is currently offline.' });
           return;
         }
         const team = ensurePlayerTeam(myId);
         if (team.memberIds.length >= 4) {
-          sendJson(ws, 'social:notice', { message: 'Lobi tim sudah penuh (maks 4 pemain).' });
+          sendJson(ws, 'social:notice', { message: 'Team lobby is full (max 4 players).' });
           return;
         }
         sendToPlayer(targetId, 'team:invite_popup', {
@@ -1270,7 +1400,7 @@ async function startServer() {
           teamCode: team.teamCode,
           createdAt: Date.now(),
         });
-        sendJson(ws, 'social:notice', { message: `Undangan lobi dikirim ke ${target.name}.` });
+        sendJson(ws, 'social:notice', { message: `Lobby invite sent to ${target.name}.` });
         return;
       }
 
@@ -1282,63 +1412,97 @@ async function startServer() {
 
       if (type === 'duel:start_party') {
         const team = ensurePlayerTeam(myId);
-        if (team.hostIdNumber !== myId) {
-          sendJson(ws, 'social:notice', { message: 'Hanya host lobi yang bisa memulai Duel.' });
-          return;
-        }
-        if (team.memberIds.length > 2) {
+        const activeMembers = team.memberIds.filter((id) => isOnline(id));
+        if (activeMembers.length > 2) {
           sendJson(ws, 'social:notice', {
-            message: 'Mode Duel 1v1 hanya untuk 2 pemain. Kurangi anggota tim menjadi 2 orang.',
+            message: '1v1 Duel is for 2 players only. Reduce your team to 2 players.',
           });
           return;
         }
-        const opponentId = team.memberIds.find((id) => id !== myId && isOnline(id));
+        const opponentId = activeMembers.find((id) => id !== myId);
         if (!opponentId) {
           sendJson(ws, 'social:notice', {
-            message: 'Belum ada teman online di lobi. Masuk antrean Duel cepat...',
+            message: 'No online friend in lobby yet. Entering 1v1 Duel queue...',
           });
           if (!duelQueue.includes(myId)) duelQueue.push(myId);
-          sendJson(ws, 'duel:queued', { waiting: true });
-          if (duelQueue.length >= 2) {
+          pruneDuelQueue();
+          while (duelQueue.length >= 2) {
             const p1 = duelQueue.shift()!;
             const p2 = duelQueue.shift()!;
             createDuelMatch(p1, p2);
           }
+          if (duelQueue.includes(myId)) {
+            sendJson(ws, 'duel:queued', {
+              waiting: true,
+              onlineCount: socketsById.size,
+              duelQueueCount: duelQueue.length,
+            });
+          }
+          broadcastServerStats();
           return;
         }
         createDuelMatch(myId, opponentId);
+        broadcastServerStats();
         return;
       }
 
       if (type === 'duel:queue') {
         const team = ensurePlayerTeam(myId);
-        if (team.memberIds.length > 2) {
+        const activeMembers = team.memberIds.filter((id) => isOnline(id));
+        if (activeMembers.length > 2) {
           sendJson(ws, 'social:notice', {
-            message: 'Mode Duel 1v1 hanya untuk 2 pemain. Kurangi anggota tim menjadi 2 orang.',
+            message: '1v1 Duel is for 2 players only. Reduce your team to 2 players.',
           });
+          return;
+        }
+        // If exactly 2 online players are already in the same team lobby, match them immediately!
+        const partyOpponent = activeMembers.find((id) => id !== myId && !playerDuelRoom.has(id));
+        if (partyOpponent) {
+          createDuelMatch(myId, partyOpponent);
+          broadcastServerStats();
+          return;
+        }
+        // Already in an active duel room? Re-send match snapshot cleanly
+        const existingRoomId = playerDuelRoom.get(myId);
+        if (existingRoomId && duelRooms.has(existingRoomId)) {
+          broadcastDuelState(duelRooms.get(existingRoomId)!, 'duel:matched');
           return;
         }
         if (!duelQueue.includes(myId)) {
           duelQueue.push(myId);
         }
-        sendJson(ws, 'duel:queued', { waiting: true });
+        pruneDuelQueue();
         while (duelQueue.length >= 2) {
           const p1 = duelQueue.shift()!;
           const p2 = duelQueue.shift()!;
           if (p1 !== p2 && isOnline(p1) && isOnline(p2)) {
             createDuelMatch(p1, p2);
           } else {
-            if (isOnline(p1)) duelQueue.unshift(p1);
+            if (isOnline(p1) && !playerDuelRoom.has(p1)) duelQueue.unshift(p1);
+            if (isOnline(p2) && !playerDuelRoom.has(p2)) duelQueue.unshift(p2);
             break;
           }
         }
+        if (duelQueue.includes(myId)) {
+          sendJson(ws, 'duel:queued', {
+            waiting: true,
+            onlineCount: socketsById.size,
+            duelQueueCount: duelQueue.length,
+          });
+        }
+        broadcastServerStats();
         return;
       }
 
       if (type === 'duel:cancel_queue') {
         const idx = duelQueue.indexOf(myId);
         if (idx >= 0) duelQueue.splice(idx, 1);
-        sendJson(ws, 'duel:queued', { waiting: false });
+        sendJson(ws, 'duel:queued', {
+          waiting: false,
+          onlineCount: socketsById.size,
+          duelQueueCount: duelQueue.length,
+        });
+        broadcastServerStats();
         return;
       }
 
@@ -1480,9 +1644,20 @@ async function startServer() {
           finishDuelForfeit(idNumber);
           const p = players.get(idNumber);
           if (p) p.inMatch = false;
-          const team = teams.get(p?.teamCode ?? '');
-          if (team) broadcastTeam(team);
           notifyFriendsPresence(idNumber);
+          broadcastServerStats();
+
+          // Grace window before removing disconnected player from team lobby
+          const prevTimer = disconnectTimers.get(idNumber);
+          if (prevTimer) clearTimeout(prevTimer);
+          const timer = setTimeout(() => {
+            disconnectTimers.delete(idNumber);
+            if (!isOnline(idNumber)) {
+              leaveCurrentTeam(idNumber, false);
+              schedulePersistSocial();
+            }
+          }, TEAM_DISCONNECT_GRACE_MS);
+          disconnectTimers.set(idNumber, timer);
         }
       }
     });

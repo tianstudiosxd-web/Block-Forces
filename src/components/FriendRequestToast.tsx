@@ -114,7 +114,7 @@ export function FriendRequestToast({
           </div>
           <div className="min-w-0 flex-1">
             <div className="font-mc-ten text-[10px] tracking-wider text-[#8fe06a] uppercase">
-              {isFriendReq ? 'Permintaan Pertemanan' : 'Undangan Lobi Tim'}
+              {isFriendReq ? 'Friend Request' : 'Team Lobby Invite'}
             </div>
             <div className="font-mc-ten mt-0.5 truncate text-sm text-white [text-shadow:0_2px_0_#141516]">
               {senderName}

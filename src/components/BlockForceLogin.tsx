@@ -154,19 +154,19 @@ export function BlockForceLogin({
 
     const cleanedUser = username.replace(/\s+/g, ' ').trim();
     if (cleanedUser.length < 3 || cleanedUser.length > 18) {
-      setErrorMsg('Username harus 3 sampai 18 karakter.');
+      setErrorMsg('Username must be 3 to 18 characters.');
       return;
     }
     if (!/^[a-zA-Z0-9 _.-]+$/.test(cleanedUser)) {
-      setErrorMsg('Username hanya boleh berisi huruf, angka, spasi, titik, strip, atau garis bawah.');
+      setErrorMsg('Username can only contain letters, numbers, spaces, dots, hyphens, or underscores.');
       return;
     }
     if (password.length < 6) {
-      setErrorMsg('Password minimal 6 karakter.');
+      setErrorMsg('Password must be at least 6 characters.');
       return;
     }
     if (mode === 'register' && password !== confirmPassword) {
-      setErrorMsg('Konfirmasi password belum cocok.');
+      setErrorMsg('Passwords do not match.');
       return;
     }
 
@@ -180,7 +180,7 @@ export function BlockForceLogin({
       soundEngine.playClaim();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Gagal memproses akun. Silakan coba lagi.',
+        err instanceof Error ? err.message : 'Failed to process account. Please try again.',
       );
     } finally {
       setBusy(false);
@@ -212,12 +212,12 @@ export function BlockForceLogin({
         >
           <div className="mb-3 text-center">
             <h2 className="font-mc-ten text-lg tracking-wide text-white [text-shadow:0_2px_0_#1e1e1f] sm:text-xl">
-              {mode === 'register' ? 'Buat Akun Pemain' : 'Masuk ke Akun'}
+              {mode === 'register' ? 'Create Player Account' : 'Sign In'}
             </h2>
             <p className="font-mc-ten mt-1 text-[11px] leading-snug text-[#c6cbd1]">
               {mode === 'register'
-                ? 'Pilih username & password untuk langsung Mabar'
-                : 'Masukkan username & password akunmu'}
+                ? 'Choose a username & password to start playing'
+                : 'Enter your account username & password'}
             </p>
           </div>
 
@@ -229,7 +229,7 @@ export function BlockForceLogin({
                 mode === 'register' ? 'ore-btn-green' : 'ore-btn-stone'
               }`}
             >
-              Buat Akun
+              Create Account
             </button>
             <button
               type="button"
@@ -238,7 +238,7 @@ export function BlockForceLogin({
                 mode === 'login' ? 'ore-btn-green' : 'ore-btn-stone'
               }`}
             >
-              Masuk
+              Sign In
             </button>
           </div>
 
@@ -249,7 +249,7 @@ export function BlockForceLogin({
                 className="font-mc-ten flex items-center gap-1.5 text-xs tracking-wide text-[#e1e4e8]"
               >
                 <User className="h-3.5 w-3.5 text-[#8fe06a]" />
-                <span>Nama / Username</span>
+                <span>Name / Username</span>
               </label>
               <div className="mt-1 flex items-stretch gap-2">
                 <input
@@ -263,13 +263,13 @@ export function BlockForceLogin({
                     setUsername(e.target.value);
                     setErrorMsg('');
                   }}
-                  placeholder="Contoh: StevePro"
+                  placeholder="Example: StevePro"
                   className="ore-inset font-mc-ten min-w-0 flex-1 px-3 py-2.5 text-sm text-white placeholder-[#7f848c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
                 />
                 {mode === 'register' && (
                   <button
                     type="button"
-                    aria-label="Acak username"
+                    aria-label="Randomize username"
                     onClick={() => {
                       soundEngine.playClick();
                       setUsername(randomGuestName());
@@ -307,12 +307,12 @@ export function BlockForceLogin({
                     setPassword(e.target.value);
                     setErrorMsg('');
                   }}
-                  placeholder="Minimal 6 karakter"
+                  placeholder="Minimum 6 characters"
                   className="ore-inset font-mc-ten min-w-0 flex-1 px-3 py-2.5 text-sm text-white placeholder-[#7f848c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
                 />
                 <button
                   type="button"
-                  aria-label={showPassword ? 'Sembunyikan password' : 'Lihat password'}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => {
                     soundEngine.playClick();
                     setShowPassword((prev) => !prev);
@@ -335,7 +335,7 @@ export function BlockForceLogin({
                   className="font-mc-ten flex items-center gap-1.5 text-xs tracking-wide text-[#e1e4e8]"
                 >
                   <Lock className="h-3.5 w-3.5 text-[#8fe06a]" />
-                  <span>Ulangi Password</span>
+                  <span>Confirm Password</span>
                 </label>
                 <input
                   id="bf-confirm-password-input"
@@ -347,7 +347,7 @@ export function BlockForceLogin({
                     setConfirmPassword(e.target.value);
                     setErrorMsg('');
                   }}
-                  placeholder="Ketik ulang password"
+                  placeholder="Re-enter password"
                   className="ore-inset font-mc-ten mt-1 w-full px-3 py-2.5 text-sm text-white placeholder-[#7f848c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
                 />
               </div>
@@ -368,15 +368,15 @@ export function BlockForceLogin({
             className="ore-btn-green font-mc-ten mt-4 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 px-4 py-2.5 text-base tracking-wider uppercase disabled:opacity-60"
           >
             {busy
-              ? 'Memproses...'
+              ? 'Loading...'
               : mode === 'register'
-                ? 'Buat Akun & Main'
-                : 'Masuk Game'}
+                ? 'Create Account & Play'
+                : 'Enter Game'}
           </button>
 
           <div className="ore-inset mt-3 px-3 py-2 text-center">
             <p className="font-mc-ten text-[10px] leading-snug text-[#cfd4dc]">
-              Langsung siap Mabar (maks 4 pemain) &amp; Duel 1v1 tanpa email.
+              Ready for Squad Play (up to 4 players) &amp; 1v1 Duels with no email required.
             </p>
           </div>
         </form>

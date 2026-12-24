@@ -53,7 +53,7 @@ export const PRIMARY_WEAPONS: WeaponSpec[] = [
   },
   {
     id: 'awp',
-    name: 'AI AWP',
+    name: 'AWP',
     slot: 'primary',
     damage: 115,
     fireRate: 0.72,
@@ -283,7 +283,7 @@ export function createInitialMails(playerName: string, idNumber: string): MailIt
       id: 'mail_welcome',
       sender: 'Block Force',
       subject: 'Welcome to Block Force!',
-      body: `Halo ${playerName}! Akun Block Force kamu sudah siap dengan ID #${idNumber}. Klaim supply crate selamat datang ini untuk bersiap mabar & Duel 1v1!`,
+      body: `Hello ${playerName}! Your Block Force account is ready with ID #${idNumber}. Claim this welcome supply crate to gear up for Squad Play & 1v1 Duels!`,
       date: today,
       read: false,
       claimed: false,
@@ -292,8 +292,8 @@ export function createInitialMails(playerName: string, idNumber: string): MailIt
     {
       id: 'mail_dev_note',
       sender: 'System',
-      subject: 'Info Akun & Mabar',
-      body: 'Gunakan username & password yang kamu buat untuk masuk kembali di perangkat mana saja. Fitur Teman, Kode Tim (maks 4 orang), dan Duel 1v1 langsung aktif tanpa perlu login email.',
+      subject: 'Account & Squad Info',
+      body: 'Use your username and password to sign back in on any device. Friends, Team Codes (up to 4 players), and 1v1 Duels are ready to use without email login.',
       date: today,
       read: false,
       claimed: true,

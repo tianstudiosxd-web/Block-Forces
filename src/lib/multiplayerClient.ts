@@ -15,10 +15,13 @@ class MultiplayerClient {
   private ws: WebSocket | null = null;
   private listeners = new Set<WsMessageHandler>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingMessages: Array<{ type: string; payload: unknown }> = [];
   private currentAccount: PlayerAccount | null = null;
   private currentSessionToken: string | null = null;
   private intentionalClose = false;
+  private failedAttempts = 0;
   public connected = false;
+  public offline = false;
 
   public connect(account: PlayerAccount, sessionToken?: string | null) {
     this.currentAccount = account;
@@ -26,7 +29,8 @@ class MultiplayerClient {
     this.intentionalClose = false;
 
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.send('player:register', this.buildProfilePayload(account, this.currentSessionToken));
+      this.sendRaw('player:register', this.buildProfilePayload(account, this.currentSessionToken));
+      this.flushPending();
       return;
     }
     if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
@@ -35,14 +39,26 @@ class MultiplayerClient {
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${window.location.host}/ws`;
-    const ws = new WebSocket(url);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      this.handleFailure();
+      return;
+    }
     this.ws = ws;
 
     ws.onopen = () => {
       this.connected = true;
-      this.emit('ws:status', { connected: true });
+      this.offline = false;
+      this.failedAttempts = 0;
+      this.emit('ws:status', { connected: true, offline: false });
       if (this.currentAccount) {
-        this.send('player:register', this.buildProfilePayload(this.currentAccount, this.currentSessionToken));
+        this.sendRaw(
+          'player:register',
+          this.buildProfilePayload(this.currentAccount, this.currentSessionToken),
+        );
+        this.flushPending();
       }
     };
 
@@ -60,15 +76,11 @@ class MultiplayerClient {
     ws.onclose = () => {
       this.connected = false;
       this.ws = null;
-      this.emit('ws:status', { connected: false });
-      if (!this.intentionalClose && this.currentAccount) {
-        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = setTimeout(() => {
-          if (this.currentAccount) {
-            this.connect(this.currentAccount, this.currentSessionToken);
-          }
-        }, 1500);
+      if (this.intentionalClose || !this.currentAccount) {
+        this.emit('ws:status', { connected: false, offline: false });
+        return;
       }
+      this.handleFailure();
     };
 
     ws.onerror = () => {
@@ -76,9 +88,38 @@ class MultiplayerClient {
     };
   }
 
+  private handleFailure() {
+    this.failedAttempts += 1;
+    const isOffline = this.failedAttempts >= 3;
+    this.offline = isOffline;
+    this.emit('ws:status', { connected: false, offline: isOffline });
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    const delay = isOffline ? 6000 : 1400;
+    this.reconnectTimer = setTimeout(() => {
+      if (this.currentAccount && !this.intentionalClose) {
+        this.connect(this.currentAccount, this.currentSessionToken);
+      }
+    }, delay);
+  }
+
+  public reconnectNow() {
+    if (!this.currentAccount) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.failedAttempts = 0;
+    this.offline = false;
+    this.emit('ws:status', { connected: this.connected, offline: false });
+    this.connect(this.currentAccount, this.currentSessionToken);
+  }
+
   public disconnect() {
     this.intentionalClose = true;
     this.currentAccount = null;
+    this.pendingMessages = [];
+    this.failedAttempts = 0;
+    this.offline = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -103,54 +144,88 @@ class MultiplayerClient {
     };
   }
 
-  public send(type: string, payload: unknown = {}) {
+  private sendRaw(type: string, payload: unknown) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type, payload }));
+      return true;
+    }
+    return false;
+  }
+
+  private flushPending() {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const queue = this.pendingMessages.splice(0, this.pendingMessages.length);
+    for (const item of queue) {
+      this.ws.send(JSON.stringify(item));
     }
   }
 
-  public searchPlayers(query: string) {
-    this.send('social:search', { query });
+  public send(type: string, payload: unknown = {}): boolean {
+    if (this.sendRaw(type, payload)) {
+      return true;
+    }
+    if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
+      // Queue non-realtime social/match actions until socket finishes opening
+      if (type !== 'duel:move' && type !== 'duel:shoot' && type !== 'duel:place_block') {
+        if (this.pendingMessages.length < 20) {
+          this.pendingMessages.push({ type, payload });
+        }
+      }
+      return true;
+    }
+    return false;
   }
 
-  public sendFriendRequest(toIdNumber: string) {
-    this.send('social:friend_request', { toIdNumber });
+  public searchPlayers(query: string): boolean {
+    return this.send('social:search', { query });
   }
 
-  public respondFriendRequest(requestId: string, accept: boolean) {
-    this.send('social:friend_respond', { requestId, accept });
+  public sendFriendRequest(toIdNumber: string): boolean {
+    return this.send('social:friend_request', { toIdNumber });
   }
 
-  public removeFriend(friendIdNumber: string) {
-    this.send('social:remove_friend', { friendIdNumber });
+  public respondFriendRequest(requestId: string, accept: boolean): boolean {
+    return this.send('social:friend_respond', { requestId, accept });
   }
 
-  public joinTeamCode(teamCode: string) {
-    this.send('team:join_code', { teamCode });
+  public removeFriend(friendIdNumber: string): boolean {
+    return this.send('social:remove_friend', { friendIdNumber });
   }
 
-  public inviteFriendToLobby(toIdNumber: string) {
-    this.send('team:invite_friend', { toIdNumber });
+  public joinTeamCode(teamCode: string): boolean {
+    return this.send('team:join_code', { teamCode });
   }
 
-  public leaveTeam() {
-    this.send('team:leave', {});
+  public kickMember(targetIdNumber: string): boolean {
+    return this.send('team:kick', { targetIdNumber });
   }
 
-  public startPartyDuel() {
-    this.send('duel:start_party', {});
+  public regenerateTeamCode(): boolean {
+    return this.send('team:regenerate_code', {});
   }
 
-  public joinDuelQueue() {
-    this.send('duel:queue', {});
+  public inviteFriendToLobby(toIdNumber: string): boolean {
+    return this.send('team:invite_friend', { toIdNumber });
   }
 
-  public cancelDuelQueue() {
-    this.send('duel:cancel_queue', {});
+  public leaveTeam(): boolean {
+    return this.send('team:leave', {});
+  }
+
+  public startPartyDuel(): boolean {
+    return this.send('duel:start_party', {});
+  }
+
+  public joinDuelQueue(): boolean {
+    return this.send('duel:queue', {});
+  }
+
+  public cancelDuelQueue(): boolean {
+    return this.send('duel:cancel_queue', {});
   }
 
   public sendDuelMove(packet: Omit<DuelTransformPacket, 'idNumber'>) {
-    this.send('duel:move', packet);
+    this.sendRaw('duel:move', packet);
   }
 
   public sendDuelShoot(
@@ -159,11 +234,11 @@ class MultiplayerClient {
     dir: [number, number, number],
     weaponId: PrimaryWeaponId,
   ) {
-    this.send('duel:shoot', { roomId, origin, dir, weaponId });
+    this.sendRaw('duel:shoot', { roomId, origin, dir, weaponId });
   }
 
   public sendDuelHit(roomId: string, weaponId: PrimaryWeaponId, headshot: boolean) {
-    this.send('duel:hit', { roomId, weaponId, headshot });
+    this.sendRaw('duel:hit', { roomId, weaponId, headshot });
   }
 
   public sendDuelPlaceBlock(
@@ -176,11 +251,11 @@ class MultiplayerClient {
     vy = 0,
     vz = 0,
   ) {
-    this.send('duel:place_block', { roomId, kind, x, y, z, vx, vy, vz });
+    this.sendRaw('duel:place_block', { roomId, kind, x, y, z, vx, vy, vz });
   }
 
   public leaveDuel() {
-    this.send('duel:leave', {});
+    this.sendRaw('duel:leave', {});
   }
 
   private buildProfilePayload(account: PlayerAccount, sessionToken: string | null) {
