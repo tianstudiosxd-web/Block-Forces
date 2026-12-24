@@ -290,25 +290,34 @@ export function BlockForceMenu({
 
       // Low-angle framing inside the bunker warehouse showcasing grounded operator(s) and back-slung weapons
       const aspect = camera.aspect;
-      const hasTeammates = teammateCountRef.current > 0;
+      const teammateCount = teammateCountRef.current;
+      const hasTeammates = teammateCount > 0;
+      const hasThreeTeammates = teammateCount >= 3;
       const dist =
         aspect < 0.85
-          ? hasTeammates
-            ? 7.5
-            : 6.4
-          : aspect < 1.15
-            ? hasTeammates
-              ? 6.6
-              : 6.0
+          ? hasThreeTeammates
+            ? 9.4
             : hasTeammates
-              ? 5.85
-              : 4.95;
+              ? 7.5
+              : 6.4
+          : aspect < 1.15
+            ? hasThreeTeammates
+              ? 7.8
+              : hasTeammates
+                ? 6.6
+                : 6.0
+            : hasThreeTeammates
+              ? 6.85
+              : hasTeammates
+                ? 5.85
+                : 4.95;
+      const focusX = hasThreeTeammates ? 0.34 : 0;
       camera.position.set(
-        Math.sin(elapsed * 0.22) * 0.36,
+        focusX + Math.sin(elapsed * 0.22) * 0.36,
         1.31 + Math.sin(elapsed * 0.35) * 0.07,
         dist,
       );
-      camera.lookAt(0, 1.03, 0);
+      camera.lookAt(focusX, 1.03, 0);
       camera.updateMatrixWorld();
 
       if (heroRigRef.current) {
@@ -411,13 +420,14 @@ export function BlockForceMenu({
     }
     teammateRigsRef.current = [];
 
-    // Slot 0 stands on right side (+X), Slot 1 stands on left side (-X), slightly back (-Z)
+    // Slot 0 stands right (+X), Slot 1 left (-X), Slot 2 outer-right slightly back (all >= 1.52m apart, zero contact)
     const slots: Array<{ x: number; z: number; yaw: number }> = [
-      { x: 1.58, z: -0.35, yaw: Math.PI - 0.28 },
-      { x: -1.58, z: -0.35, yaw: Math.PI + 0.08 },
+      { x: 1.52, z: -0.35, yaw: Math.PI - 0.24 },
+      { x: -1.52, z: -0.35, yaw: Math.PI + 0.14 },
+      { x: 2.95, z: -0.95, yaw: Math.PI - 0.36 },
     ];
 
-    teammates.slice(0, 2).forEach((member, idx) => {
+    teammates.slice(0, 3).forEach((member, idx) => {
       const slot = slots[idx];
       const rig = createOperatorCharacter(member.wardrobe, member.primaryWeapon);
       rig.root.position.set(slot.x, 0, slot.z);
@@ -611,7 +621,7 @@ export function BlockForceMenu({
 
       {/* Floating 3D-projected Nameplates above joined teammates in lobby */}
       <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
-        {teammates.slice(0, 2).map((m) => (
+        {teammates.slice(0, 3).map((m) => (
           <div
             key={m.idNumber}
             ref={(el) => {

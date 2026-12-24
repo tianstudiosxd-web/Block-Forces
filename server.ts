@@ -711,8 +711,8 @@ async function startServer() {
           sendJson(ws, 'social:notice', { message: 'Kamu sudah berada di lobi tim ini.' });
           return;
         }
-        if (targetRoom.memberIds.length >= 3) {
-          sendJson(ws, 'social:notice', { message: 'Lobi tim sudah penuh (maks 3 pemain).' });
+        if (targetRoom.memberIds.length >= 4) {
+          sendJson(ws, 'social:notice', { message: 'Lobi tim sudah penuh (maks 4 pemain).' });
           return;
         }
 
@@ -733,6 +733,10 @@ async function startServer() {
           return;
         }
         const team = ensurePlayerTeam(myId);
+        if (team.memberIds.length >= 4) {
+          sendJson(ws, 'social:notice', { message: 'Lobi tim sudah penuh (maks 4 pemain).' });
+          return;
+        }
         sendToPlayer(targetId, 'team:invite_popup', {
           id: `inv_${myId}_${Date.now()}`,
           fromIdNumber: me.idNumber,
@@ -757,6 +761,12 @@ async function startServer() {
           sendJson(ws, 'social:notice', { message: 'Hanya host lobi yang bisa memulai Duel.' });
           return;
         }
+        if (team.memberIds.length > 2) {
+          sendJson(ws, 'social:notice', {
+            message: 'Mode Duel 1v1 hanya untuk 2 pemain. Kurangi anggota tim menjadi 2 orang.',
+          });
+          return;
+        }
         const opponentId = team.memberIds.find((id) => id !== myId && isOnline(id));
         if (!opponentId) {
           sendJson(ws, 'social:notice', {
@@ -776,6 +786,13 @@ async function startServer() {
       }
 
       if (type === 'duel:queue') {
+        const team = ensurePlayerTeam(myId);
+        if (team.memberIds.length > 2) {
+          sendJson(ws, 'social:notice', {
+            message: 'Mode Duel 1v1 hanya untuk 2 pemain. Kurangi anggota tim menjadi 2 orang.',
+          });
+          return;
+        }
         if (!duelQueue.includes(myId)) {
           duelQueue.push(myId);
         }

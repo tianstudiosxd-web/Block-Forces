@@ -179,7 +179,7 @@ export function FriendsDrawer({
                   {wsConnected ? 'Live Server' : 'Connecting...'}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums">Tim {members.length}/3</span>
+                <span className="tabular-nums">Tim {members.length}/4</span>
               </div>
             </div>
             <button
@@ -345,7 +345,7 @@ export function FriendsDrawer({
                 <div>
                   <div className="mb-1.5 flex items-center justify-between">
                     <span className="font-mc-ten text-[10px] tracking-wider text-[#cfd4dc] uppercase">
-                      Di Lobi Ini ({members.length}/3)
+                      Di Lobi Ini ({members.length}/4)
                     </span>
                     {teammateCount > 0 && !isHost && (
                       <button
@@ -406,8 +406,8 @@ export function FriendsDrawer({
                   </div>
                 </div>
 
-                {/* Quick Party Duel Launch */}
-                {teammateCount > 0 && isHost && (
+                {/* Quick Party Duel Launch (strictly 1v1 / 2 players only) */}
+                {teammateCount === 1 && isHost && (
                   <button
                     type="button"
                     onClick={() => {
@@ -419,6 +419,18 @@ export function FriendsDrawer({
                     <Swords className="h-4 w-4" />
                     <span>Mulai Mode Duel 1v1</span>
                   </button>
+                )}
+
+                {teammateCount > 1 && isHost && (
+                  <div className="ore-warning space-y-1.5 p-2.5 text-center">
+                    <div className="font-mc-ten flex items-center justify-center gap-1.5 text-[11px] tracking-wider text-[#ffe39c] uppercase">
+                      <Swords className="h-3.5 w-3.5 shrink-0" />
+                      <span>Duel 1v1 Khusus 2 Pemain</span>
+                    </div>
+                    <p className="font-mc-ten text-[10px] leading-snug text-[#cfd4dc]">
+                      Lobi saat ini berisi {members.length} pemain. Sisakan 2 orang untuk mulai Duel 1v1.
+                    </p>
+                  </div>
                 )}
 
                 {/* Friends List */}

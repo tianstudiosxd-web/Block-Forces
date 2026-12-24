@@ -593,21 +593,29 @@ export default function App() {
     setPopupQueue((prev) => prev.filter((p) => p.data.id !== id));
   }, []);
 
-  const handleLaunchMode = useCallback((mode: GameModeId) => {
-    if (mode === 'duel') {
-      const teammates = (teamRef.current?.members ?? []).filter(
-        (m) => m.idNumber !== accountRef.current?.idNumber && m.online,
-      );
-      if (teammates.length > 0) {
-        multiplayerClient.startPartyDuel();
-      } else {
-        setDuelSearching(true);
-        multiplayerClient.joinDuelQueue();
+  const handleLaunchMode = useCallback(
+    (mode: GameModeId) => {
+      if (mode === 'duel') {
+        const members = teamRef.current?.members ?? [];
+        if (members.length > 2) {
+          showNotice('Mode Duel 1v1 hanya untuk 2 pemain. Kurangi anggota tim menjadi 2 orang.');
+          return;
+        }
+        const teammates = members.filter(
+          (m) => m.idNumber !== accountRef.current?.idNumber && m.online,
+        );
+        if (teammates.length === 1) {
+          multiplayerClient.startPartyDuel();
+        } else {
+          setDuelSearching(true);
+          multiplayerClient.joinDuelQueue();
+        }
+        return;
       }
-      return;
-    }
-    setScreen(mode);
-  }, []);
+      setScreen(mode);
+    },
+    [showNotice],
+  );
 
   const handleCancelDuelQueue = useCallback(() => {
     multiplayerClient.cancelDuelQueue();

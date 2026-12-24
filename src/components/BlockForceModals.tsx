@@ -104,6 +104,7 @@ export function ModeSelectModal({
   onClose: () => void;
   teammateCount?: number;
 }) {
+  const duelTooManyPlayers = teammateCount > 1;
   const modes: Array<{
     id: GameModeId;
     title: string;
@@ -112,18 +113,27 @@ export function ModeSelectModal({
     color: string;
     icon: React.ReactNode;
     primary?: boolean;
+    disabled?: boolean;
+    cta?: string;
   }> = [
     {
       id: 'duel',
       title: 'Duel 1v1',
-      subtitle: teammateCount > 0 ? 'Mabar Party Duel Ready' : 'Live PvP Arena',
-      detail:
-        teammateCount > 0
+      subtitle: duelTooManyPlayers
+        ? 'Hanya Untuk 2 Pemain'
+        : teammateCount === 1
+          ? 'Mabar 1v1 Duel Ready'
+          : 'Live 1v1 PvP Arena',
+      detail: duelTooManyPlayers
+        ? `Lobi tim saat ini berisi ${teammateCount + 1} pemain. Mode Duel 1v1 hanya bisa dimulai jika maksimal 2 pemain di lobi.`
+        : teammateCount === 1
           ? 'Challenge your lobby friend in a real-time 1v1 Best-of-5 gunfight inside the bastion.'
-          : 'Enter live 1v1 matchmaking or invite a friend via Team Code to duel head-to-head.',
-      color: 'bg-[#b33827]',
+          : 'Enter live 1v1 matchmaking or invite 1 friend via Team Code to duel head-to-head.',
+      color: duelTooManyPlayers ? 'bg-[#5a5c60]' : 'bg-[#b33827]',
       icon: <Swords className="h-6 w-6" />,
-      primary: true,
+      primary: !duelTooManyPlayers,
+      disabled: duelTooManyPlayers,
+      cta: duelTooManyPlayers ? 'Maks 2 Pemain' : 'Play',
     },
     {
       id: 'skirmish',
@@ -150,11 +160,17 @@ export function ModeSelectModal({
           <button
             key={m.id}
             type="button"
+            disabled={m.disabled}
             onClick={() => {
+              if (m.disabled) return;
               soundEngine.playClick();
               onSelectMode(m.id);
             }}
-            className="ore-inset group flex cursor-pointer flex-col justify-between p-3.5 text-left transition-colors hover:bg-[#323438] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241]"
+            className={`ore-inset group flex flex-col justify-between p-3.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] ${
+              m.disabled
+                ? 'cursor-not-allowed opacity-75'
+                : 'cursor-pointer hover:bg-[#323438]'
+            }`}
           >
             <div>
               <div
@@ -165,7 +181,11 @@ export function ModeSelectModal({
               <h3 className="font-mc-ten text-lg leading-tight tracking-wide text-white [text-shadow:0_2px_0_#141516] sm:text-xl">
                 {m.title}
               </h3>
-              <p className="font-mc-ten mt-1 text-xs tracking-wide text-[#8fe06a]">
+              <p
+                className={`font-mc-ten mt-1 text-xs tracking-wide ${
+                  m.disabled ? 'text-[#ffd24d]' : 'text-[#8fe06a]'
+                }`}
+              >
                 {m.subtitle}
               </p>
               <p className="font-mc-ten mt-2.5 text-[11px] leading-relaxed text-[#cfd4dc]">
@@ -174,10 +194,14 @@ export function ModeSelectModal({
             </div>
             <div
               className={`mt-4 flex min-h-[40px] w-full items-center justify-center px-3 py-1.5 font-mc-ten text-sm tracking-wider uppercase ${
-                m.primary ? 'ore-btn-green' : 'ore-btn-stone'
+                m.disabled
+                  ? 'ore-btn-locked'
+                  : m.primary
+                    ? 'ore-btn-green'
+                    : 'ore-btn-stone'
               }`}
             >
-              Play
+              {m.cta ?? 'Play'}
             </div>
           </button>
         ))}
