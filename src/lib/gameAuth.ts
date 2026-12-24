@@ -4,6 +4,7 @@ import {
   createDefaultSettings,
   createDefaultWardrobe,
   createInitialMails,
+  generatePlayerId,
   sanitizePlayerName,
   saveAccount,
 } from './blockForceStore';
@@ -26,9 +27,22 @@ export interface ServerAccountPayload {
   mails?: PlayerAccount['mails'];
 }
 
-// Keep session token strictly in memory (never in localStorage/sessionStorage).
-// Persistence across page reloads is handled by the HttpOnly session cookie.
+interface LocalAccountRecord {
+  idNumber: string;
+  username: string;
+  usernameLower: string;
+  saltHex: string;
+  hashHex: string;
+  accountData: ServerAccountPayload;
+}
+
+const LOCAL_ACCOUNTS_KEY = 'blockforce_local_accounts_v1';
+const PBKDF2_ITERATIONS = 100_000;
+
+// Keep server session token strictly in memory (never in localStorage/sessionStorage).
+// Persistence across page reloads on full-stack hosts is handled by the HttpOnly session cookie.
 let inMemorySessionToken: string | null = null;
+let usingLocalFallback = false;
 
 export function getSessionToken(): string | null {
   return inMemorySessionToken;
@@ -47,6 +61,177 @@ function buildHeaders(): HeadersInit {
     headers.Authorization = `Bearer ${inMemorySessionToken}`;
   }
   return headers;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const len = Math.floor(hex.length / 2);
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+async function hashLocalPassword(
+  password: string,
+  saltHex?: string,
+): Promise<{ saltHex: string; hashHex: string }> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error('Browser tidak mendukung enkripsi lokal pada alamat non-HTTPS ini.');
+  }
+  const saltBytes = saltHex
+    ? hexToBytes(saltHex)
+    : globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const saltBuffer = saltBytes.buffer.slice(
+    saltBytes.byteOffset,
+    saltBytes.byteOffset + saltBytes.byteLength,
+  ) as ArrayBuffer;
+  const encoder = new TextEncoder();
+  const baseKey = await subtle.importKey(
+    'raw',
+    encoder.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const derived = await subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBuffer,
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256,
+  );
+  return {
+    saltHex: saltHex ?? bytesToHex(saltBytes),
+    hashHex: bytesToHex(new Uint8Array(derived)),
+  };
+}
+
+function readLocalAccounts(): Record<string, LocalAccountRecord> {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_ACCOUNTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, LocalAccountRecord>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalAccounts(map: Record<string, LocalAccountRecord>): void {
+  try {
+    window.localStorage.setItem(LOCAL_ACCOUNTS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+function validateLocalCredentials(
+  username: string,
+  password: string,
+): { cleaned: string; lower: string } {
+  const cleaned = username.replace(/\s+/g, ' ').trim();
+  if (cleaned.length < 3 || cleaned.length > 18) {
+    throw new Error('Username harus 3 sampai 18 karakter.');
+  }
+  if (!/^[a-zA-Z0-9 _.-]+$/.test(cleaned)) {
+    throw new Error(
+      'Username hanya boleh berisi huruf, angka, spasi, titik, strip, atau garis bawah.',
+    );
+  }
+  if (password.length < 6) {
+    throw new Error('Password minimal 6 karakter.');
+  }
+  if (password.length > 72) {
+    throw new Error('Password maksimal 72 karakter.');
+  }
+  return { cleaned, lower: cleaned.toLowerCase() };
+}
+
+async function registerLocalAccount(
+  username: string,
+  password: string,
+): Promise<PlayerAccount> {
+  const { cleaned, lower } = validateLocalCredentials(username, password);
+  const store = readLocalAccounts();
+  if (store[lower]) {
+    throw new Error('Username sudah dipakai. Silakan pilih username lain atau pindah ke tab Masuk.');
+  }
+  const existingIds = new Set(Object.values(store).map((rec) => rec.idNumber));
+  let idNumber = generatePlayerId();
+  for (let i = 0; i < 20 && existingIds.has(idNumber); i++) {
+    idNumber = generatePlayerId();
+  }
+  const { saltHex, hashHex } = await hashLocalPassword(password);
+  const payload: ServerAccountPayload = {
+    username: cleaned,
+    name: cleaned,
+    idNumber,
+    createdAt: Date.now(),
+    level: 1,
+    xp: 0,
+    coins: 300,
+    kills: 0,
+    wins: 0,
+    matches: 0,
+    bestRangeScore: 0,
+    loadout: createDefaultLoadout(),
+    wardrobe: createDefaultWardrobe(),
+    mails: createInitialMails(cleaned, idNumber),
+  };
+  store[lower] = {
+    idNumber,
+    username: cleaned,
+    usernameLower: lower,
+    saltHex,
+    hashHex,
+    accountData: payload,
+  };
+  writeLocalAccounts(store);
+  usingLocalFallback = true;
+  inMemorySessionToken = null;
+  return hydrateAccount(payload);
+}
+
+async function loginLocalAccount(
+  username: string,
+  password: string,
+  existing?: PlayerAccount | null,
+): Promise<PlayerAccount> {
+  const lower = username.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!lower || !password) {
+    throw new Error('Masukkan username dan password.');
+  }
+  const store = readLocalAccounts();
+  const record = store[lower];
+  if (!record) {
+    throw new Error('Username atau password salah.');
+  }
+  const { hashHex } = await hashLocalPassword(password, record.saltHex);
+  const match = timingSafeEqualBytes(hexToBytes(hashHex), hexToBytes(record.hashHex));
+  if (!match) {
+    throw new Error('Username atau password salah.');
+  }
+  usingLocalFallback = true;
+  inMemorySessionToken = null;
+  return hydrateAccount(record.accountData, existing);
 }
 
 function hydrateAccount(
@@ -95,6 +280,15 @@ function hydrateAccount(
   return account;
 }
 
+function isUnavailableEndpointStatus(status: number): boolean {
+  return status === 404 || status === 405 || status === 502 || status === 503 || status === 504;
+}
+
+function isJsonResponse(res: Response): boolean {
+  const ct = res.headers.get('content-type') || '';
+  return ct.toLowerCase().includes('application/json');
+}
+
 async function readErrorMessage(res: Response, fallback: string): Promise<string> {
   try {
     const json = (await res.json()) as { error?: unknown };
@@ -111,19 +305,36 @@ export async function registerGameAccount(
   username: string,
   password: string,
 ): Promise<PlayerAccount> {
-  const res = await fetch('/api/auth/register', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: buildHeaders(),
-    body: JSON.stringify({ username: username.trim(), password }),
-  });
+  const trimmed = username.trim();
+  let res: Response;
+  try {
+    res = await fetch('/api/auth/register', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildHeaders(),
+      body: JSON.stringify({ username: trimmed, password }),
+    });
+  } catch {
+    // Backend unreachable (e.g., static Vercel deployment or offline browser)
+    return registerLocalAccount(trimmed, password);
+  }
+
+  if (isUnavailableEndpointStatus(res.status) || !isJsonResponse(res)) {
+    return registerLocalAccount(trimmed, password);
+  }
+
   if (!res.ok) {
     throw new Error(await readErrorMessage(res, 'Gagal membuat akun. Silakan coba lagi.'));
   }
+
   const data = (await res.json()) as {
     sessionToken?: string;
-    account: ServerAccountPayload;
+    account?: ServerAccountPayload;
   };
+  if (!data?.account?.idNumber) {
+    return registerLocalAccount(trimmed, password);
+  }
+  usingLocalFallback = false;
   if (typeof data.sessionToken === 'string' && data.sessionToken) {
     inMemorySessionToken = data.sessionToken;
   }
@@ -135,19 +346,35 @@ export async function loginGameAccount(
   password: string,
   existing?: PlayerAccount | null,
 ): Promise<PlayerAccount> {
-  const res = await fetch('/api/auth/login', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: buildHeaders(),
-    body: JSON.stringify({ username: username.trim(), password }),
-  });
+  const trimmed = username.trim();
+  let res: Response;
+  try {
+    res = await fetch('/api/auth/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildHeaders(),
+      body: JSON.stringify({ username: trimmed, password }),
+    });
+  } catch {
+    return loginLocalAccount(trimmed, password, existing);
+  }
+
+  if (isUnavailableEndpointStatus(res.status) || !isJsonResponse(res)) {
+    return loginLocalAccount(trimmed, password, existing);
+  }
+
   if (!res.ok) {
     throw new Error(await readErrorMessage(res, 'Username atau password salah.'));
   }
+
   const data = (await res.json()) as {
     sessionToken?: string;
-    account: ServerAccountPayload;
+    account?: ServerAccountPayload;
   };
+  if (!data?.account?.idNumber) {
+    return loginLocalAccount(trimmed, password, existing);
+  }
+  usingLocalFallback = false;
   if (typeof data.sessionToken === 'string' && data.sessionToken) {
     inMemorySessionToken = data.sessionToken;
   }
@@ -163,11 +390,13 @@ export async function fetchActiveSession(
       credentials: 'same-origin',
       headers: buildHeaders(),
     });
-    if (!res.ok) return null;
+    if (!res.ok || !isJsonResponse(res)) return null;
     const data = (await res.json()) as {
       sessionToken?: string;
-      account: ServerAccountPayload;
+      account?: ServerAccountPayload;
     };
+    if (!data?.account?.idNumber) return null;
+    usingLocalFallback = false;
     if (typeof data.sessionToken === 'string' && data.sessionToken) {
       inMemorySessionToken = data.sessionToken;
     }
@@ -178,6 +407,33 @@ export async function fetchActiveSession(
 }
 
 export async function syncGameAccount(account: PlayerAccount): Promise<void> {
+  // Always keep local account registry updated if this account exists locally
+  if (account.username) {
+    const lower = account.username.replace(/\s+/g, ' ').trim().toLowerCase();
+    const store = readLocalAccounts();
+    if (store[lower] && store[lower].idNumber === account.idNumber) {
+      store[lower].accountData = {
+        username: account.username,
+        name: account.name,
+        idNumber: account.idNumber,
+        createdAt: account.createdAt,
+        level: account.level,
+        xp: account.xp,
+        coins: account.coins,
+        kills: account.kills,
+        wins: account.wins,
+        matches: account.matches,
+        bestRangeScore: account.bestRangeScore,
+        loadout: account.loadout,
+        wardrobe: account.wardrobe,
+        mails: account.mails,
+      };
+      writeLocalAccounts(store);
+    }
+  }
+
+  if (usingLocalFallback) return;
+
   try {
     await fetch('/api/account/sync', {
       method: 'PUT',
@@ -203,15 +459,18 @@ export async function syncGameAccount(account: PlayerAccount): Promise<void> {
 }
 
 export async function logoutGameAccount(): Promise<void> {
-  try {
-    await fetch('/api/auth/logout', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: buildHeaders(),
-    });
-  } catch {
-    // Ignore logout network errors
-  } finally {
-    clearSessionToken();
+  const wasLocal = usingLocalFallback;
+  usingLocalFallback = false;
+  if (!wasLocal) {
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildHeaders(),
+      });
+    } catch {
+      // Ignore logout network errors
+    }
   }
+  clearSessionToken();
 }

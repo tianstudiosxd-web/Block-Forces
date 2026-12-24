@@ -814,12 +814,13 @@ async function startServer() {
       return;
     }
 
-    const userCheck = validateUsername(req.body?.username);
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const userCheck = validateUsername(body.username);
     if (!userCheck.ok) {
       res.status(400).json({ error: userCheck.error });
       return;
     }
-    const passCheck = validatePassword(req.body?.password);
+    const passCheck = validatePassword(body.password);
     if (!passCheck.ok) {
       res.status(400).json({ error: passCheck.error });
       return;
@@ -888,8 +889,9 @@ async function startServer() {
         sessionToken: token,
         account: buildPublicAccountResponse(storedAccount),
       });
-    } catch {
-      res.status(500).json({ error: 'Gagal membuat akun. Silakan coba lagi.' });
+    } catch (err) {
+      console.error('Register error:', err);
+      res.status(500).json({ error: 'Gagal membuat akun di server. Silakan coba lagi.' });
     }
   });
 
@@ -928,8 +930,9 @@ async function startServer() {
         sessionToken: token,
         account: buildPublicAccountResponse(account),
       });
-    } catch {
-      res.status(500).json({ error: 'Gagal masuk ke akun. Silakan coba lagi.' });
+    } catch (err) {
+      console.error('Login error:', err);
+      res.status(500).json({ error: 'Gagal masuk ke akun di server. Silakan coba lagi.' });
     }
   });
 
