@@ -1,4 +1,4 @@
-export type PrimaryWeaponId = 'ak47';
+export type PrimaryWeaponId = 'ak47' | 'awp';
 export type TacticalKitId = 'oak_planks' | 'cobblestone' | 'obsidian' | 'tnt_charge';
 
 export type SkinId =
@@ -56,6 +56,8 @@ export type TouchHudControlId =
   | 'reload'
   | 'inspect'
   | 'jump'
+  | 'crouch'
+  | 'medkit'
   | 'kit';
 
 export interface TouchHudButtonConfig {

@@ -51,6 +51,33 @@ export const PRIMARY_WEAPONS: WeaponSpec[] = [
     accent: '#8a5233',
     role: 'Assault Rifle',
   },
+  {
+    id: 'awp',
+    name: 'AI AWP',
+    slot: 'primary',
+    damage: 115,
+    fireRate: 0.72,
+    magSize: 5,
+    reloadSec: 3.0,
+    emptyReloadSec: 3.72,
+    pellets: 1,
+    spread: 0.042,
+    adsSpreadMult: 0.04,
+    sprayHeatPerShot: 0.25,
+    maxSpraySpread: 0.055,
+    sprayRecoveryRate: 2.8,
+    recoilVertical: 0.052,
+    recoilHorizontal: 0.006,
+    recoilMaxClimb: 0.16,
+    recoilRecoveryRate: 5.5,
+    adsRecoilMult: 0.52,
+    recoilKickback: 0.095,
+    range: 220,
+    speed: 240,
+    color: '#46523a',
+    accent: '#232629',
+    role: 'Bolt-Action Sniper',
+  },
 ];
 
 export const TACTICAL_KITS: TacticalKitSpec[] = [
@@ -331,7 +358,11 @@ export function loadAccount(): PlayerAccount | null {
       matches: typeof parsed.matches === 'number' ? parsed.matches : 0,
       bestRangeScore: typeof parsed.bestRangeScore === 'number' ? parsed.bestRangeScore : 0,
       loadout: {
-        primary: parsed.loadout?.primary === 'ak47' ? 'ak47' : 'ak47',
+        primary:
+          parsed.loadout?.primary &&
+          PRIMARY_WEAPONS.some((w) => w.id === parsed.loadout?.primary)
+            ? parsed.loadout.primary
+            : 'ak47',
         tactical:
           parsed.loadout?.tactical &&
           TACTICAL_KITS.some((k) => k.id === parsed.loadout?.tactical)
@@ -409,6 +440,19 @@ export function applyMatchResult(
   account: PlayerAccount,
   result: Omit<GameResult, 'leveledUp' | 'newLevel'>,
 ): { account: PlayerAccount; fullResult: GameResult } {
+  if (result.mode === 'target_range') {
+    return {
+      account,
+      fullResult: {
+        ...result,
+        score: 0,
+        xpEarned: 0,
+        coinsEarned: 0,
+        leveledUp: false,
+        newLevel: account.level,
+      },
+    };
+  }
   const { account: progressed, leveledUp } = addXpAndCoins(
     account,
     result.xpEarned,
@@ -419,10 +463,6 @@ export function applyMatchResult(
     matches: progressed.matches + 1,
     kills: progressed.kills + result.kills,
     wins: progressed.wins + (result.victory ? 1 : 0),
-    bestRangeScore:
-      result.mode === 'target_range'
-        ? Math.max(progressed.bestRangeScore, result.score)
-        : progressed.bestRangeScore,
   };
   saveAccount(updated);
   return {

@@ -38,6 +38,57 @@ const AK47_SOUND_FILES: Record<string, string> = {
   'ak47.inspect_over': '/assets/aistudio/ak47_inspect_over_2aaac3d4.ogg',
   'ak47.inspect_empty_chamber': '/assets/aistudio/ak47_inspect_empty_chamber_f5b3f954.ogg',
   'ak47.inspect_empty_release': '/assets/aistudio/ak47_inspect_empty_release_38d2a38a.ogg',
+  // AI AWP Sniper Rifle (all 50 exact uploaded cues)
+  'ai_awp.01': '/assets/aistudio/ai_awp_01_bbd2c18d.ogg',
+  'ai_awp.02': '/assets/aistudio/ai_awp_02_52a443d0.ogg',
+  'ai_awp.03': '/assets/aistudio/ai_awp_03_bb90ed60.ogg',
+  'ai_awp.draw': '/assets/aistudio/ai_awp_draw_8406f87a.ogg',
+  'ai_awp.put_away': '/assets/aistudio/ai_awp_put_away_e65c8e54.ogg',
+  'ai_awp.shoot': '/assets/aistudio/ai_awp_shoot_812070a1.ogg',
+  'ai_awp.shoot_3p': '/assets/aistudio/ai_awp_shoot_3p_38960db1.ogg',
+  'ai_awp.silence': '/assets/aistudio/ai_awp_silence_c06edea7.ogg',
+  'ai_awp.silence_3p': '/assets/aistudio/ai_awp_silence_3p_c8c122cd.ogg',
+  'ai_awp.raise_first_rattle': '/assets/aistudio/ai_awp_raise_first_rattle_4f7207d8.ogg',
+  'ai_awp.rechamber_out': '/assets/aistudio/ai_awp_rechamber_out_12738ca0.ogg',
+  'ai_awp.rechember_ejectclick': '/assets/aistudio/ai_awp_rechember_ejectclick_e9b65d00.ogg',
+  'ai_awp.rechamber_in': '/assets/aistudio/ai_awp_rechamber_in_38bcefd8.ogg',
+  'ai_awp.rechamber_end': '/assets/aistudio/ai_awp_rechamber_end_782f16d4.ogg',
+  'ai_awp.reload_raise': '/assets/aistudio/ai_awp_reload_raise_9aad1a2a.ogg',
+  'ai_awp.reload_raise1': '/assets/aistudio/ai_awp_reload_raise1_6ef08628.ogg',
+  'ai_awp.reload_rattle': '/assets/aistudio/ai_awp_reload_rattle_e30204b8.ogg',
+  'ai_awp.reload_ejectclick': '/assets/aistudio/ai_awp_reload_ejectclick_e9b65d00.ogg',
+  'ai_awp.reload_magout': '/assets/aistudio/ai_awp_reload_magout_0ca8a97a.ogg',
+  'ai_awp.reload_maghit': '/assets/aistudio/ai_awp_reload_maghit_0f1300a0.ogg',
+  'ai_awp.reload_magin': '/assets/aistudio/ai_awp_reload_magin_8c1f272f.ogg',
+  'ai_awp.reload_fast_mvmnt': '/assets/aistudio/ai_awp_reload_fast_mvmnt_93431557.ogg',
+  'ai_awp.reload_end': '/assets/aistudio/ai_awp_reload_end_c0a2dbd7.ogg',
+  'ai_awp.reload_empty_raise': '/assets/aistudio/ai_awp_reload_empty_raise_4816763b.ogg',
+  'ai_awp.reload_empty_rattle': '/assets/aistudio/ai_awp_reload_empty_rattle_fc037423.ogg',
+  'ai_awp.reload_empty_fast_01_rattle': '/assets/aistudio/ai_awp_reload_empty_fast_01_rattle_df17ca69.ogg',
+  'ai_awp.reload_empty_magout': '/assets/aistudio/ai_awp_reload_empty_magout_3c486f75.ogg',
+  'ai_awp.reload_empty_mag_drop': '/assets/aistudio/ai_awp_reload_empty_mag_drop_72784abe.ogg',
+  'ai_awp.reload_empty_fast_maghit': '/assets/aistudio/ai_awp_reload_empty_fast_maghit_f1f45318.ogg',
+  'ai_awp.reload_empty_maghit_01': '/assets/aistudio/ai_awp_reload_empty_maghit_01_49d7381b.ogg',
+  'ai_awp.reload_empty_magin': '/assets/aistudio/ai_awp_reload_empty_magin_8ad85a78.ogg',
+  'ai_awp.reload_empty_boltclose': '/assets/aistudio/ai_awp_reload_empty_boltclose_32656099.ogg',
+  'ai_awp.reload_empty_end': '/assets/aistudio/ai_awp_reload_empty_end_7de93c65.ogg',
+  'ai_awp.inspect_raise': '/assets/aistudio/ai_awp_inspect_raise_7655da6c.ogg',
+  'ai_awp.inspect_boltback': '/assets/aistudio/ai_awp_inspect_boltback_35716e9f.ogg',
+  'ai_awp.inspect_drop': '/assets/aistudio/ai_awp_inspect_drop_a507372d.ogg',
+  'ai_awp.inspect_empty_magpalmhit': '/assets/aistudio/ai_awp_inspect_empty_magpalmhit_c0936502.ogg',
+  'ai_awp.inspect_end': '/assets/aistudio/ai_awp_inspect_end_8f925a11.ogg',
+  'ai_awp.inspect_fast_mvmnt': '/assets/aistudio/ai_awp_inspect_fast_mvmnt_93431557.ogg',
+  'ai_awp.inspect_fast_tilt': '/assets/aistudio/ai_awp_inspect_fast_tilt_e2efcfc0.ogg',
+  'ai_awp.inspect_load_mvmnt': '/assets/aistudio/ai_awp_inspect_load_mvmnt_7d7e7167.ogg',
+  'ai_awp.inspect_loadround': '/assets/aistudio/ai_awp_inspect_loadround_0326313f.ogg',
+  'ai_awp.inspect_mag_tilt': '/assets/aistudio/ai_awp_inspect_mag_tilt_c515b3c8.ogg',
+  'ai_awp.inspect_maghit': '/assets/aistudio/ai_awp_inspect_maghit_85aaf944.ogg',
+  'ai_awp.inspect_maghit_01': '/assets/aistudio/ai_awp_inspect_maghit_01_49d7381b.ogg',
+  'ai_awp.inspect_magin_01': '/assets/aistudio/ai_awp_inspect_magin_01_119f6458.ogg',
+  'ai_awp.inspect_magin_02': '/assets/aistudio/ai_awp_inspect_magin_02_7c190555.ogg',
+  'ai_awp.inspect_rattle': '/assets/aistudio/ai_awp_inspect_rattle_6b8d46eb.ogg',
+  'ai_awp.inspect_rattle_catchbullet': '/assets/aistudio/ai_awp_inspect_rattle_catchbullet_7836b15c.ogg',
+  'ai_awp.inspect_rechamber': '/assets/aistudio/ai_awp_inspect_rechamber_61208213.ogg',
 };
 
 class BlockForceSoundEngine {
@@ -49,7 +100,7 @@ class BlockForceSoundEngine {
   private pendingFetches = new Map<string, Promise<ArrayBuffer | null>>();
   private pendingDecodes = new Map<string, Promise<AudioBuffer | null>>();
   private activeFoleySources = new Set<AudioBufferSourceNode>();
-  private preloadStarted = false;
+  private preloadedPrefixes = new Set<string>();
 
   private ensureContext(): AudioContext | null {
     if (!this.enabled || this.volume <= 0.001) return null;
@@ -128,15 +179,21 @@ class BlockForceSoundEngine {
     }
   }
 
-  preloadAk47Sounds(): void {
-    if (this.preloadStarted || typeof fetch === 'undefined') return;
-    this.preloadStarted = true;
-    const keys = Object.keys(AK47_SOUND_FILES);
+  preloadWeaponSounds(weaponId: PrimaryWeaponId): void {
+    if (typeof fetch === 'undefined') return;
+    const prefix = weaponId === 'awp' ? 'ai_awp.' : 'ak47.';
+    if (this.preloadedPrefixes.has(prefix)) return;
+    this.preloadedPrefixes.add(prefix);
+    const keys = Object.keys(AK47_SOUND_FILES).filter((k) => k.startsWith(prefix));
     void Promise.all(keys.map((k) => this.fetchSoundRaw(k))).then(() => {
       if (this.ctx) {
         this.flushDecodeQueue(this.ctx);
       }
     });
+  }
+
+  preloadAk47Sounds(): void {
+    this.preloadWeaponSounds('ak47');
   }
 
   configure(enabled: boolean, volume: number): void {
@@ -145,11 +202,11 @@ class BlockForceSoundEngine {
   }
 
   unlock(): void {
-    this.preloadAk47Sounds();
+    this.preloadWeaponSounds('ak47');
     this.ensureContext();
   }
 
-  stopAk47Foley(): void {
+  stopWeaponFoley(): void {
     this.activeFoleySources.forEach((src) => {
       try {
         src.stop();
@@ -158,6 +215,10 @@ class BlockForceSoundEngine {
       }
     });
     this.activeFoleySources.clear();
+  }
+
+  stopAk47Foley(): void {
+    this.stopWeaponFoley();
   }
 
   playAk47Cue(effectName: string, volumeMult = 0.85, trackAsFoley = true): boolean {
@@ -269,8 +330,10 @@ class BlockForceSoundEngine {
     });
   }
 
-  playShot(_weaponId: PrimaryWeaponId): void {
-    if (this.playAk47Cue('ak47.shoot', 0.88, false)) {
+  playShot(weaponId: PrimaryWeaponId): void {
+    const isAwp = weaponId === 'awp';
+    const cue = isAwp ? 'ai_awp.shoot' : 'ak47.shoot';
+    if (this.playAk47Cue(cue, isAwp ? 0.96 : 0.88, false)) {
       return;
     }
 
@@ -280,18 +343,18 @@ class BlockForceSoundEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
 
-    // Fallback punchy AK-47 rifle report while OGG buffer decodes
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(195, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 0.11);
-    gain.gain.setValueAtTime(0.18 * this.volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    // Fallback punchy rifle/sniper report while OGG buffer decodes
+    osc.type = isAwp ? 'triangle' : 'sawtooth';
+    osc.frequency.setValueAtTime(isAwp ? 135 : 195, now);
+    osc.frequency.exponentialRampToValueAtTime(isAwp ? 28 : 48, now + (isAwp ? 0.24 : 0.11));
+    gain.gain.setValueAtTime((isAwp ? 0.28 : 0.18) * this.volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isAwp ? 0.28 : 0.12));
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.13);
+    osc.stop(now + (isAwp ? 0.3 : 0.13));
 
-    const dur = 0.085;
+    const dur = isAwp ? 0.22 : 0.085;
     const len = Math.floor(ctx.sampleRate * dur);
     const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -302,9 +365,9 @@ class BlockForceSoundEngine {
     noise.buffer = buffer;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 2100;
+    filter.frequency.value = isAwp ? 1650 : 2100;
     const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.16 * this.volume, now);
+    nGain.gain.setValueAtTime((isAwp ? 0.26 : 0.16) * this.volume, now);
     nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     noise.connect(filter);
     filter.connect(nGain);
@@ -312,9 +375,9 @@ class BlockForceSoundEngine {
     noise.start(now);
   }
 
-  playEnemyShot(distanceToPlayer: number): void {
+  playEnemyShot(distanceToPlayer: number, weaponId: PrimaryWeaponId = 'ak47'): void {
     const atten = Math.max(0.08, 1 - distanceToPlayer / 38);
-    this.playAk47Cue('ak47.shoot_3p', 0.45 * atten, false);
+    this.playAk47Cue(weaponId === 'awp' ? 'ai_awp.shoot_3p' : 'ak47.shoot_3p', 0.45 * atten, false);
   }
 
   playHit(killed = false): void {
@@ -431,6 +494,46 @@ class BlockForceSoundEngine {
       osc.start(t);
       osc.stop(t + 0.22);
     });
+  }
+
+  playShellClink(isHeavy = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const baseFreq = (isHeavy ? 2350 : 3450) + Math.random() * 680;
+    const osc = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc2.type = 'triangle';
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc2.frequency.setValueAtTime(baseFreq * 1.47, now);
+    gain.gain.setValueAtTime((isHeavy ? 0.042 : 0.026) * this.volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + (isHeavy ? 0.11 : 0.075));
+    osc.connect(gain);
+    osc2.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc2.start(now);
+    osc.stop(now + (isHeavy ? 0.12 : 0.085));
+    osc2.stop(now + (isHeavy ? 0.12 : 0.085));
+  }
+
+  playMagDrop(isHeavy = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isHeavy ? 290 : 370, now);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.08);
+    gain.gain.setValueAtTime((isHeavy ? 0.09 : 0.065) * this.volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
   }
 
   playReload(): void {

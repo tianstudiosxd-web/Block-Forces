@@ -19,7 +19,7 @@ const kitRealCache = new Map<TacticalKitId, string>();
 
 let sharedRenderer: THREE.WebGLRenderer | null = null;
 
-function getSharedRenderer(width: number, height: number): THREE.WebGLRenderer | null {
+export function getSharedRenderer(width: number, height: number): THREE.WebGLRenderer | null {
   if (typeof document === 'undefined') return null;
   try {
     if (sharedRenderer && sharedRenderer.getContext().isContextLost()) {

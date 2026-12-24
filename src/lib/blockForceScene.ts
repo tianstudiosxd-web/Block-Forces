@@ -8,7 +8,7 @@ import {
   getHeadgearSpec,
   getSkinSpec,
 } from './blockForceStore';
-import { type Ak47Rig, loadAk47Rig } from './bedrockModel';
+import { type Ak47Rig, loadWeaponRig } from './bedrockModel';
 import {
   createEnemySkinTexture,
   createMinecraftHumanoid,
@@ -397,7 +397,7 @@ export function attachHeadgearMeshes(
 
 export function createOperatorCharacter(
   wardrobe: WardrobeConfig,
-  _weaponId: PrimaryWeaponId,
+  weaponId: PrimaryWeaponId,
 ): OperatorCharacterRig {
   const skin = getSkinSpec(wardrobe.skin);
 
@@ -415,9 +415,9 @@ export function createOperatorCharacter(
   // Authentic Minecraft helmet/visor proportions (in humanoid pixel units on 8x8x8 head)
   attachHeadgearMeshes(humanoid.head, wardrobe.headgear, geos, mats);
 
-  // Mount real AK-47 Bedrock model in epic one-handed upward hero pose
-  // Origin of weaponMount is the exact center of the wooden AK-47 pistol grip (3.0, 19.5, -4.4)
-  const WEAPON_SCALE_MULTIPLIER = 7.6;
+  // Mount selected primary weapon Bedrock model in epic one-handed upward hero pose
+  const isAwp = weaponId === 'awp';
+  const WEAPON_SCALE_MULTIPLIER = isAwp ? 6.6 : 7.6;
   const WEAPON_SCALE = WEAPON_SCALE_MULTIPLIER / 16;
   const weaponMount = new THREE.Group();
   weaponMount.rotation.order = 'YXZ';
@@ -429,7 +429,7 @@ export function createOperatorCharacter(
 
   let disposed = false;
   let loadedWeapon: Ak47Rig | null = null;
-  void loadAk47Rig({
+  void loadWeaponRig(weaponId, {
     showHands: false,
     scaleMultiplier: WEAPON_SCALE_MULTIPLIER,
     castShadow: true,
@@ -440,11 +440,11 @@ export function createOperatorCharacter(
         rig.dispose();
         return;
       }
-      // Seat exact wooden pistol grip center (3.0, 19.5, -4.4) straight inside the Minecraft fist
+      // Seat pistol grip center inside the Minecraft fist
       rig.root.position.set(
         -3.0 * WEAPON_SCALE,
-        -19.5 * WEAPON_SCALE,
-        4.4 * WEAPON_SCALE,
+        (isAwp ? -18.5 : -19.5) * WEAPON_SCALE,
+        (isAwp ? 5.6 : 4.4) * WEAPON_SCALE,
       );
       loadedWeapon = rig;
       weaponMount.add(rig.root);
@@ -620,7 +620,7 @@ export function createEnemyBot(variant: 'raider' | 'heavy' = 'raider'): EnemyBot
 
   let disposed = false;
   let loadedWeapon: Ak47Rig | null = null;
-  void loadAk47Rig({
+  void loadWeaponRig('ak47', {
     showHands: false,
     scaleMultiplier: 8.2,
     castShadow: false,
@@ -722,46 +722,92 @@ export function createMinecraftLeafTexture(variant = 0): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
 
-  const px = (x: number, y: number, color: string) => {
-    ctx.fillStyle = color;
-    ctx.fillRect(x, y, 1, 1);
+  // Legend:
+  // '.' transparent, 'o' dark outline, 'd' deep green, 'm' mid green,
+  // 'l' light green, 'h' highlight, 'v' vein, 's' brown stem
+  const palette: Record<string, string> = {
+    o: '#1a3d0a',
+    d: '#2c6b12',
+    m: '#44991e',
+    l: '#64c42f',
+    h: '#8ce64c',
+    v: '#21540c',
+    s: '#5c3c1e',
   };
 
+  let grid: string[];
   if (variant === 0) {
-    // Classic Minecraft Oak leaf cluster (8x8 pixel cluster in 16x16 canvas)
-    const pixels: Array<[number, number, string]> = [
-      [7, 3, '#24520e'], [8, 3, '#24520e'],
-      [6, 4, '#24520e'], [7, 4, '#3f9319'], [8, 4, '#5abf25'], [9, 4, '#24520e'],
-      [5, 5, '#24520e'], [6, 5, '#3f9319'], [7, 5, '#75d635'], [8, 5, '#5abf25'], [9, 5, '#317513'], [10, 5, '#24520e'],
-      [5, 6, '#24520e'], [6, 6, '#317513'], [7, 6, '#3f9319'], [8, 6, '#75d635'], [9, 6, '#3f9319'], [10, 6, '#24520e'],
-      [5, 7, '#1b3d0a'], [6, 7, '#3f9319'], [7, 7, '#2a6311'], [8, 7, '#3f9319'], [9, 7, '#317513'], [10, 7, '#1b3d0a'],
-      [6, 8, '#1b3d0a'], [7, 8, '#317513'], [8, 8, '#24520e'], [9, 8, '#1b3d0a'],
-      [7, 9, '#1b3d0a'], [8, 9, '#1b3d0a'],
-      [7, 10, '#3a2711'],
+    // Classic pointed Minecraft-style leaf with clear tip, rounded blade, midrib vein & stem
+    grid = [
+      '.......oo.......',
+      '......olho......',
+      '.....olmho......',
+      '....ollvmlo.....',
+      '...ollmvmdlo....',
+      '..ollmdvmmdlo...',
+      '..olmmvvmdmdo...',
+      '..odmmvmmmddo...',
+      '..odmdvmmdddo...',
+      '...odmvmdmdo....',
+      '...odddvdddo....',
+      '....oodvdoo.....',
+      '.....oovoo......',
+      '.......s........',
+      '......ss........',
+      '................',
     ];
-    for (const [x, y, c] of pixels) px(x, y, c);
   } else if (variant === 1) {
-    // Slender Flutter Leaf (curved leaflet)
-    const pixels: Array<[number, number, string]> = [
-      [6, 3, '#2e6b15'], [7, 3, '#75d635'],
-      [5, 4, '#204f0d'], [6, 4, '#47a11f'], [7, 4, '#8be446'], [8, 4, '#2e6b15'],
-      [5, 5, '#204f0d'], [6, 5, '#388317'], [7, 5, '#56b828'], [8, 5, '#204f0d'],
-      [6, 6, '#204f0d'], [7, 6, '#47a11f'], [8, 6, '#6ecf31'], [9, 6, '#204f0d'],
-      [7, 7, '#183b0a'], [8, 7, '#388317'], [9, 7, '#56b828'], [10, 7, '#183b0a'],
-      [8, 8, '#183b0a'], [9, 8, '#2e6b15'], [10, 8, '#183b0a'],
-      [9, 9, '#183b0a'],
+    // Slender diagonal botanical leaf with curved midrib & petiole stem
+    grid = [
+      '..........ooo...',
+      '.........olho...',
+      '........olhho...',
+      '.......ollvlo...',
+      '......ollvmmo...',
+      '.....ollvmmdo...',
+      '....olmvmmddo...',
+      '...olmvmmddo....',
+      '...omvmmdmdo....',
+      '...odvmdddo.....',
+      '...odvdddo......',
+      '..odvddoo.......',
+      '..osooo.........',
+      '.ss.............',
+      '................',
+      '................',
     ];
-    for (const [x, y, c] of pixels) px(x, y, c);
   } else {
-    // Diamond Voxel Flake (bright canopy oak)
-    const pixels: Array<[number, number, string]> = [
-      [7, 4, '#54b025'], [8, 4, '#81e03f'],
-      [6, 5, '#2b6613'], [7, 5, '#68c830'], [8, 5, '#99ec4f'], [9, 5, '#3b891a'],
-      [5, 6, '#1e480c'], [6, 6, '#4da821'], [7, 6, '#68c830'], [8, 6, '#54b025'], [9, 6, '#1e480c'],
-      [6, 7, '#1e480c'], [7, 7, '#3b891a'], [8, 7, '#4da821'], [9, 7, '#1e480c'],
-      [7, 8, '#153208'], [8, 8, '#2b6613'],
+    // Bullet-clipped / notched oak leaf shard with jagged edge & vein
+    grid = [
+      '................',
+      '......oo........',
+      '.....olho.......',
+      '....olmvlo......',
+      '...ollvmmho.....',
+      '..ollmvmdoo.....',
+      '..olmmvdo.......',
+      '..odmvmdlo......',
+      '...odmvmmho.....',
+      '...odmvmddo.....',
+      '....odvdddo.....',
+      '.....ovddo......',
+      '......oso.......',
+      '......s.........',
+      '................',
+      '................',
     ];
-    for (const [x, y, c] of pixels) px(x, y, c);
+  }
+
+  for (let y = 0; y < size; y++) {
+    const row = grid[y];
+    for (let x = 0; x < size; x++) {
+      const ch = row[x];
+      if (ch === '.' || !ch) continue;
+      const color = palette[ch];
+      if (!color) continue;
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, 1, 1);
+    }
   }
 
   const tex = new THREE.CanvasTexture(canvas);

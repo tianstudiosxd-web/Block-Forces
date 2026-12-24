@@ -18,6 +18,7 @@ import {
   useViewportSize,
 } from '../lib/touchHud';
 import { soundEngine } from '../lib/soundEngine';
+import { MedkitIcon3D } from './MedkitIcon3D';
 
 interface TouchHudEditorProps {
   initialLayout: TouchHudLayout;
@@ -175,6 +176,24 @@ export function TouchHudEditor({
       return (
         <div className="ore-btn-stone font-mc-ten flex h-full w-full items-center justify-center text-[11px] uppercase">
           Jump
+        </div>
+      );
+    }
+    if (id === 'crouch') {
+      return (
+        <div className="ore-btn-stone font-mc-ten flex h-full w-full items-center justify-center text-[10px] uppercase">
+          Crouch
+        </div>
+      );
+    }
+    if (id === 'medkit') {
+      return (
+        <div className="ore-btn-stone flex h-full w-full flex-col items-center justify-center">
+          <MedkitIcon3D
+            alt="Medkit"
+            className="h-[44%] w-[44%] object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
+          />
+          <span className="font-mc-ten text-[9px] leading-none text-white">2</span>
         </div>
       );
     }

@@ -123,8 +123,8 @@ export function ModeSelectModal({
     {
       id: 'target_range',
       title: 'Target Range',
-      subtitle: '60s Aim Challenge',
-      detail: 'Test your loadout against moving redstone target blocks to sharpen aim and earn XP bonuses.',
+      subtitle: 'Free Aim Practice',
+      detail: 'Practice shooting against moving redstone targets with no timer and no points earned.',
       color: 'bg-[#2d5d9f]',
       icon: <Crosshair className="h-6 w-6" />,
     },
@@ -273,7 +273,7 @@ export function LoadoutModal({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  {renderBar('Damage', w.damage * w.pellets, 100, '#e55c4c')}
+                  {renderBar('Damage', w.damage * w.pellets, 120, '#e55c4c')}
                   {renderBar('Fire Rate', Math.round(w.fireRate * 10), 115, '#ffd24d')}
                   {renderBar('Mag Size', w.magSize, 40, '#63b8ff')}
                   {renderBar(

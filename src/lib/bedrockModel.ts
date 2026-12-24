@@ -1,8 +1,13 @@
 import * as THREE from 'three';
+import type { PrimaryWeaponId } from '../types/blockForce';
 
 export const AK47_GEO_URL = '/assets/aistudio/ak47_geo_b9552318.json';
 export const AK47_ANIM_URL = '/assets/aistudio/ak47.animation_65e1fec4.json';
 export const AK47_TEX_URL = '/assets/aistudio/ak47_914136e0.png';
+
+export const AWP_GEO_URL = '/assets/aistudio/ai_awp_geo_bd0666c6.json';
+export const AWP_ANIM_URL = '/assets/aistudio/ai_awp.animation_ef21a9e2.json';
+export const AWP_TEX_URL = '/assets/aistudio/ai_awp_f0c69db1.png';
 
 const BEDROCK_UNIT_SCALE = 1 / 16;
 const DEG2RAD = Math.PI / 180;
@@ -16,10 +21,56 @@ const DEFAULT_HIDDEN_BONES = new Set<string>([
   'mount',
 ]);
 
+const AWP_HIDDEN_BONES = new Set<string>([
+  'mag_extended',
+]);
+
 const ADDITIONAL_MAG_CLIPS = new Set<string>([
   'animation.ak47.reload',
   'animation.ak47.reload_ads',
 ]);
+
+interface WeaponAssetConfig {
+  geoUrl: string;
+  animUrl: string;
+  texUrl: string;
+  animPrefix: string;
+  hiddenBones: Set<string>;
+  additionalMagClips: Set<string>;
+  adsBoneOffset: Vec3Tuple;
+  shellBoneName: string;
+  shellStripBeforeZ: number | null;
+  magCloneBoneName: string | null;
+}
+
+const WEAPON_ASSET_CONFIGS: Record<PrimaryWeaponId, WeaponAssetConfig> = {
+  ak47: {
+    geoUrl: AK47_GEO_URL,
+    animUrl: AK47_ANIM_URL,
+    texUrl: AK47_TEX_URL,
+    animPrefix: 'ak47',
+    hiddenBones: DEFAULT_HIDDEN_BONES,
+    additionalMagClips: ADDITIONAL_MAG_CLIPS,
+    adsBoneOffset: [0, 0, 0],
+    shellBoneName: '762x2',
+    // Strip the copper/yellow projectile tip (z <= -4.703) while safely keeping the hollow steel mouth (z >= -4.338)
+    shellStripBeforeZ: -4.5,
+    magCloneBoneName: 'mag_standard',
+  },
+  awp: {
+    geoUrl: AWP_GEO_URL,
+    animUrl: AWP_ANIM_URL,
+    texUrl: AWP_TEX_URL,
+    animPrefix: 'ai_awp',
+    hiddenBones: AWP_HIDDEN_BONES,
+    additionalMagClips: new Set<string>(),
+    // Center AI AWP iron sights dead-on the player crosshair (cancels +0.2 X residual between idle [3.23] and ads [-3.03])
+    adsBoneOffset: [-0.2, 0.836, 0],
+    shellBoneName: '86x5',
+    shellStripBeforeZ: null,
+    magCloneBoneName: null,
+  },
+};
 
 type Vec3Tuple = [number, number, number];
 
@@ -138,12 +189,27 @@ interface CachedAk47Assets {
   texture: THREE.Texture;
 }
 
-let cachedAssetsPromise: Promise<CachedAk47Assets> | null = null;
+const cachedAssetsPromises = new Map<PrimaryWeaponId, Promise<CachedAk47Assets>>();
+
+function parseMolangScalar(val: unknown): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (typeof val === 'string') {
+    const scopeZeroMatch = val.match(/v\.scope\s*==\s*0\s*\)\s*\?\s*([+-]?\d*\.?\d+)/);
+    if (scopeZeroMatch) return Number(scopeZeroMatch[1]) || 0;
+    const direct = Number(val);
+    return Number.isFinite(direct) ? direct : 0;
+  }
+  return 0;
+}
 
 function toVec3(val: number | Vec3Tuple | undefined, fallback: Vec3Tuple): Vec3Tuple {
   if (typeof val === 'number') return [val, val, val];
+  if (typeof val === 'string') {
+    const s = parseMolangScalar(val);
+    return [s, s, s];
+  }
   if (Array.isArray(val) && val.length >= 3) {
-    return [Number(val[0]) || 0, Number(val[1]) || 0, Number(val[2]) || 0];
+    return [parseMolangScalar(val[0]), parseMolangScalar(val[1]), parseMolangScalar(val[2])];
   }
   return fallback;
 }
@@ -225,16 +291,50 @@ function compileAnimations(file: BedrockAnimFile): Map<string, CompiledClip> {
   return map;
 }
 
-function catmullRomComponent(p0: number, p1: number, p2: number, p3: number, t: number): number {
+/**
+ * Monotone-safe cubic Hermite tangent on one axis for segment [p1 -> p2] with neighbors p0, p3
+ * and actual keyframe time spans dtPrev, dtCur, dtNext. Prevents overshoot/whiplash spikes
+ * when keyframe spacing is uneven (e.g., 0.05s next to 0.20s).
+ */
+function smoothHermiteComponent(
+  p0: number,
+  p1: number,
+  p2: number,
+  p3: number,
+  dtPrev: number,
+  dtCur: number,
+  dtNext: number,
+  t: number,
+): number {
+  const secCur = (p2 - p1) / dtCur;
+  // Weighted finite-difference tangents proportional to actual keyframe spans
+  let m1 = dtPrev > 1e-6 ? (((p1 - p0) / dtPrev) * dtCur + secCur * dtPrev) / (dtPrev + dtCur) : secCur;
+  let m2 = dtNext > 1e-6 ? (secCur * dtNext + ((p3 - p2) / dtNext) * dtCur) / (dtCur + dtNext) : secCur;
+
+  // Fritsch-Carlson monotonicity clamp eliminates spline ringing/overshoot at peaks & reversals
+  if (Math.abs(secCur) < 1e-6) {
+    m1 = 0;
+    m2 = 0;
+  } else {
+    if (m1 * secCur < 0) m1 = 0;
+    if (m2 * secCur < 0) m2 = 0;
+    const r1 = m1 / secCur;
+    const r2 = m2 / secCur;
+    const rSq = r1 * r1 + r2 * r2;
+    if (rSq > 9) {
+      const s = 3 / Math.sqrt(rSq);
+      m1 *= s;
+      m2 *= s;
+    }
+  }
+
   const t2 = t * t;
   const t3 = t2 * t;
-  return (
-    0.5 *
-    (2 * p1 +
-      (-p0 + p2) * t +
-      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
-      (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
-  );
+  const h00 = 2 * t3 - 3 * t2 + 1;
+  const h10 = t3 - 2 * t2 + t;
+  const h01 = -2 * t3 + 3 * t2;
+  const h11 = t3 - t2;
+  return h00 * p1 + h10 * (m1 * dtCur) + h01 * p2 + h11 * (m2 * dtCur);
 }
 
 function sampleChannel(ch: CompiledChannel, time: number, out: Vec3Tuple): Vec3Tuple {
@@ -290,14 +390,18 @@ function sampleChannel(ch: CompiledChannel, time: number, out: Vec3Tuple): Vec3T
   const span = k2.time - k1.time;
   const t = span > 1e-6 ? Math.max(0, Math.min(1, (time - k1.time) / span)) : 0;
 
-  if (k1.lerpMode === 'catmullrom' || k2.lerpMode === 'catmullrom') {
-    const p0 = i === 0 ? k1.post : kfs[i - 1].post;
+  if ((k1.lerpMode === 'catmullrom' || k2.lerpMode === 'catmullrom') && span > 1e-6) {
+    const hasPrev = i > 0;
+    const hasNext = i + 2 < n;
+    const p0 = hasPrev ? kfs[i - 1].post : k1.post;
     const p1 = k1.post;
     const p2 = k2.pre;
-    const p3 = i + 2 >= n ? k2.pre : kfs[i + 2].pre;
-    out[0] = catmullRomComponent(p0[0], p1[0], p2[0], p3[0], t);
-    out[1] = catmullRomComponent(p0[1], p1[1], p2[1], p3[1], t);
-    out[2] = catmullRomComponent(p0[2], p1[2], p2[2], p3[2], t);
+    const p3 = hasNext ? kfs[i + 2].pre : k2.pre;
+    const dtPrev = hasPrev ? Math.max(0, k1.time - kfs[i - 1].time) : 0;
+    const dtNext = hasNext ? Math.max(0, kfs[i + 2].time - k2.time) : 0;
+    out[0] = smoothHermiteComponent(p0[0], p1[0], p2[0], p3[0], dtPrev, span, dtNext, t);
+    out[1] = smoothHermiteComponent(p0[1], p1[1], p2[1], p3[1], dtPrev, span, dtNext, t);
+    out[2] = smoothHermiteComponent(p0[2], p1[2], p2[2], p3[2], dtPrev, span, dtNext, t);
   } else {
     out[0] = k1.post[0] + (k2.pre[0] - k1.post[0]) * t;
     out[1] = k1.post[1] + (k2.pre[1] - k1.post[1]) * t;
@@ -445,19 +549,21 @@ function loadTexture(url: string): Promise<THREE.Texture> {
   });
 }
 
-async function fetchAk47Assets(): Promise<CachedAk47Assets> {
-  if (cachedAssetsPromise) return cachedAssetsPromise;
-  cachedAssetsPromise = (async () => {
+async function fetchWeaponAssets(weaponId: PrimaryWeaponId): Promise<CachedAk47Assets> {
+  const existing = cachedAssetsPromises.get(weaponId);
+  if (existing) return existing;
+  const cfg = WEAPON_ASSET_CONFIGS[weaponId];
+  const promise = (async () => {
     const [geoRes, animRes, texture] = await Promise.all([
-      fetch(AK47_GEO_URL).then((r) => {
-        if (!r.ok) throw new Error(`Failed to load ${AK47_GEO_URL}`);
+      fetch(cfg.geoUrl).then((r) => {
+        if (!r.ok) throw new Error(`Failed to load ${cfg.geoUrl}`);
         return r.json() as Promise<BedrockGeoFile>;
       }),
-      fetch(AK47_ANIM_URL).then((r) => {
-        if (!r.ok) throw new Error(`Failed to load ${AK47_ANIM_URL}`);
+      fetch(cfg.animUrl).then((r) => {
+        if (!r.ok) throw new Error(`Failed to load ${cfg.animUrl}`);
         return r.json() as Promise<BedrockAnimFile>;
       }),
-      loadTexture(AK47_TEX_URL),
+      loadTexture(cfg.texUrl),
     ]);
 
     const geo = geoRes['minecraft:geometry']?.[0];
@@ -465,7 +571,8 @@ async function fetchAk47Assets(): Promise<CachedAk47Assets> {
     const clips = compileAnimations(animRes);
     return { geo, clips, texture };
   })();
-  return cachedAssetsPromise;
+  cachedAssetsPromises.set(weaponId, promise);
+  return promise;
 }
 
 function buildPolyMeshGeometry(
@@ -686,13 +793,37 @@ function buildPolyMeshGeometry(
   return geometry;
 }
 
+interface PlacedFace {
+  nx: number;
+  ny: number;
+  nz: number;
+  d: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+const _cubeQuat = new THREE.Quaternion();
+const _cubeEuler = new THREE.Euler();
+const _cubeVert = new THREE.Vector3();
+const _cubeNorm = new THREE.Vector3();
+
 function buildCubeGeometry(
   cube: BedrockCube,
   bonePivot: Vec3Tuple,
   texW: number,
   texH: number,
+  actualTexW = 256,
+  actualTexH = 256,
+  placedFaces?: PlacedFace[],
+  spaceOffset: Vec3Tuple = [0, 0, 0],
 ): THREE.BufferGeometry {
   const inf = cube.inflate ?? 0;
+  const insetU = 0.14 / Math.max(64, actualTexW);
+  const insetV = 0.14 / Math.max(64, actualTexH);
   const [ox, oy, oz] = cube.origin;
   const [sx, sy, sz] = cube.size;
 
@@ -703,22 +834,67 @@ function buildCubeGeometry(
   const z0 = oz - inf - bonePivot[2];
   const z1 = oz + sz + inf - bonePivot[2];
 
+  const hasRot = Boolean(
+    cube.rotation &&
+      (Math.abs(cube.rotation[0]) > 1e-4 ||
+        Math.abs(cube.rotation[1]) > 1e-4 ||
+        Math.abs(cube.rotation[2]) > 1e-4),
+  );
+  let pivX = 0;
+  let pivY = 0;
+  let pivZ = 0;
+  if (hasRot && cube.rotation) {
+    const cp = cube.pivot ?? [0, 0, 0];
+    pivX = -(cp[0] - bonePivot[0]);
+    pivY = cp[1] - bonePivot[1];
+    pivZ = cp[2] - bonePivot[2];
+    // Canonical Blockbench/Bedrock-to-Three.js rotation conversion (X-mirrored): (-rx, -ry, +rz) in ZYX order
+    _cubeEuler.set(
+      -cube.rotation[0] * DEG2RAD,
+      -cube.rotation[1] * DEG2RAD,
+      cube.rotation[2] * DEG2RAD,
+      'ZYX',
+    );
+    _cubeQuat.setFromEuler(_cubeEuler);
+  }
+
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
 
   const uvDict = Array.isArray(cube.uv) ? null : cube.uv;
 
-  const getFaceUv = (face: 'north' | 'south' | 'east' | 'west' | 'up' | 'down'): [number, number, number, number] => {
+  const getFaceUv = (
+    face: 'north' | 'south' | 'east' | 'west' | 'up' | 'down',
+  ): [number, number, number, number] | null => {
+    if (Array.isArray(cube.uv)) {
+      return [0, 0, 0, 0];
+    }
     const fd = uvDict?.[face];
-    if (!fd) return [0, 0, 0, 0];
+    if (!fd) return null;
     const [u, v] = fd.uv;
     const [du, dv] = fd.uv_size ?? [0, 0];
-    const u0 = u / texW;
-    const u1 = (u + du) / texW;
+    if (Math.abs(du) < 1e-6 && Math.abs(dv) < 1e-6) return null;
+    let u0 = u / texW;
+    let u1 = (u + du) / texW;
     // flipY=true in Three.js means v=0 is bottom of PNG, whereas Bedrock cube UV starts at top-left
-    const v0 = 1 - v / texH;
-    const v1 = 1 - (v + dv) / texH;
+    let v0 = 1 - v / texH;
+    let v1 = 1 - (v + dv) / texH;
+    // Inset slightly toward the face UV center so half-pixel Bedrock atlases never bleed neighbor texels
+    const uMid = (u0 + u1) * 0.5;
+    const vMid = (v0 + v1) * 0.5;
+    const uHalf = Math.abs(u1 - u0) * 0.5;
+    const vHalf = Math.abs(v1 - v0) * 0.5;
+    if (uHalf > 1e-6) {
+      const su = Math.min(insetU, uHalf * 0.28);
+      u0 += u0 < uMid ? su : -su;
+      u1 += u1 < uMid ? su : -su;
+    }
+    if (vHalf > 1e-6) {
+      const sv = Math.min(insetV, vHalf * 0.28);
+      v0 += v0 < vMid ? sv : -sv;
+      v1 += v1 < vMid ? sv : -sv;
+    }
     return [u0, v0, u1, v1];
   };
 
@@ -728,55 +904,248 @@ function buildCubeGeometry(
     p2: Vec3Tuple,
     p3: Vec3Tuple,
     n: Vec3Tuple,
-    u0: number,
-    v0: number,
-    u1: number,
-    v1: number,
+    t0: [number, number],
+    t1: [number, number],
+    t2: [number, number],
+    t3: [number, number],
   ) => {
-    const verts: Vec3Tuple[] = [p0, p1, p2, p0, p2, p3];
-    const uvsArr: [number, number][] = [
-      [u0, v0],
-      [u1, v0],
-      [u1, v1],
-      [u0, v0],
-      [u1, v1],
-      [u0, v1],
-    ];
+    let nx = n[0];
+    let ny = n[1];
+    let nz = n[2];
+    if (hasRot) {
+      _cubeNorm.set(nx, ny, nz).applyQuaternion(_cubeQuat);
+      nx = _cubeNorm.x;
+      ny = _cubeNorm.y;
+      nz = _cubeNorm.z;
+    }
+
+    // Rotate all 4 quad corners into bone-local space first so coplanar overlap checks are exact
+    const corners: Vec3Tuple[] = [p0, p1, p2, p3];
+    const rCorners: Vec3Tuple[] = new Array(4);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+
+    for (let i = 0; i < 4; i++) {
+      let vx = corners[i][0];
+      let vy = corners[i][1];
+      let vz = corners[i][2];
+      if (hasRot) {
+        _cubeVert.set(vx - pivX, vy - pivY, vz - pivZ).applyQuaternion(_cubeQuat);
+        vx = _cubeVert.x + pivX;
+        vy = _cubeVert.y + pivY;
+        vz = _cubeVert.z + pivZ;
+      }
+      rCorners[i] = [vx, vy, vz];
+      const wx = vx + spaceOffset[0];
+      const wy = vy + spaceOffset[1];
+      const wz = vz + spaceOffset[2];
+      if (wx < minX) minX = wx;
+      if (wx > maxX) maxX = wx;
+      if (wy < minY) minY = wy;
+      if (wy > maxY) maxY = wy;
+      if (wz < minZ) minZ = wz;
+      if (wz > maxZ) maxZ = wz;
+      cx += wx;
+      cy += wy;
+      cz += wz;
+    }
+    cx *= 0.25;
+    cy *= 0.25;
+    cz *= 0.25;
+
+    // Separate coplanar overlapping faces along their outward normal (same + opposite facing for DoubleSide)
+    let nudge = 0;
+    if (placedFaces) {
+      const planeD = nx * cx + ny * cy + nz * cz;
+      const step = 0.007;
+      const minSep = 0.005;
+      const matchingDs: number[] = [];
+      for (let fi = 0; fi < placedFaces.length; fi++) {
+        const pf = placedFaces[fi];
+        const dot = nx * pf.nx + ny * pf.ny + nz * pf.nz;
+        if (Math.abs(dot) < 0.995) continue;
+        const refD = dot >= 0 ? pf.d : -pf.d;
+        if (Math.abs(planeD - refD) > 0.14) continue;
+        const eps = 0.015;
+        if (maxX < pf.minX - eps || pf.maxX < minX - eps) continue;
+        if (maxY < pf.minY - eps || pf.maxY < minY - eps) continue;
+        if (maxZ < pf.minZ - eps || pf.maxZ < minZ - eps) continue;
+        const ox = Math.min(maxX, pf.maxX) - Math.max(minX, pf.minX);
+        const oy = Math.min(maxY, pf.maxY) - Math.max(minY, pf.minY);
+        const oz = Math.min(maxZ, pf.maxZ) - Math.max(minZ, pf.minZ);
+        const axes = (ox > 0.005 ? 1 : 0) + (oy > 0.005 ? 1 : 0) + (oz > 0.005 ? 1 : 0);
+        if (axes >= 2) {
+          matchingDs.push(refD);
+        }
+      }
+
+      if (matchingDs.length > 0) {
+        let bestK = 0;
+        let bestDist = -1;
+        for (let k = 0; k <= 16; k++) {
+          const candD = planeD + k * step;
+          let closest = Infinity;
+          for (let mi = 0; mi < matchingDs.length; mi++) {
+            const dist = Math.abs(candD - matchingDs[mi]);
+            if (dist < closest) closest = dist;
+          }
+          if (closest >= minSep) {
+            bestK = k;
+            bestDist = closest;
+            break;
+          }
+          if (closest > bestDist) {
+            bestDist = closest;
+            bestK = k;
+          }
+        }
+        nudge = bestK * step;
+      }
+
+      placedFaces.push({
+        nx,
+        ny,
+        nz,
+        d: planeD + nudge,
+        minX,
+        maxX,
+        minY,
+        maxY,
+        minZ,
+        maxZ,
+      });
+    }
+
+    const offX = nx * nudge;
+    const offY = ny * nudge;
+    const offZ = nz * nudge;
+    const qIndices = [0, 1, 2, 0, 2, 3];
+    const tcs: [number, number][] = [t0, t1, t2, t0, t2, t3];
     for (let i = 0; i < 6; i++) {
-      positions.push(verts[i][0], verts[i][1], verts[i][2]);
-      normals.push(n[0], n[1], n[2]);
-      uvs.push(uvsArr[i][0], uvsArr[i][1]);
+      const rv = rCorners[qIndices[i]];
+      positions.push(rv[0] + offX, rv[1] + offY, rv[2] + offZ);
+      normals.push(nx, ny, nz);
+      uvs.push(tcs[i][0], tcs[i][1]);
     }
   };
 
+  // Skip omitted faces so Bedrock models with partial UV maps (like AI AWP) never emit stretched (0,0) quads.
+  // Triangle winding is strictly outward CCW in right-handed Three.js space.
+
   // north (-Z)
   {
-    const [u0, v0, u1, v1] = getFaceUv('north');
-    addQuad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, -1], u1, v1, u0, v0);
+    const f = getFaceUv('north');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x1, y0, z0],
+        [x0, y0, z0],
+        [x0, y1, z0],
+        [x1, y1, z0],
+        [0, 0, -1],
+        [u0, v1],
+        [u1, v1],
+        [u1, v0],
+        [u0, v0],
+      );
+    }
   }
   // south (+Z)
   {
-    const [u0, v0, u1, v1] = getFaceUv('south');
-    addQuad([x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [0, 0, 1], u1, v1, u0, v0);
+    const f = getFaceUv('south');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x0, y0, z1],
+        [x1, y0, z1],
+        [x1, y1, z1],
+        [x0, y1, z1],
+        [0, 0, 1],
+        [u0, v1],
+        [u1, v1],
+        [u1, v0],
+        [u0, v0],
+      );
+    }
   }
-  // mirrored +X uses Bedrock east/west swapped
+  // mirrored +X (x1 = -ox) corresponds to Bedrock -X, which is the 'east' face
   {
-    const [u0, v0, u1, v1] = getFaceUv('west');
-    addQuad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [1, 0, 0], u0, v1, u1, v0);
+    const f = getFaceUv('east');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x1, y0, z1],
+        [x1, y0, z0],
+        [x1, y1, z0],
+        [x1, y1, z1],
+        [1, 0, 0],
+        [u1, v1],
+        [u0, v1],
+        [u0, v0],
+        [u1, v0],
+      );
+    }
   }
+  // mirrored -X (x0 = -(ox+sx)) corresponds to Bedrock +X, which is the 'west' face
   {
-    const [u0, v0, u1, v1] = getFaceUv('east');
-    addQuad([x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [-1, 0, 0], u0, v1, u1, v0);
+    const f = getFaceUv('west');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x0, y0, z0],
+        [x0, y0, z1],
+        [x0, y1, z1],
+        [x0, y1, z0],
+        [-1, 0, 0],
+        [u1, v1],
+        [u0, v1],
+        [u0, v0],
+        [u1, v0],
+      );
+    }
   }
   // up (+Y)
   {
-    const [u0, v0, u1, v1] = getFaceUv('up');
-    addQuad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0], u1, v0, u0, v1);
+    const f = getFaceUv('up');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x0, y1, z1],
+        [x1, y1, z1],
+        [x1, y1, z0],
+        [x0, y1, z0],
+        [0, 1, 0],
+        [u1, v1],
+        [u0, v1],
+        [u0, v0],
+        [u1, v0],
+      );
+    }
   }
   // down (-Y)
   {
-    const [u0, v0, u1, v1] = getFaceUv('down');
-    addQuad([x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], [0, -1, 0], u1, v1, u0, v0);
+    const f = getFaceUv('down');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x0, y0, z0],
+        [x1, y0, z0],
+        [x1, y0, z1],
+        [x0, y0, z1],
+        [0, -1, 0],
+        [u1, v0],
+        [u0, v0],
+        [u0, v1],
+        [u1, v1],
+      );
+    }
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -892,7 +1261,16 @@ interface BoneNode {
   restRotDeg: Vec3Tuple; // raw Bedrock degrees
 }
 
-export interface Ak47Rig {
+export interface ClonedWeaponProp {
+  mesh: THREE.Object3D;
+  restY: number;
+  restRotX: number;
+  restRotZ: number;
+}
+
+export interface WeaponRig {
+  /** Which primary weapon ID this rig represents */
+  weaponId: PrimaryWeaponId;
   /** Root group ready to mount in Three.js scene (already scaled by 1/16 and rotated to face -Z) */
   root: THREE.Group;
   /** World-queryable muzzle flash bone */
@@ -911,6 +1289,14 @@ export interface Ak47Rig {
   update: (dt: number) => void;
   /** Get current world position of muzzle flash bone */
   getMuzzleWorldPosition: (target: THREE.Vector3) => THREE.Vector3;
+  /** Get current world position of ejection port / shell bone */
+  getShellWorldPosition: (target: THREE.Vector3) => boolean;
+  /** Get current world position of primary magazine bone */
+  getMagWorldPosition: (target: THREE.Vector3) => boolean;
+  /** Clone the weapon's exact real Bedrock spent bullet casing bone for Layer-0 world physics */
+  cloneShellObject: () => ClonedWeaponProp | null;
+  /** Clone the weapon's exact real Bedrock magazine bone for Layer-0 world physics (AK-47 only) */
+  cloneMagObject: () => ClonedWeaponProp | null;
   /** Get current world positions of the exact in-game righthand and lefthand palm grips */
   getHandGripWorldPositions: (rightOut: THREE.Vector3, leftOut: THREE.Vector3) => boolean;
   /** Get current animation camera bone rotation offset (radians, XYZ applied as ZYX) */
@@ -919,7 +1305,9 @@ export interface Ak47Rig {
   dispose: () => void;
 }
 
-export interface LoadAk47Options {
+export type Ak47Rig = WeaponRig;
+
+export interface LoadWeaponOptions {
   showHands?: boolean;
   scaleMultiplier?: number;
   castShadow?: boolean;
@@ -932,7 +1320,16 @@ export interface LoadAk47Options {
   onActionInterrupted?: (prevClipName: string) => void;
 }
 
-export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Rig> {
+export type LoadAk47Options = LoadWeaponOptions;
+
+export async function loadAk47Rig(options: LoadWeaponOptions = {}): Promise<WeaponRig> {
+  return loadWeaponRig('ak47', options);
+}
+
+export async function loadWeaponRig(
+  weaponId: PrimaryWeaponId = 'ak47',
+  options: LoadWeaponOptions = {},
+): Promise<WeaponRig> {
   const {
     showHands = true,
     scaleMultiplier = 1,
@@ -943,7 +1340,9 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
     onActionInterrupted,
   } = options;
 
-  const { geo, clips, texture } = await fetchAk47Assets();
+  const cfg = WEAPON_ASSET_CONFIGS[weaponId];
+  const { animPrefix } = cfg;
+  const { geo, clips, texture } = await fetchWeaponAssets(weaponId);
   const texW = geo.description.texture_width || 128;
   const texH = geo.description.texture_height || 128;
 
@@ -970,6 +1369,11 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
   bulletMaterial.polygonOffsetFactor = -2;
   bulletMaterial.polygonOffsetUnits = -2;
 
+  const sightMaterial = material.clone();
+  sightMaterial.polygonOffset = true;
+  sightMaterial.polygonOffsetFactor = -3;
+  sightMaterial.polygonOffsetUnits = -3;
+
   const handMaterial = handTexture
     ? new THREE.MeshStandardMaterial({
         map: handTexture,
@@ -983,17 +1387,19 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
 
   const geometries: THREE.BufferGeometry[] = [];
   const root = new THREE.Group();
-  root.name = 'ak47_root';
+  root.name = `${weaponId}_root`;
 
   // Wrapper converts Bedrock idle rotation [0, -180, 0] + mirror X so the gun faces -Z in Three.js
   const wrapper = new THREE.Group();
-  wrapper.name = 'ak47_bedrock_wrapper';
+  wrapper.name = `${weaponId}_bedrock_wrapper`;
   wrapper.rotation.y = Math.PI;
   wrapper.scale.setScalar(BEDROCK_UNIT_SCALE * scaleMultiplier);
   root.add(wrapper);
 
   const boneMap = new Map<string, BoneNode>();
   const rawPivots = new Map<string, Vec3Tuple>();
+  // Shared rest-space face registry prevents coplanar Z-fighting across overlapping Bedrock cubes (e.g. AI AWP)
+  const weaponPlacedFaces: PlacedFace[] = [];
 
   for (const bDef of geo.bones) {
     rawPivots.set(bDef.name, bDef.pivot ?? [0, 0, 0]);
@@ -1023,7 +1429,7 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
       'ZYX',
     );
 
-    if (DEFAULT_HIDDEN_BONES.has(bDef.name)) {
+    if (cfg.hiddenBones.has(bDef.name)) {
       group.visible = false;
     }
     if (!showHands && (bDef.name === 'lefthand' || bDef.name === 'righthand')) {
@@ -1046,6 +1452,27 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
       const isRightHand = bDef.name === 'righthand_pos';
       const isLeftHand = bDef.name === 'lefthand_pos';
       const useSkinHand = Boolean(handMaterial && (isRightHand || isLeftHand));
+      const isSightDot =
+        bDef.name === 'fore_sight_illuminated' || bDef.name === 'rear_sight_illuminated';
+      const isHidden = cfg.hiddenBones.has(bDef.name);
+      const isMovingOrBulletBone =
+        bDef.name === 'mag_standard' ||
+        bDef.name === 'mag' ||
+        bDef.name === 'bullet_in_barrel' ||
+        bDef.name === 'bullet_in_bolt' ||
+        bDef.name === 'bullet_in_mag' ||
+        bDef.name.startsWith('86x') ||
+        bDef.name.startsWith('762x');
+      const bonePlacedFaces: PlacedFace[] | undefined =
+        isRightHand || isLeftHand || isHidden
+          ? undefined
+          : isMovingOrBulletBone
+            ? []
+            : weaponPlacedFaces;
+      const spaceOffset: Vec3Tuple = isMovingOrBulletBone
+        ? [0, 0, 0]
+        : [-pivot[0], pivot[1], pivot[2]];
+      const cubeMat = useSkinHand ? handMaterial! : isSightDot ? sightMaterial : material;
       for (const cube of bDef.cubes) {
         const isOuter = (cube.inflate ?? 0) > 0;
         const cubeGeo = useSkinHand
@@ -1060,9 +1487,19 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
                   ? [48, 48]
                   : [32, 48],
             )
-          : buildCubeGeometry(cube, pivot, texW, texH);
+          : buildCubeGeometry(
+              cube,
+              pivot,
+              texW,
+              texH,
+              actualTexW,
+              actualTexH,
+              bonePlacedFaces,
+              spaceOffset,
+            );
         geometries.push(cubeGeo);
-        const mesh = new THREE.Mesh(cubeGeo, useSkinHand ? handMaterial! : material);
+        // Use DoubleSide material so all partial-shell and hollow Bedrock cubes (169+ in AI AWP) remain 100% solid
+        const mesh = new THREE.Mesh(cubeGeo, cubeMat);
         mesh.castShadow = castShadow;
         mesh.receiveShadow = receiveShadow;
         group.add(mesh);
@@ -1087,6 +1524,12 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
   if (additionalMagBone) additionalMagBone.visible = false;
 
   const muzzleBone = boneMap.get('muzzle_flash')?.group ?? boneMap.get('muzzle_pos')?.group ?? null;
+  const shellBone = boneMap.get('shell')?.group ?? null;
+  const magBone =
+    boneMap.get('mag_standard')?.group ??
+    boneMap.get('magazine')?.group ??
+    boneMap.get('magzine')?.group ??
+    null;
 
   const extractPalmAnchor = (boneName: string): { bone: THREE.Object3D; local: THREE.Vector3 } | null => {
     const node = boneMap.get(boneName);
@@ -1106,8 +1549,8 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
   const rightPalmAnchor = extractPalmAnchor('righthand_pos');
   const leftPalmAnchor = extractPalmAnchor('lefthand_pos');
 
-  const idleClip = clips.get('animation.ak47.idle') ?? null;
-  const adsClip = clips.get('animation.ak47.ads') ?? null;
+  const idleClip = clips.get(`animation.${animPrefix}.idle`) ?? null;
+  const adsClip = clips.get(`animation.${animPrefix}.ads`) ?? null;
 
   let activeClip: CompiledClip | null = null;
   let activeTime = 0;
@@ -1117,12 +1560,24 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
   let idleTime = 0;
   let adsWeight = 0;
 
+  // Crisp low-pass state for camera bone & ADS reload roott split (zero sluggish spring delay)
+  let lastUpdateDt = 0.016;
+  let smoothRoottRx = 0;
+  let smoothRoottRy = 0;
+  let smoothRoottRz = 0;
+  let smoothCamRx = 0;
+  let smoothCamRy = 0;
+  let smoothCamRz = 0;
+
+  const isAdsReloadClip = (name: string | undefined) =>
+    name === `animation.${animPrefix}.reload_ads` || name === `animation.${animPrefix}.tacreload_ads`;
+
   const _posBuf: Vec3Tuple = [0, 0, 0];
   const _rotBuf: Vec3Tuple = [0, 0, 0];
   const _scaleBuf: Vec3Tuple = [1, 1, 1];
 
   const applyPose = () => {
-    const showAdditionalMag = activeClip !== null && ADDITIONAL_MAG_CLIPS.has(activeClip.name);
+    const showAdditionalMag = activeClip !== null && cfg.additionalMagClips.has(activeClip.name);
     if (additionalMagBone) {
       additionalMagBone.visible = showAdditionalMag;
     }
@@ -1171,15 +1626,48 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
         }
         if (actBone.rotation) {
           sampleChannel(actBone.rotation, activeTime, _rotBuf);
-          rx = node.restRotDeg[0] + _rotBuf[0];
-          ry = node.restRotDeg[1] + _rotBuf[1];
-          rz = node.restRotDeg[2] + _rotBuf[2];
+          if (node.name === 'roott' && isAdsReloadClip(activeClip?.name)) {
+            // In reload_ads / tacreload_ads the author copied the hip `camera` curve onto `roott`.
+            // Keep a crisp, controlled portion on the weapon root so iron sights stay steady,
+            // while routing the companion camera motion below for natural FPS feel.
+            const targetRx = _rotBuf[0] * 0.45;
+            const targetRy = _rotBuf[1] * 0.45;
+            const targetRz = _rotBuf[2] * 0.42;
+            const alpha = 1 - Math.exp(-16 * lastUpdateDt);
+            smoothRoottRx += (targetRx - smoothRoottRx) * alpha;
+            smoothRoottRy += (targetRy - smoothRoottRy) * alpha;
+            smoothRoottRz += (targetRz - smoothRoottRz) * alpha;
+            rx = node.restRotDeg[0] + smoothRoottRx;
+            ry = node.restRotDeg[1] + smoothRoottRy;
+            rz = node.restRotDeg[2] + smoothRoottRz;
+          } else {
+            rx = node.restRotDeg[0] + _rotBuf[0];
+            ry = node.restRotDeg[1] + _rotBuf[1];
+            rz = node.restRotDeg[2] + _rotBuf[2];
+          }
         }
         if (actBone.scale) {
           sampleChannel(actBone.scale, activeTime, _scaleBuf);
           sx = _scaleBuf[0];
           sy = _scaleBuf[1];
           sz = _scaleBuf[2];
+        }
+      }
+
+      // Gently settle ADS-reload roott smoothing back to 0 when clip finishes
+      if (node.name === 'roott' && !isAdsReloadClip(activeClip?.name)) {
+        const settle = 1 - Math.exp(-10 * lastUpdateDt);
+        smoothRoottRx += (0 - smoothRoottRx) * settle;
+        smoothRoottRy += (0 - smoothRoottRy) * settle;
+        smoothRoottRz += (0 - smoothRoottRz) * settle;
+        if (
+          Math.abs(smoothRoottRx) > 0.001 ||
+          Math.abs(smoothRoottRy) > 0.001 ||
+          Math.abs(smoothRoottRz) > 0.001
+        ) {
+          rx += smoothRoottRx;
+          ry += smoothRoottRy;
+          rz += smoothRoottRz;
         }
       }
 
@@ -1196,6 +1684,11 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
           rx += _rotBuf[0] * adsWeight;
           ry += _rotBuf[1] * adsWeight;
           rz += _rotBuf[2] * adsWeight;
+        }
+        if (node.name === 'bone') {
+          px += -cfg.adsBoneOffset[0] * adsWeight;
+          py += cfg.adsBoneOffset[1] * adsWeight;
+          pz += cfg.adsBoneOffset[2] * adsWeight;
         }
       }
 
@@ -1218,7 +1711,7 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
       } else if (node.name === 'bullet_in_mag' || node.name === 'bullet') {
         node.group.visible = !isScaleZero;
       } else if (node.name === 'bullet_in_barrel') {
-        node.group.visible = activeClip?.name !== 'animation.ak47.emptyinspect' && !isScaleZero;
+        node.group.visible = activeClip?.name !== `animation.${animPrefix}.emptyinspect` && !isScaleZero;
       }
     });
   };
@@ -1260,6 +1753,7 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
   };
 
   const update = (dt: number) => {
+    lastUpdateDt = Math.max(0, Math.min(dt, 0.05));
     if (idleClip && idleClip.duration > 0) {
       idleTime = (idleTime + dt) % idleClip.duration;
     }
@@ -1280,6 +1774,50 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
       }
     }
     applyPose();
+
+    // Authentic author-synced Bedrock `camera` bone animation (exact timing with hands, mag & bolt).
+    // For reload_ads / tacreload_ads (which omit `camera` and put it on `roott`), read from the
+    // matching hip clip's `camera` bone so scoping in or cancelling scope stays 100% FPS-authentic.
+    const activeName = activeClip?.name;
+    let camAnim = activeClip?.bones.get('camera')?.rotation;
+    let camScale = 1.0;
+    let camLambda = 24;
+
+    if (!camAnim && activeName === `animation.${animPrefix}.reload_ads`) {
+      camAnim = clips.get(`animation.${animPrefix}.reload`)?.bones.get('camera')?.rotation;
+      camScale = 1.0 - 0.35 * adsWeight;
+      camLambda = 18;
+    } else if (!camAnim && activeName === `animation.${animPrefix}.tacreload_ads`) {
+      camAnim = clips.get(`animation.${animPrefix}.tacreload`)?.bones.get('camera')?.rotation;
+      camScale = 1.0 - 0.35 * adsWeight;
+      camLambda = 18;
+    } else if (
+      activeName === `animation.${animPrefix}.reload` ||
+      activeName === `animation.${animPrefix}.tacreload` ||
+      activeName === `animation.${animPrefix}.bolt`
+    ) {
+      camLambda = 18;
+    } else if (
+      activeName === `animation.${animPrefix}.inspect` ||
+      activeName === `animation.${animPrefix}.emptyinspect`
+    ) {
+      camLambda = 18;
+    }
+
+    let targetCamX = 0;
+    let targetCamY = 0;
+    let targetCamZ = 0;
+    if (camAnim) {
+      sampleChannel(camAnim, activeTime, _rotBuf);
+      targetCamX = -_rotBuf[0] * DEG2RAD * camScale;
+      targetCamY = -_rotBuf[1] * DEG2RAD * camScale;
+      targetCamZ = _rotBuf[2] * DEG2RAD * camScale;
+    }
+
+    const camAlpha = 1 - Math.exp(-camLambda * lastUpdateDt);
+    smoothCamRx += (targetCamX - smoothCamRx) * camAlpha;
+    smoothCamRy += (targetCamY - smoothCamRy) * camAlpha;
+    smoothCamRz += (targetCamZ - smoothCamRz) * camAlpha;
   };
 
   const getMuzzleWorldPosition = (target: THREE.Vector3): THREE.Vector3 => {
@@ -1291,18 +1829,138 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
     return target;
   };
 
-  const getCameraRotationOffset = (target: THREE.Vector3): THREE.Vector3 => {
-    const camAnim = activeClip?.bones.get('camera')?.rotation;
-    if (!camAnim) {
-      target.set(0, 0, 0);
-      return target;
+  const getShellWorldPosition = (target: THREE.Vector3): boolean => {
+    if (!shellBone) return false;
+    shellBone.getWorldPosition(target);
+    return true;
+  };
+
+  const getMagWorldPosition = (target: THREE.Vector3): boolean => {
+    if (!magBone) return false;
+    magBone.getWorldPosition(target);
+    return true;
+  };
+
+  const stripFrontTriangles = (
+    src: THREE.BufferGeometry,
+    minZ: number,
+  ): THREE.BufferGeometry => {
+    const posAttr = src.getAttribute('position') as THREE.BufferAttribute;
+    const normAttr = src.getAttribute('normal') as THREE.BufferAttribute | undefined;
+    const uvAttr = src.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    const outPos: number[] = [];
+    const outNorm: number[] = [];
+    const outUv: number[] = [];
+
+    for (let i = 0; i + 2 < posAttr.count; i += 3) {
+      const z0 = posAttr.getZ(i);
+      const z1 = posAttr.getZ(i + 1);
+      const z2 = posAttr.getZ(i + 2);
+      if (z0 < minZ || z1 < minZ || z2 < minZ) continue;
+      for (let k = 0; k < 3; k++) {
+        const idx = i + k;
+        outPos.push(posAttr.getX(idx), posAttr.getY(idx), posAttr.getZ(idx));
+        if (normAttr) outNorm.push(normAttr.getX(idx), normAttr.getY(idx), normAttr.getZ(idx));
+        if (uvAttr) outUv.push(uvAttr.getX(idx), uvAttr.getY(idx));
+      }
     }
-    sampleChannel(camAnim, activeTime, _rotBuf);
-    target.set(
-      -_rotBuf[0] * DEG2RAD,
-      -_rotBuf[1] * DEG2RAD,
-      _rotBuf[2] * DEG2RAD,
+
+    const stripped = new THREE.BufferGeometry();
+    stripped.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+    if (outNorm.length > 0) stripped.setAttribute('normal', new THREE.Float32BufferAttribute(outNorm, 3));
+    if (outUv.length > 0) stripped.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2));
+    stripped.computeBoundingSphere();
+    geometries.push(stripped);
+    return stripped;
+  };
+
+  // Cache stripped spent-casing geometry per rig so firing allocates zero BufferGeometries
+  const strippedShellGeos = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
+
+  const buildClonedBoneProp = (
+    boneName: string | null,
+    layOnBroadSide: boolean,
+    stripBeforeZ: number | null = null,
+  ): ClonedWeaponProp | null => {
+    if (!boneName) return null;
+    const node = boneMap.get(boneName);
+    if (!node) return null;
+
+    // Gather ONLY the meshes directly owned by this exact Bedrock bone (no bullets inside mag, no head_g projectile)
+    const inner = new THREE.Group();
+    inner.rotation.order = 'ZYX';
+    // Bake the bone's own rest rotation (e.g., AI AWP 86x5 has [90, 0, 0] so the casing lies along Z)
+    inner.rotation.set(
+      -node.restRotDeg[0] * DEG2RAD,
+      -node.restRotDeg[1] * DEG2RAD,
+      node.restRotDeg[2] * DEG2RAD,
+      'ZYX',
     );
+    let meshCount = 0;
+    for (const child of node.group.children) {
+      if (child instanceof THREE.Mesh) {
+        let meshGeo = child.geometry;
+        if (stripBeforeZ !== null) {
+          let cached = strippedShellGeos.get(meshGeo);
+          if (!cached) {
+            cached = stripFrontTriangles(meshGeo, stripBeforeZ);
+            strippedShellGeos.set(meshGeo, cached);
+          }
+          meshGeo = cached;
+        }
+        const cloned = new THREE.Mesh(meshGeo, child.material);
+        cloned.position.copy(child.position);
+        cloned.rotation.copy(child.rotation);
+        cloned.scale.copy(child.scale);
+        cloned.layers.set(0);
+        cloned.castShadow = false;
+        cloned.receiveShadow = true;
+        inner.add(cloned);
+        meshCount += 1;
+      }
+    }
+    if (meshCount === 0) return null;
+
+    // Center the cloned bone geometry around (0, 0, 0) in scaled world space so spinning & floor contact are exact
+    const worldScale = BEDROCK_UNIT_SCALE * scaleMultiplier;
+    const pivotWrap = new THREE.Group();
+    pivotWrap.scale.setScalar(worldScale);
+    pivotWrap.add(inner);
+    pivotWrap.updateMatrixWorld(true);
+
+    const box = new THREE.Box3().setFromObject(pivotWrap);
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+    pivotWrap.position.sub(center);
+
+    const out = new THREE.Group();
+    out.rotation.order = 'YXZ';
+    out.layers.set(0);
+    out.add(pivotWrap);
+
+    if (layOnBroadSide) {
+      // For AK-47 magazine: thin axis is X, so roll ±90° onto Z to lie flat on its broad curved side
+      const restRotZ = size.x <= size.z ? Math.PI * 0.5 : 0;
+      const restRotX = size.x <= size.z ? 0 : Math.PI * 0.5;
+      const restY = Math.max(0.006, Math.min(size.x, size.z) * 0.5);
+      return { mesh: out, restY, restRotX, restRotZ };
+    }
+    // For blocky spent casings (762x2 & 86x5): long axis is Z, so resting flat keeps X/Z horizontal
+    const restY = Math.max(0.005, Math.min(size.x, size.y) * 0.5);
+    return { mesh: out, restY, restRotX: 0, restRotZ: 0 };
+  };
+
+  // Pre-measure exact cloned bone metadata without allocating during combat
+  const cloneShellObject = (): ClonedWeaponProp | null =>
+    buildClonedBoneProp(cfg.shellBoneName, false, cfg.shellStripBeforeZ);
+
+  const cloneMagObject = (): ClonedWeaponProp | null =>
+    buildClonedBoneProp(cfg.magCloneBoneName, true, null);
+
+  const getCameraRotationOffset = (target: THREE.Vector3): THREE.Vector3 => {
+    target.set(smoothCamRx, smoothCamRy, smoothCamRz);
     return target;
   };
 
@@ -1318,10 +1976,12 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
     material.dispose();
     attachmentMaterial.dispose();
     bulletMaterial.dispose();
+    sightMaterial.dispose();
     handMaterial?.dispose();
   };
 
   return {
+    weaponId,
     root,
     muzzleBone,
     clipNames: [...clips.keys()],
@@ -1333,6 +1993,10 @@ export async function loadAk47Rig(options: LoadAk47Options = {}): Promise<Ak47Ri
     },
     update,
     getMuzzleWorldPosition,
+    getShellWorldPosition,
+    getMagWorldPosition,
+    cloneShellObject,
+    cloneMagObject,
     getHandGripWorldPositions,
     getCameraRotationOffset,
     dispose,

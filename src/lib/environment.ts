@@ -79,6 +79,8 @@ export interface EnvironmentOptions {
   horizonColor?: THREE.Color;
   fogNear?: number;
   fogFar?: number;
+  fogDensity?: number;
+  atmosphere?: 'day' | 'apocalyptic';
   isMobile?: boolean;
 }
 
@@ -433,6 +435,7 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFogColor;
   uniform float uFogNear;
   uniform float uFogFar;
+  uniform float uFogDensity;
   uniform vec4 uIslandBounds;
 
   varying vec3 vWorldPos;
@@ -531,11 +534,26 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
       color = mix(color, vec3(0.88, 0.96, 1.0), foam * 0.62);
     }
 
-    float fogFactor = smoothstep(uFogNear, uFogFar, dist);
+    float distXZ = length(vWorldPos.xz - cameraPosition.xz);
+    float fogFactor;
+    if (uFogDensity > 0.0) {
+      // Analytical height-based volumetric fog (thicker low over the water, thinner looking upward)
+      float hFactor = exp(-max(cameraPosition.y, 0.0) * 0.06);
+      float opticalDepth = dist * uFogDensity * (0.72 + 0.55 * hFactor);
+      fogFactor = 1.0 - exp(-opticalDepth * opticalDepth * 1.15);
+      // Keep immediate arena foreground crystal clear
+      fogFactor *= smoothstep(14.0, 42.0, distXZ);
+    } else {
+      fogFactor = smoothstep(uFogNear, uFogFar, dist);
+    }
     vec3 viewDir = normalize(vWorldPos - cameraPosition);
-    float fogSunGlow = pow(max(dot(viewDir, L), 0.0001), 3.2) * 0.29;
+    // Soft Henyey-Greenstein forward scattering glow toward the sun
+    float cosTheta = dot(viewDir, L);
+    float g = 0.52;
+    float hg = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cosTheta, 0.08), 1.5);
+    float fogSunGlow = min(hg * 0.08, 0.34);
     vec3 dynamicFog = uFogColor + uSunGlowColor * fogSunGlow;
-    color = mix(color, dynamicFog, fogFactor);
+    color = mix(color, dynamicFog, clamp(fogFactor, 0.0, 0.94));
 
     // Crystal-clear transparency straight down so seabed caustics shine through
     float baseAlpha = mix(0.40, 0.60, smoothstep(0.0, 14.0, shoreDist));
@@ -557,6 +575,7 @@ const SEABED_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFogColor;
   uniform float uFogNear;
   uniform float uFogFar;
+  uniform float uFogDensity;
   uniform vec4 uIslandBounds;
 
   varying vec3 vWorldPos;
@@ -565,13 +584,21 @@ const SEABED_FRAGMENT_SHADER = /* glsl */ `
 
   void main() {
     float dist = length(cameraPosition - vWorldPos);
-    float fogFactor = smoothstep(uFogNear, uFogFar, dist);
+    float distXZ = length(vWorldPos.xz - cameraPosition.xz);
+    float fogFactor;
+    if (uFogDensity > 0.0) {
+      float hFactor = exp(-max(cameraPosition.y, 0.0) * 0.06);
+      float opticalDepth = dist * uFogDensity * (0.72 + 0.55 * hFactor);
+      fogFactor = (1.0 - exp(-opticalDepth * opticalDepth * 1.15)) * smoothstep(14.0, 42.0, distXZ);
+    } else {
+      fogFactor = smoothstep(uFogNear, uFogFar, dist);
+    }
 
     // Early out into horizon fog color far from camera (saves massive mobile fill-rate)
-    if (fogFactor > 0.985) {
+    if (fogFactor > 0.96) {
       vec3 viewDir = normalize(vWorldPos - cameraPosition);
       vec3 L = normalize(uSunDir);
-      vec3 dynamicFog = uFogColor + uSunGlowColor * (pow(max(dot(viewDir, L), 0.0001), 3.2) * 0.29);
+      vec3 dynamicFog = uFogColor + uSunGlowColor * (pow(max(dot(viewDir, L), 0.0001), 3.4) * 0.2);
       gl_FragColor = vec4(dynamicFog, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -760,13 +787,17 @@ export function createMinecraftEnvironment(
 
   _sunDir.copy(sunDirection).normalize();
 
-  const horizonColor = options?.horizonColor ? options.horizonColor.clone() : new THREE.Color('#a6cdf2');
-  const skyZenithColor = new THREE.Color('#2d67c9');
-  const skyMidColor = new THREE.Color('#5f9fe8');
-  const skyNadirColor = new THREE.Color('#3b73b5');
-  const sunGlowColor = new THREE.Color('#ffd994');
+  const isApocalyptic = options?.atmosphere === 'apocalyptic';
+  const horizonColor = options?.horizonColor
+    ? options.horizonColor.clone()
+    : new THREE.Color(isApocalyptic ? '#6f7c89' : '#a6cdf2');
+  const skyZenithColor = new THREE.Color(isApocalyptic ? '#2d3948' : '#2d67c9');
+  const skyMidColor = new THREE.Color(isApocalyptic ? '#4c5e70' : '#5f9fe8');
+  const skyNadirColor = new THREE.Color(isApocalyptic ? '#2f3944' : '#3b73b5');
+  const sunGlowColor = new THREE.Color(isApocalyptic ? '#dda16c' : '#ffd994');
   const fogNear = options?.fogNear ?? 68;
   const fogFar = options?.fogFar ?? 225;
+  const fogDensity = options?.fogDensity ?? 0;
   const isMobile = Boolean(options?.isMobile);
 
   // Pre-baked seamless GPU textures shared across clouds, ocean water & caustic seabed
@@ -795,15 +826,15 @@ export function createMinecraftEnvironment(
 
   const groundTopMat = new THREE.MeshLambertMaterial({
     map: grassTopTex,
-    color: '#d8e2ce',
+    color: isApocalyptic ? '#b5bcb0' : '#d8e2ce',
   });
   const grassSideMat = new THREE.MeshLambertMaterial({
     map: grassSideTex,
-    color: '#ebede9',
+    color: isApocalyptic ? '#c8c6be' : '#ebede9',
   });
   const dirtMat = new THREE.MeshLambertMaterial({
     map: dirtTex,
-    color: '#e8e8e8',
+    color: isApocalyptic ? '#c2bcb3' : '#e8e8e8',
   });
   disposables.push(groundTopMat, grassSideMat, dirtMat);
 
@@ -858,6 +889,7 @@ export function createMinecraftEnvironment(
       uFogColor: { value: horizonColor.clone() },
       uFogNear: { value: fogNear },
       uFogFar: { value: fogFar },
+      uFogDensity: { value: fogDensity },
       uIslandBounds: { value: islandBoundsVec.clone() },
     },
     vertexShader: WATER_VERTEX_SHADER,
@@ -876,6 +908,7 @@ export function createMinecraftEnvironment(
       uFogColor: { value: horizonColor.clone() },
       uFogNear: { value: fogNear },
       uFogFar: { value: fogFar },
+      uFogDensity: { value: fogDensity },
       uIslandBounds: { value: islandBoundsVec.clone() },
     },
     vertexShader: WATER_VERTEX_SHADER,
@@ -942,7 +975,9 @@ export function createMinecraftEnvironment(
   const coronaGeo = new THREE.PlaneGeometry(116, 116);
   const coronaMat = new THREE.MeshBasicMaterial({
     map: coronaTex,
+    color: isApocalyptic ? '#ebb078' : '#ffffff',
     transparent: true,
+    opacity: isApocalyptic ? 0.55 : 1,
     blending: THREE.AdditiveBlending,
     fog: false,
     depthWrite: false,
@@ -959,7 +994,9 @@ export function createMinecraftEnvironment(
   const sunGeo = new THREE.PlaneGeometry(24, 24);
   const sunMat = new THREE.MeshBasicMaterial({
     map: sunTex,
+    color: isApocalyptic ? '#ffe1be' : '#ffffff',
     transparent: true,
+    opacity: isApocalyptic ? 0.72 : 1,
     fog: false,
     depthWrite: false,
     toneMapped: false,
@@ -1011,12 +1048,13 @@ export function createMinecraftEnvironment(
     return { sprite, offset, scale, baseOpacity };
   };
 
+  const flareScale = isApocalyptic ? 0.42 : 1;
   const flareGhosts: FlareGhost[] = [
-    makeFlareSprite(veilTex, 1.0, 2.25, 0.48),
-    makeFlareSprite(warmBokehTex, 0.42, 0.26, 0.16),
-    makeFlareSprite(dotBokehTex, 0.08, 0.12, 0.18),
-    makeFlareSprite(coolBokehTex, -0.34, 0.22, 0.15),
-    makeFlareSprite(warmBokehTex, -0.68, 0.34, 0.10),
+    makeFlareSprite(veilTex, 1.0, 2.25, 0.48 * flareScale),
+    makeFlareSprite(warmBokehTex, 0.42, 0.26, 0.16 * flareScale),
+    makeFlareSprite(dotBokehTex, 0.08, 0.12, 0.18 * flareScale),
+    makeFlareSprite(coolBokehTex, -0.34, 0.22, 0.15 * flareScale),
+    makeFlareSprite(warmBokehTex, -0.68, 0.34, 0.10 * flareScale),
   ];
 
   // ── 6. Texture-Accelerated 3D Raymarched Volumetric Cloud Dome ──
