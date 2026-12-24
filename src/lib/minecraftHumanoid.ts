@@ -286,13 +286,73 @@ function shadeHex(hex: string, factor: number): string {
   return `#${c.getHexString()}`;
 }
 
-function makeSkinCanvas(): [HTMLCanvasElement, CanvasRenderingContext2D] {
+function makeSkinCanvas(width = 64, height = 64): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, 64, 64);
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, width, height);
   return [canvas, ctx];
+}
+
+const loadedSkinImages = new Map<string, HTMLImageElement>();
+const inflightSkinImages = new Map<string, Promise<HTMLImageElement | null>>();
+const skinListeners = new Set<() => void>();
+
+export function subscribeSkinTextureUpdates(cb: () => void): () => void {
+  skinListeners.add(cb);
+  return () => {
+    skinListeners.delete(cb);
+  };
+}
+
+function notifySkinListeners() {
+  skinListeners.forEach((cb) => cb());
+}
+
+export function isSkinImageReady(skin: Pick<SkinSpec, 'textureUrl'>): boolean {
+  return loadedSkinImages.has(skin.textureUrl);
+}
+
+export function ensureSkinImageLoaded(
+  skin: Pick<SkinSpec, 'textureUrl'>,
+): Promise<HTMLImageElement | null> {
+  const url = skin.textureUrl;
+  const cached = loadedSkinImages.get(url);
+  if (cached) return Promise.resolve(cached);
+
+  const existing = inflightSkinImages.get(url);
+  if (existing) return existing;
+
+  const p = new Promise<HTMLImageElement | null>((resolve) => {
+    if (typeof Image === 'undefined') {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      loadedSkinImages.set(url, img);
+      inflightSkinImages.delete(url);
+      notifySkinListeners();
+      resolve(img);
+    };
+    img.onerror = () => {
+      inflightSkinImages.delete(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+
+  inflightSkinImages.set(url, p);
+  return p;
+}
+
+export function preloadSkinImages(skins: ReadonlyArray<Pick<SkinSpec, 'textureUrl'>>): void {
+  for (const s of skins) {
+    void ensureSkinImageLoaded(s);
+  }
 }
 
 function fillBoxNet(
@@ -359,130 +419,38 @@ function finalizeSkinTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
 }
 
 /**
- * Generates an authentic 64x64 Minecraft skin texture for a player SkinSpec.
+ * Loads the exact authentic PNG Minecraft skin texture (64x64 or 128x128) for a SkinSpec,
+ * updating the texture automatically if the image finishes decoding asynchronously.
  */
 export function createPlayerSkinTexture(skin: SkinSpec): THREE.CanvasTexture {
-  const [canvas, ctx] = makeSkinCanvas();
-  const isEnder = skin.id === 'enderman_spec';
+  const cached = loadedSkinImages.get(skin.textureUrl);
+  if (cached) {
+    const w = cached.naturalWidth || 128;
+    const h = cached.naturalHeight || 128;
+    const [canvas, ctx] = makeSkinCanvas(w, h);
+    ctx.drawImage(cached, 0, 0, w, h);
+    return finalizeSkinTexture(canvas);
+  }
 
-  // Head inner (0, 0) [8x8x8]
-  fillBoxNet(ctx, 0, 0, 8, 8, 8, skin.skin, 11);
-  // Hair cap on top/back/sides
-  ctx.fillStyle = skin.hair;
-  ctx.fillRect(8, 0, 8, 8); // top
-  ctx.fillRect(24, 8, 8, 6); // back
-  ctx.fillRect(0, 8, 8, 3); // right side
-  ctx.fillRect(16, 8, 8, 3); // left side
-  ctx.fillRect(0, 11, 2, 2); // sideburns
-  ctx.fillRect(22, 11, 2, 2);
-  ctx.fillRect(8, 8, 8, 2); // front hairline
-  ctx.fillStyle = shadeHex(skin.hair, 0.82);
-  ctx.fillRect(8, 9, 1, 1);
-  ctx.fillRect(15, 9, 1, 1);
-  // Eyes on front face (u=8..15, v=8..15)
-  ctx.fillStyle = isEnder ? '#110f16' : '#f4f6f8';
-  ctx.fillRect(9, 12, 2, 1);
-  ctx.fillRect(13, 12, 2, 1);
-  ctx.fillStyle = isEnder ? '#e36bff' : '#2a4d8f';
-  ctx.fillRect(10, 12, 1, 1);
-  ctx.fillRect(13, 12, 1, 1);
-  // Subtle nose & mouth
-  ctx.fillStyle = shadeHex(skin.skin, 0.82);
-  ctx.fillRect(11, 13, 2, 1);
-  ctx.fillStyle = shadeHex(skin.skin, 0.7);
-  ctx.fillRect(10, 14, 4, 1);
+  // Initial 128x128 canvas while the local skin PNG decodes asynchronously
+  const [canvas, ctx] = makeSkinCanvas(128, 128);
+  const tex = finalizeSkinTexture(canvas);
 
-  // Outer hat bangs (32, 0) [8x8x8] — crisp fringe & hair depth
-  ctx.fillStyle = shadeHex(skin.hair, 1.08);
-  ctx.fillRect(40, 8, 8, 1);
-  ctx.fillRect(40, 9, 2, 1);
-  ctx.fillRect(46, 9, 2, 1);
-  ctx.fillRect(42, 0, 4, 2);
+  void ensureSkinImageLoaded(skin).then((img) => {
+    if (!img) return;
+    const w = img.naturalWidth || 128;
+    const h = img.naturalHeight || 128;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    tex.needsUpdate = true;
+  });
 
-  // Body inner (16, 16) [8x12x4] — shirt base + tactical vest
-  fillBoxNet(ctx, 16, 16, 8, 12, 4, skin.shirt, 21);
-  // Front armor plate (20, 20, 8x12)
-  ctx.fillStyle = skin.armor;
-  ctx.fillRect(20, 20, 8, 8);
-  ctx.fillStyle = shadeHex(skin.armor, 0.8);
-  ctx.fillRect(21, 21, 6, 6);
-  ctx.fillStyle = skin.armor;
-  ctx.fillRect(22, 22, 4, 4);
-  // Accent core badge
-  ctx.fillStyle = skin.accent;
-  ctx.fillRect(23, 22, 2, 2);
-  // Back armor plate (32, 20, 8x12)
-  ctx.fillStyle = skin.armor;
-  ctx.fillRect(32, 20, 8, 8);
-  ctx.fillStyle = shadeHex(skin.armor, 0.76);
-  ctx.fillRect(34, 22, 4, 4);
-  // Utility belt
-  ctx.fillStyle = skin.boots;
-  ctx.fillRect(16, 28, 24, 2);
-  ctx.fillStyle = '#c9a646';
-  ctx.fillRect(23, 28, 2, 2);
-
-  // Outer jacket layer (16, 32) — shoulder straps & front pouches
-  ctx.fillStyle = shadeHex(skin.armor, 1.12);
-  ctx.fillRect(20, 36, 2, 8);
-  ctx.fillRect(26, 36, 2, 8);
-  ctx.fillRect(20, 44, 3, 2);
-  ctx.fillRect(25, 44, 3, 2);
-  ctx.fillRect(32, 36, 8, 2); // collar trim on back
-
-  // Right Arm (40, 16) [4x12x4]
-  fillBoxNet(ctx, 40, 16, 4, 12, 4, skin.shirt, 31);
-  // Exposed hand + tactical glove cuff
-  fillBoxNet(ctx, 40, 22, 4, 4, 4, skin.skin, 32); // lower hand
-  ctx.fillStyle = skin.skin;
-  ctx.fillRect(40, 26, 16, 6);
-  ctx.fillRect(48, 16, 4, 4); // palm bottom
-  ctx.fillStyle = skin.armor;
-  ctx.fillRect(40, 20, 16, 3); // shoulder pad / sleeve trim
-  ctx.fillRect(40, 28, 16, 2); // wrist strap
-  // Outer sleeve pauldron (40, 32)
-  ctx.fillStyle = skin.armor;
-  ctx.fillRect(40, 36, 16, 4);
-  ctx.fillRect(44, 32, 4, 4);
-
-  // Left Arm (32, 48) [4x12x4]
-  fillBoxNet(ctx, 32, 48, 4, 12, 4, skin.shirt, 41);
-  ctx.fillStyle = skin.skin;
-  ctx.fillRect(32, 58, 16, 6);
-  ctx.fillRect(40, 48, 4, 4);
-  ctx.fillStyle = skin.armor;
-  ctx.fillRect(32, 52, 16, 3);
-  ctx.fillRect(32, 60, 16, 2);
-  // Outer left sleeve pauldron (48, 48)
-  ctx.fillStyle = skin.armor;
-  ctx.fillRect(48, 52, 16, 4);
-  ctx.fillRect(52, 48, 4, 4);
-
-  // Right Leg (0, 16) [4x12x4]
-  fillBoxNet(ctx, 0, 16, 4, 12, 4, skin.pants, 51);
-  // Boots lower 4px
-  ctx.fillStyle = skin.boots;
-  ctx.fillRect(0, 28, 16, 4);
-  ctx.fillRect(8, 16, 4, 4); // sole bottom
-  // Knee pad
-  ctx.fillStyle = skin.armor;
-  ctx.fillRect(5, 24, 2, 2);
-  // Outer boot cuff (0, 32)
-  ctx.fillStyle = shadeHex(skin.boots, 1.15);
-  ctx.fillRect(0, 44, 16, 3);
-
-  // Left Leg (16, 48) [4x12x4]
-  fillBoxNet(ctx, 16, 48, 4, 12, 4, skin.pants, 61);
-  ctx.fillStyle = skin.boots;
-  ctx.fillRect(16, 60, 16, 4);
-  ctx.fillRect(24, 48, 4, 4);
-  ctx.fillStyle = skin.armor;
-  ctx.fillRect(21, 56, 2, 2);
-  // Outer boot cuff (0, 48)
-  ctx.fillStyle = shadeHex(skin.boots, 1.15);
-  ctx.fillRect(0, 60, 16, 3);
-
-  return finalizeSkinTexture(canvas);
+  return tex;
 }
 
 /**

@@ -285,6 +285,8 @@ class MultiplayerClient {
       level: account.level,
       wardrobe: account.wardrobe,
       primaryWeapon: account.loadout.primary,
+      armor: account.loadout.armor,
+      helmet: account.loadout.helmet,
     };
   }
 

@@ -1,0 +1,996 @@
+import * as THREE from 'three';
+import type {
+  ArmorHelmetId,
+  ArmorVestId,
+} from '../types/blockForce';
+import type { MinecraftHumanoidRig } from './minecraftHumanoid';
+
+export interface ArmorItemSpec<TId extends string> {
+  id: TId;
+  name: string;
+  role: string;
+  slot: 'armor' | 'helmet';
+  geoUrl: string | null;
+  texUrl: string | null;
+  /** Slight Z clearance (in Bedrock pixels) so back-slung weapons rest flush on top of the vest back plate. */
+  backWeaponOffsetZ?: number;
+}
+
+export const ARMOR_VESTS: ArmorItemSpec<ArmorVestId>[] = [
+  {
+    id: 'none',
+    name: 'No Armor',
+    role: 'Unarmored',
+    slot: 'armor',
+    geoUrl: null,
+    texUrl: null,
+    backWeaponOffsetZ: 0,
+  },
+  {
+    id: 'ala_spc',
+    name: 'ALA SPC',
+    role: 'Plate Carrier',
+    slot: 'armor',
+    geoUrl: '/assets/aistudio/atg_ala_spc_eb546327.json',
+    texUrl: '/assets/aistudio/atg_ala_spc_c661c137.png',
+    backWeaponOffsetZ: 1.75,
+  },
+  {
+    id: 'emr_6b45',
+    name: 'EMR 6B45',
+    role: 'Heavy Armor',
+    slot: 'armor',
+    geoUrl: '/assets/aistudio/atg_emr_6b45_237931f2.json',
+    texUrl: '/assets/aistudio/atg_emr_6b45_68c3dcc6.png',
+    backWeaponOffsetZ: 1.75,
+  },
+  {
+    id: 'lbt_6094',
+    name: 'LBT 6094',
+    role: 'Tactical Rig',
+    slot: 'armor',
+    geoUrl: '/assets/aistudio/atg_lbt_6094_c62aa805.json',
+    texUrl: '/assets/aistudio/atg_lbt_6094_7b9f94af.png',
+    backWeaponOffsetZ: 1.85,
+  },
+];
+
+export const ARMOR_HELMETS: ArmorItemSpec<ArmorHelmetId>[] = [
+  {
+    id: 'none',
+    name: 'No Helmet',
+    role: 'Default Headgear',
+    slot: 'helmet',
+    geoUrl: null,
+    texUrl: null,
+  },
+  {
+    id: 'ca_chops',
+    name: 'CA Chops',
+    role: 'AirFrame + PVS-31',
+    slot: 'helmet',
+    geoUrl: '/assets/aistudio/atg_ca_chops_4893c704.json',
+    texUrl: '/assets/aistudio/atg_ca_chops_3405b0fa.png',
+  },
+  {
+    id: 'lshz_2dtm_v1',
+    name: 'LShZ-2DTM v1',
+    role: 'Assault + Visor',
+    slot: 'helmet',
+    geoUrl: '/assets/aistudio/atg_lshz_2dtm_v1_8fc1d70c.json',
+    texUrl: '/assets/aistudio/atg_lshz_2dtm_v1_9ab24cb7.png',
+  },
+  {
+    id: 'mch_fc',
+    name: 'MCH FC',
+    role: 'Full Face Shield',
+    slot: 'helmet',
+    geoUrl: '/assets/aistudio/atg_mch_fc_7e786f26.json',
+    texUrl: '/assets/aistudio/atg_mch_fc_69f2f07c.png',
+  },
+];
+
+export function getArmorVestSpec(id: ArmorVestId): ArmorItemSpec<ArmorVestId> {
+  return ARMOR_VESTS.find((v) => v.id === id) || ARMOR_VESTS[0];
+}
+
+export function getArmorHelmetSpec(id: ArmorHelmetId): ArmorItemSpec<ArmorHelmetId> {
+  return ARMOR_HELMETS.find((h) => h.id === id) || ARMOR_HELMETS[0];
+}
+
+export interface EquippedArmorGear {
+  armor: ArmorVestId;
+  helmet: ArmorHelmetId;
+}
+
+const BOT_RAIDER_VESTS: ArmorVestId[] = ['ala_spc', 'lbt_6094', 'emr_6b45'];
+const BOT_RAIDER_HELMETS: ArmorHelmetId[] = ['ca_chops', 'mch_fc', 'lshz_2dtm_v1'];
+const BOT_HEAVY_VESTS: ArmorVestId[] = ['emr_6b45', 'lbt_6094'];
+const BOT_HEAVY_HELMETS: ArmorHelmetId[] = ['lshz_2dtm_v1', 'mch_fc', 'ca_chops'];
+
+/**
+ * Picks an authentic armor + helmet combination for enemy bots using the exact provided models.
+ */
+export function pickBotArmorPreset(
+  variant: 'raider' | 'heavy',
+  seed = 0,
+): EquippedArmorGear {
+  const idx = Math.abs(Math.floor(seed));
+  if (variant === 'heavy') {
+    return {
+      armor: BOT_HEAVY_VESTS[idx % BOT_HEAVY_VESTS.length],
+      helmet: BOT_HEAVY_HELMETS[idx % BOT_HEAVY_HELMETS.length],
+    };
+  }
+  return {
+    armor: BOT_RAIDER_VESTS[idx % BOT_RAIDER_VESTS.length],
+    helmet: BOT_RAIDER_HELMETS[idx % BOT_RAIDER_HELMETS.length],
+  };
+}
+
+type Vec3Tuple = [number, number, number];
+type FaceKey = 'north' | 'south' | 'east' | 'west' | 'up' | 'down';
+
+interface BedrockFaceUv {
+  uv: [number, number];
+  uv_size?: [number, number];
+}
+
+interface BedrockCube {
+  origin: Vec3Tuple;
+  size: Vec3Tuple;
+  inflate?: number;
+  pivot?: Vec3Tuple;
+  rotation?: Vec3Tuple;
+  mirror?: boolean;
+  uv: [number, number] | Partial<Record<FaceKey, BedrockFaceUv>>;
+}
+
+interface BedrockBoneDef {
+  name: string;
+  parent?: string;
+  pivot?: Vec3Tuple;
+  rotation?: Vec3Tuple;
+  mirror?: boolean;
+  cubes?: BedrockCube[];
+}
+
+interface BedrockGeoFile {
+  format_version?: string;
+  'minecraft:geometry': Array<{
+    description: {
+      identifier?: string;
+      texture_width: number;
+      texture_height: number;
+    };
+    bones: BedrockBoneDef[];
+  }>;
+}
+
+type AttachBoneKey = 'body' | 'head' | 'rightArm' | 'leftArm';
+
+// Official Minecraft Bedrock humanoid anchor bone pivots (must match MINECRAFT_HUMANOID_GEO exactly)
+const HUMANOID_BONE_PIVOTS: Record<AttachBoneKey, Vec3Tuple> = {
+  body: [0, 24, 0],
+  head: [0, 24, 0],
+  rightArm: [-5, 22, 0],
+  leftArm: [5, 22, 0],
+};
+
+const DEG2RAD = Math.PI / 180;
+
+interface GeometryBucket {
+  positions: number[];
+  normals: number[];
+  uvs: number[];
+  placedFaces: PlacedFace[];
+}
+
+interface PlacedFace {
+  nx: number;
+  ny: number;
+  nz: number;
+  d: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+interface CachedGearAsset {
+  id: string;
+  slot: 'armor' | 'helmet';
+  geometries: Partial<Record<AttachBoneKey, THREE.BufferGeometry>>;
+  material: THREE.MeshStandardMaterial;
+  texture: THREE.Texture;
+}
+
+const gearCache = new Map<string, Promise<CachedGearAsset | null>>();
+const resolvedGearCache = new Map<string, CachedGearAsset>();
+const textureLoader = new THREE.TextureLoader();
+
+const _localEuler = new THREE.Euler();
+const _localQuat = new THREE.Quaternion();
+const _localPos = new THREE.Vector3();
+const _oneScale = new THREE.Vector3(1, 1, 1);
+const _cubeEuler = new THREE.Euler();
+const _cubeQuat = new THREE.Quaternion();
+const _vert = new THREE.Vector3();
+const _norm = new THREE.Vector3();
+const _normalMat = new THREE.Matrix3();
+
+function loadCrispBedrockTexture(url: string): Promise<THREE.Texture> {
+  return new Promise((resolve, reject) => {
+    textureLoader.load(
+      url,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.flipY = true;
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestFilter;
+        tex.generateMipmaps = false;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.needsUpdate = true;
+        resolve(tex);
+      },
+      undefined,
+      reject,
+    );
+  });
+}
+
+function getBucket(
+  buckets: Partial<Record<AttachBoneKey, GeometryBucket>>,
+  key: AttachBoneKey,
+): GeometryBucket {
+  let b = buckets[key];
+  if (!b) {
+    b = { positions: [], normals: [], uvs: [], placedFaces: [] };
+    buckets[key] = b;
+  }
+  return b;
+}
+
+/**
+ * Resolves which Minecraft humanoid bone an armor/helmet bone should anchor to.
+ * Helmets always anchor to `head`. Vests split arm bones (`rightArm`, `leftArm`)
+ * so shoulder pauldrons (e.g. EMR 6B45) swing naturally with the arms with zero offset.
+ */
+function resolveAttachBone(
+  boneName: string,
+  slot: 'armor' | 'helmet',
+  boneMap: Map<string, BedrockBoneDef>,
+): AttachBoneKey {
+  if (slot === 'helmet') return 'head';
+
+  let curr: BedrockBoneDef | undefined = boneMap.get(boneName);
+  const visited = new Set<string>();
+  while (curr && !visited.has(curr.name)) {
+    visited.add(curr.name);
+    const low = curr.name.toLowerCase();
+    if (low === 'rightarm' || low === 'right_arm') return 'rightArm';
+    if (low === 'leftarm' || low === 'left_arm') return 'leftArm';
+    if (low === 'body' || low === 'waist' || low === 'root') return 'body';
+    curr = curr.parent ? boneMap.get(curr.parent) : undefined;
+  }
+  return 'body';
+}
+
+/**
+ * Computes a bone's transform matrix relative to its target humanoid anchor bone
+ * in X-mirrored Three.js space (`x = -bx, y = by, z = bz`, rotations `(-rx, -ry, +rz)` in `'ZYX'`).
+ */
+function computeBoneMatrixRelativeToAnchor(
+  boneName: string,
+  anchor: AttachBoneKey,
+  boneMap: Map<string, BedrockBoneDef>,
+  cache: Map<string, THREE.Matrix4>,
+): THREE.Matrix4 {
+  const cacheKey = `${anchor}:${boneName}`;
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
+
+  const bone = boneMap.get(boneName);
+  if (!bone) {
+    const id = new THREE.Matrix4();
+    cache.set(cacheKey, id);
+    return id;
+  }
+
+  const low = bone.name.toLowerCase();
+  const isAnchorBone =
+    (anchor === 'rightArm' && (low === 'rightarm' || low === 'right_arm')) ||
+    (anchor === 'leftArm' && (low === 'leftarm' || low === 'left_arm')) ||
+    (anchor === 'head' && low === 'head');
+
+  if (isAnchorBone) {
+    // Anchor bone sits identically at the humanoid's bone origin; ignore any static rest rotation if present.
+    const id = new THREE.Matrix4();
+    cache.set(cacheKey, id);
+    return id;
+  }
+
+  const bonePivot: Vec3Tuple = bone.pivot ?? [0, 0, 0];
+  let parentMat: THREE.Matrix4;
+  let parentPivot: Vec3Tuple;
+
+  if (bone.parent && boneMap.has(bone.parent)) {
+    const parentBone = boneMap.get(bone.parent)!;
+    const pLow = parentBone.name.toLowerCase();
+    const parentIsDifferentAnchor =
+      anchor === 'body' &&
+      (pLow === 'waist' || pLow === 'root' || pLow === 'body') &&
+      !parentBone.rotation;
+
+    if (parentIsDifferentAnchor && pLow === 'body') {
+      parentMat = new THREE.Matrix4();
+      parentPivot = parentBone.pivot ?? HUMANOID_BONE_PIVOTS[anchor];
+      // Ensure non-zero body pivot (like LBT-6094's [0, 24, -3]) is honored relative to humanoid body [0, 24, 0]
+      const anchorPiv = HUMANOID_BONE_PIVOTS[anchor];
+      parentMat.makeTranslation(
+        -(parentPivot[0] - anchorPiv[0]),
+        parentPivot[1] - anchorPiv[1],
+        parentPivot[2] - anchorPiv[2],
+      );
+    } else {
+      parentMat = computeBoneMatrixRelativeToAnchor(bone.parent, anchor, boneMap, cache);
+      parentPivot = parentBone.pivot ?? [0, 0, 0];
+    }
+  } else {
+    parentMat = new THREE.Matrix4();
+    parentPivot = HUMANOID_BONE_PIVOTS[anchor];
+  }
+
+  _localPos.set(
+    -(bonePivot[0] - parentPivot[0]),
+    bonePivot[1] - parentPivot[1],
+    bonePivot[2] - parentPivot[2],
+  );
+  const rot = bone.rotation;
+  if (rot && (Math.abs(rot[0]) > 1e-5 || Math.abs(rot[1]) > 1e-5 || Math.abs(rot[2]) > 1e-5)) {
+    _localEuler.set(-rot[0] * DEG2RAD, -rot[1] * DEG2RAD, rot[2] * DEG2RAD, 'ZYX');
+    _localQuat.setFromEuler(_localEuler);
+  } else {
+    _localQuat.identity();
+  }
+
+  const localMat = new THREE.Matrix4().compose(_localPos, _localQuat, _oneScale);
+  const worldMat = new THREE.Matrix4().multiplyMatrices(parentMat, localMat);
+  cache.set(cacheKey, worldMat);
+  return worldMat;
+}
+
+/**
+ * Appends one Bedrock cube (supporting both exact per-face UV objects with negative `uv_size`
+ * and legacy box-UV arrays with optional `mirror`) into its target anchor geometry bucket.
+ */
+function appendBedrockCubeToBucket(
+  cube: BedrockCube,
+  bonePivot: Vec3Tuple,
+  boneWorldMat: THREE.Matrix4,
+  texW: number,
+  texH: number,
+  actualTexW: number,
+  actualTexH: number,
+  bucket: GeometryBucket,
+  boneMirror = false,
+): void {
+  const inf = cube.inflate ?? 0;
+  const insetU = 0.12 / Math.max(64, actualTexW);
+  const insetV = 0.12 / Math.max(64, actualTexH);
+
+  const [ox, oy, oz] = cube.origin;
+  const [sx, sy, sz] = cube.size;
+
+  // Handle tiny negative sizes (e.g. LShZ-2DTM v1's -0.001 thin rail plane) cleanly without inverted extents
+  const minBx = Math.min(ox, ox + sx);
+  const maxBx = Math.max(ox, ox + sx);
+  const minBy = Math.min(oy, oy + sy);
+  const maxBy = Math.max(oy, oy + sy);
+  const minBz = Math.min(oz, oz + sz);
+  const maxBz = Math.max(oz, oz + sz);
+
+  const x0 = -(maxBx + inf - bonePivot[0]);
+  const x1 = -(minBx - inf - bonePivot[0]);
+  const y0 = minBy - inf - bonePivot[1];
+  const y1 = maxBy + inf - bonePivot[1];
+  const z0 = minBz - inf - bonePivot[2];
+  const z1 = maxBz + inf - bonePivot[2];
+
+  const hasRot = Boolean(
+    cube.rotation &&
+      (Math.abs(cube.rotation[0]) > 1e-4 ||
+        Math.abs(cube.rotation[1]) > 1e-4 ||
+        Math.abs(cube.rotation[2]) > 1e-4),
+  );
+  let pivX = 0;
+  let pivY = 0;
+  let pivZ = 0;
+  if (hasRot && cube.rotation) {
+    const cp = cube.pivot ?? [0, 0, 0];
+    pivX = -(cp[0] - bonePivot[0]);
+    pivY = cp[1] - bonePivot[1];
+    pivZ = cp[2] - bonePivot[2];
+    _cubeEuler.set(
+      -cube.rotation[0] * DEG2RAD,
+      -cube.rotation[1] * DEG2RAD,
+      cube.rotation[2] * DEG2RAD,
+      'ZYX',
+    );
+    _cubeQuat.setFromEuler(_cubeEuler);
+  }
+
+  _normalMat.getNormalMatrix(boneWorldMat);
+
+  const isBoxUv = Array.isArray(cube.uv);
+  const mirror = Boolean(cube.mirror ?? boneMirror);
+
+  const getPerFaceUv = (face: FaceKey): [number, number, number, number] | null => {
+    if (isBoxUv) return null;
+    const fd = (cube.uv as Partial<Record<FaceKey, BedrockFaceUv>>)?.[face];
+    if (!fd) return null;
+    const [u, v] = fd.uv;
+    const [du, dv] = fd.uv_size ?? [0, 0];
+    // Skip zero-area UV faces (e.g. edges of 0-thickness planes/rails)
+    if (Math.abs(du) < 1e-6 || Math.abs(dv) < 1e-6) return null;
+    let u0 = u / texW;
+    let u1 = (u + du) / texW;
+    let v0 = 1 - v / texH;
+    let v1 = 1 - (v + dv) / texH;
+    const uMid = (u0 + u1) * 0.5;
+    const vMid = (v0 + v1) * 0.5;
+    const uHalf = Math.abs(u1 - u0) * 0.5;
+    const vHalf = Math.abs(v1 - v0) * 0.5;
+    if (uHalf > 1e-6) {
+      const su = Math.min(insetU, uHalf * 0.25);
+      u0 += u0 < uMid ? su : -su;
+      u1 += u1 < uMid ? su : -su;
+    }
+    if (vHalf > 1e-6) {
+      const sv = Math.min(insetV, vHalf * 0.25);
+      v0 += v0 < vMid ? sv : -sv;
+      v1 += v1 < vMid ? sv : -sv;
+    }
+    return [u0, v0, u1, v1];
+  };
+
+  const getBoxFaceUv = (face: FaceKey): [number, number, number, number] | null => {
+    if (!isBoxUv) return null;
+    const [u, v] = cube.uv as [number, number];
+    const w = Math.abs(sx);
+    const h = Math.abs(sy);
+    const d = Math.abs(sz);
+    // Avoid emitting duplicate opposite faces on 0-thickness box-UV planes
+    if (d < 1e-6 && face === 'south') return null;
+    if (w < 1e-6 && face === 'west') return null;
+    if (h < 1e-6 && face === 'down') return null;
+    let pu = 0;
+    let pv = 0;
+    let pw = 0;
+    let ph = 0;
+    if (face === 'north') {
+      pu = u + d;
+      pv = v + d;
+      pw = w;
+      ph = h;
+    } else if (face === 'south') {
+      pu = u + 2 * d + w;
+      pv = v + d;
+      pw = w;
+      ph = h;
+    } else if (face === 'east') {
+      pu = mirror ? u + d + w : u;
+      pv = v + d;
+      pw = d;
+      ph = h;
+    } else if (face === 'west') {
+      pu = mirror ? u : u + d + w;
+      pv = v + d;
+      pw = d;
+      ph = h;
+    } else if (face === 'up') {
+      pu = u + d;
+      pv = v;
+      pw = w;
+      ph = d;
+    } else {
+      pu = u + d + w;
+      pv = v;
+      pw = w;
+      ph = d;
+    }
+    if (pw < 1e-6 || ph < 1e-6) return null;
+    let u0 = pu / texW;
+    let u1 = (pu + pw) / texW;
+    if (mirror && (face === 'north' || face === 'south' || face === 'up' || face === 'down')) {
+      const tmp = u0;
+      u0 = u1;
+      u1 = tmp;
+    }
+    const v0 = 1 - pv / texH;
+    const v1 = 1 - (pv + ph) / texH;
+    return [u0, v0, u1, v1];
+  };
+
+  const getUv = (face: FaceKey) => (isBoxUv ? getBoxFaceUv(face) : getPerFaceUv(face));
+
+  const addQuad = (
+    p0: Vec3Tuple,
+    p1: Vec3Tuple,
+    p2: Vec3Tuple,
+    p3: Vec3Tuple,
+    n: Vec3Tuple,
+    t0: [number, number],
+    t1: [number, number],
+    t2: [number, number],
+    t3: [number, number],
+  ) => {
+    // Transform normal by cube rotation, then bone world matrix
+    _norm.set(n[0], n[1], n[2]);
+    if (hasRot) _norm.applyQuaternion(_cubeQuat);
+    _norm.applyMatrix3(_normalMat).normalize();
+    const nx = _norm.x;
+    const ny = _norm.y;
+    const nz = _norm.z;
+
+    const corners: Vec3Tuple[] = [p0, p1, p2, p3];
+    const rCorners: Vec3Tuple[] = new Array(4);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+
+    for (let i = 0; i < 4; i++) {
+      _vert.set(corners[i][0], corners[i][1], corners[i][2]);
+      if (hasRot) {
+        _vert.set(_vert.x - pivX, _vert.y - pivY, _vert.z - pivZ).applyQuaternion(_cubeQuat);
+        _vert.x += pivX;
+        _vert.y += pivY;
+        _vert.z += pivZ;
+      }
+      _vert.applyMatrix4(boneWorldMat);
+      const wx = _vert.x;
+      const wy = _vert.y;
+      const wz = _vert.z;
+      rCorners[i] = [wx, wy, wz];
+      if (wx < minX) minX = wx;
+      if (wx > maxX) maxX = wx;
+      if (wy < minY) minY = wy;
+      if (wy > maxY) maxY = wy;
+      if (wz < minZ) minZ = wz;
+      if (wz > maxZ) maxZ = wz;
+      cx += wx;
+      cy += wy;
+      cz += wz;
+    }
+    cx *= 0.25;
+    cy *= 0.25;
+    cz *= 0.25;
+
+    // Tiny separation for coplanar overlapping armor straps/plates to eliminate z-fighting
+    let nudge = 0;
+    const placedFaces = bucket.placedFaces;
+    const planeD = nx * cx + ny * cy + nz * cz;
+    const step = 0.004;
+    const minSep = 0.003;
+    const matchingDs: number[] = [];
+    for (let fi = 0; fi < placedFaces.length; fi++) {
+      const pf = placedFaces[fi];
+      const dot = nx * pf.nx + ny * pf.ny + nz * pf.nz;
+      if (Math.abs(dot) < 0.995) continue;
+      const refD = dot >= 0 ? pf.d : -pf.d;
+      if (Math.abs(planeD - refD) > 0.08) continue;
+      const eps = 0.01;
+      if (maxX < pf.minX - eps || pf.maxX < minX - eps) continue;
+      if (maxY < pf.minY - eps || pf.maxY < minY - eps) continue;
+      if (maxZ < pf.minZ - eps || pf.maxZ < minZ - eps) continue;
+      const oxOverlap = Math.min(maxX, pf.maxX) - Math.max(minX, pf.minX);
+      const oyOverlap = Math.min(maxY, pf.maxY) - Math.max(minY, pf.minY);
+      const ozOverlap = Math.min(maxZ, pf.maxZ) - Math.max(minZ, pf.minZ);
+      const axes =
+        (oxOverlap > 0.004 ? 1 : 0) +
+        (oyOverlap > 0.004 ? 1 : 0) +
+        (ozOverlap > 0.004 ? 1 : 0);
+      if (axes >= 2) {
+        matchingDs.push(refD);
+      }
+    }
+
+    if (matchingDs.length > 0) {
+      let bestK = 0;
+      let bestDist = -1;
+      for (let k = 0; k <= 10; k++) {
+        const candD = planeD + k * step;
+        let closest = Infinity;
+        for (let mi = 0; mi < matchingDs.length; mi++) {
+          const dist = Math.abs(candD - matchingDs[mi]);
+          if (dist < closest) closest = dist;
+        }
+        if (closest >= minSep) {
+          bestK = k;
+          bestDist = closest;
+          break;
+        }
+        if (closest > bestDist) {
+          bestDist = closest;
+          bestK = k;
+        }
+      }
+      nudge = bestK * step;
+    }
+
+    placedFaces.push({
+      nx,
+      ny,
+      nz,
+      d: planeD + nudge,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      minZ,
+      maxZ,
+    });
+
+    const offX = nx * nudge;
+    const offY = ny * nudge;
+    const offZ = nz * nudge;
+    const qIndices = [0, 1, 2, 0, 2, 3];
+    const tcs: [number, number][] = [t0, t1, t2, t0, t2, t3];
+    for (let i = 0; i < 6; i++) {
+      const rv = rCorners[qIndices[i]];
+      bucket.positions.push(rv[0] + offX, rv[1] + offY, rv[2] + offZ);
+      bucket.normals.push(nx, ny, nz);
+      bucket.uvs.push(tcs[i][0], tcs[i][1]);
+    }
+  };
+
+  // north (-Z, front)
+  {
+    const f = getUv('north');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x1, y0, z0],
+        [x0, y0, z0],
+        [x0, y1, z0],
+        [x1, y1, z0],
+        [0, 0, -1],
+        [u0, v1],
+        [u1, v1],
+        [u1, v0],
+        [u0, v0],
+      );
+    }
+  }
+  // south (+Z, back)
+  {
+    const f = getUv('south');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x0, y0, z1],
+        [x1, y0, z1],
+        [x1, y1, z1],
+        [x0, y1, z1],
+        [0, 0, 1],
+        [u0, v1],
+        [u1, v1],
+        [u1, v0],
+        [u0, v0],
+      );
+    }
+  }
+  // east (mirrored +X corresponds to Bedrock -X)
+  {
+    const f = getUv('east');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x1, y0, z1],
+        [x1, y0, z0],
+        [x1, y1, z0],
+        [x1, y1, z1],
+        [1, 0, 0],
+        [u1, v1],
+        [u0, v1],
+        [u0, v0],
+        [u1, v0],
+      );
+    }
+  }
+  // west (mirrored -X corresponds to Bedrock +X)
+  {
+    const f = getUv('west');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x0, y0, z0],
+        [x0, y0, z1],
+        [x0, y1, z1],
+        [x0, y1, z0],
+        [-1, 0, 0],
+        [u1, v1],
+        [u0, v1],
+        [u0, v0],
+        [u1, v0],
+      );
+    }
+  }
+  // up (+Y)
+  {
+    const f = getUv('up');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x0, y1, z1],
+        [x1, y1, z1],
+        [x1, y1, z0],
+        [x0, y1, z0],
+        [0, 1, 0],
+        [u1, v1],
+        [u0, v1],
+        [u0, v0],
+        [u1, v0],
+      );
+    }
+  }
+  // down (-Y)
+  {
+    const f = getUv('down');
+    if (f) {
+      const [u0, v0, u1, v1] = f;
+      addQuad(
+        [x0, y0, z0],
+        [x1, y0, z0],
+        [x1, y0, z1],
+        [x0, y0, z1],
+        [0, -1, 0],
+        [u1, v0],
+        [u0, v0],
+        [u0, v1],
+        [u1, v1],
+      );
+    }
+  }
+}
+
+async function loadGearAsset(
+  slot: 'armor' | 'helmet',
+  id: string,
+): Promise<CachedGearAsset | null> {
+  if (!id || id === 'none') return null;
+  const spec =
+    slot === 'armor'
+      ? getArmorVestSpec(id as ArmorVestId)
+      : getArmorHelmetSpec(id as ArmorHelmetId);
+  if (!spec.geoUrl || !spec.texUrl) return null;
+
+  const cacheKey = `${slot}:${id}`;
+  const existing = gearCache.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async (): Promise<CachedGearAsset | null> => {
+    try {
+      const [geoRes, texture] = await Promise.all([
+        fetch(spec.geoUrl!).then((r) => {
+          if (!r.ok) throw new Error(`Failed to fetch gear geo: ${spec.geoUrl}`);
+          return r.json() as Promise<BedrockGeoFile>;
+        }),
+        loadCrispBedrockTexture(spec.texUrl!),
+      ]);
+
+      const geoDef = geoRes['minecraft:geometry']?.[0];
+      if (!geoDef) return null;
+
+      const texW = geoDef.description.texture_width || 64;
+      const texH = geoDef.description.texture_height || 64;
+      const img = texture.image as { width?: number; height?: number } | undefined;
+      const actualTexW = img?.width || texW;
+      const actualTexH = img?.height || texH;
+
+      const boneMap = new Map<string, BedrockBoneDef>();
+      for (const bone of geoDef.bones) {
+        boneMap.set(bone.name, bone);
+      }
+
+      const matrixCache = new Map<string, THREE.Matrix4>();
+      const buckets: Partial<Record<AttachBoneKey, GeometryBucket>> = {};
+
+      for (const bone of geoDef.bones) {
+        if (!bone.cubes || bone.cubes.length === 0) continue;
+        const anchor = resolveAttachBone(bone.name, slot, boneMap);
+        const boneWorldMat = computeBoneMatrixRelativeToAnchor(
+          bone.name,
+          anchor,
+          boneMap,
+          matrixCache,
+        );
+        const bonePivot: Vec3Tuple = bone.pivot ?? [0, 0, 0];
+        const bucket = getBucket(buckets, anchor);
+
+        for (const cube of bone.cubes) {
+          appendBedrockCubeToBucket(
+            cube,
+            bonePivot,
+            boneWorldMat,
+            texW,
+            texH,
+            actualTexW,
+            actualTexH,
+            bucket,
+            Boolean(bone.mirror),
+          );
+        }
+      }
+
+      const geometries: Partial<Record<AttachBoneKey, THREE.BufferGeometry>> = {};
+      (Object.keys(buckets) as AttachBoneKey[]).forEach((key) => {
+        const b = buckets[key]!;
+        if (b.positions.length === 0) return;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(b.positions, 3));
+        g.setAttribute('normal', new THREE.Float32BufferAttribute(b.normals, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uvs, 2));
+        g.computeBoundingBox();
+        g.computeBoundingSphere();
+        geometries[key] = g;
+      });
+
+      const material = new THREE.MeshStandardMaterial({
+        map: texture,
+        alphaTest: 0.5,
+        transparent: false,
+        side: THREE.DoubleSide,
+        roughness: 0.78,
+        metalness: 0.14,
+      });
+
+      const builtAsset: CachedGearAsset = {
+        id,
+        slot,
+        geometries,
+        material,
+        texture,
+      };
+      resolvedGearCache.set(cacheKey, builtAsset);
+      return builtAsset;
+    } catch {
+      gearCache.delete(cacheKey);
+      return null;
+    }
+  })();
+
+  gearCache.set(cacheKey, task);
+  return task;
+}
+
+export function preloadArmorAssets(gear: Partial<EquippedArmorGear>): void {
+  if (gear.armor && gear.armor !== 'none') {
+    void loadGearAsset('armor', gear.armor);
+  }
+  if (gear.helmet && gear.helmet !== 'none') {
+    void loadGearAsset('helmet', gear.helmet);
+  }
+}
+
+export function preloadAllArmorAssets(): void {
+  for (const v of ARMOR_VESTS) {
+    if (v.id !== 'none') void loadGearAsset('armor', v.id);
+  }
+  for (const h of ARMOR_HELMETS) {
+    if (h.id !== 'none') void loadGearAsset('helmet', h.id);
+  }
+}
+
+export interface StandaloneGearRig {
+  root: THREE.Group;
+  dispose: () => void;
+}
+
+/**
+ * Loads a standalone armor vest or helmet group (assembled in exact humanoid pixel coordinates)
+ * for 3D Loadout icon previews.
+ */
+export async function loadStandaloneGearRig(
+  slot: 'armor' | 'helmet',
+  id: ArmorVestId | ArmorHelmetId,
+): Promise<StandaloneGearRig | null> {
+  const asset = await loadGearAsset(slot, id);
+  if (!asset) return null;
+
+  const root = new THREE.Group();
+  root.name = `gear_preview_${slot}_${id}`;
+
+  (Object.keys(asset.geometries) as AttachBoneKey[]).forEach((boneKey) => {
+    const g = asset.geometries[boneKey];
+    if (!g) return;
+    const mesh = new THREE.Mesh(g, asset.material);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    // Place each bone group at its exact humanoid pivot so shoulder pads sit flush on preview too
+    const piv = HUMANOID_BONE_PIVOTS[boneKey];
+    mesh.position.set(-piv[0], piv[1], piv[2]);
+    root.add(mesh);
+  });
+
+  // Shared cached geometries/materials must NOT be disposed per preview
+  return {
+    root,
+    dispose: () => {
+      root.clear();
+    },
+  };
+}
+
+export interface ArmorAttachHandle {
+  dispose: () => void;
+}
+
+/**
+ * Attaches the exact Bedrock armor vest (including arm shoulder pauldrons) and/or tactical helmet
+ * directly to a MinecraftHumanoidRig's bones with zero offset.
+ */
+export function attachArmorToHumanoid(
+  humanoid: MinecraftHumanoidRig,
+  gear: Partial<EquippedArmorGear>,
+  options: { castShadow?: boolean; receiveShadow?: boolean } = {},
+): ArmorAttachHandle {
+  const { castShadow = true, receiveShadow = true } = options;
+  let disposed = false;
+  const mounted: Array<{ parent: THREE.Object3D; mesh: THREE.Mesh }> = [];
+
+  const mountAsset = (asset: CachedGearAsset | null) => {
+    if (!asset || disposed) return;
+    const targetMap: Record<AttachBoneKey, THREE.Group> = {
+      body: humanoid.body,
+      head: humanoid.head,
+      rightArm: humanoid.rightArm,
+      leftArm: humanoid.leftArm,
+    };
+
+    (Object.keys(asset.geometries) as AttachBoneKey[]).forEach((boneKey) => {
+      const geo = asset.geometries[boneKey];
+      if (!geo) return;
+      const parent = targetMap[boneKey];
+      const mesh = new THREE.Mesh(geo, asset.material);
+      mesh.name = `armor_${asset.slot}_${asset.id}_${boneKey}`;
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = receiveShadow;
+      // Zero offset: vertices are already built directly in parent bone's exact pivot coordinates
+      parent.add(mesh);
+      mounted.push({ parent, mesh });
+    });
+  };
+
+  const mountSlot = (slot: 'armor' | 'helmet', id: string | undefined) => {
+    if (!id || id === 'none') return;
+    const syncAsset = resolvedGearCache.get(`${slot}:${id}`);
+    if (syncAsset) {
+      mountAsset(syncAsset);
+    } else {
+      void loadGearAsset(slot, id).then(mountAsset);
+    }
+  };
+
+  mountSlot('armor', gear.armor);
+  mountSlot('helmet', gear.helmet);
+
+  return {
+    dispose: () => {
+      disposed = true;
+      for (const item of mounted) {
+        item.parent.remove(item.mesh);
+      }
+      mounted.length = 0;
+    },
+  };
+}

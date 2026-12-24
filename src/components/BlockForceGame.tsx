@@ -10,6 +10,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import type {
+  ArmorHelmetId,
+  ArmorVestId,
   DuelRoomSnapshot,
   DuelTransformPacket,
   GameModeId,
@@ -18,6 +20,7 @@ import type {
   PrimaryWeaponId,
   WardrobeConfig,
 } from '../types/blockForce';
+import { preloadAllArmorAssets } from '../lib/armorModel';
 import { createMinecraftEnvironment } from '../lib/environment';
 import { createVolumetricFogSystem } from '../lib/volumetricFog';
 import {
@@ -38,12 +41,16 @@ import {
 } from '../lib/blockForceScene';
 import { type WeaponRig, loadWeaponRig } from '../lib/bedrockModel';
 import {
+  SKINS,
   createDefaultWardrobe,
   getSkinSpec,
   getTacticalSpec,
   getWeaponSpec,
 } from '../lib/blockForceStore';
-import { createPlayerSkinTexture } from '../lib/minecraftHumanoid';
+import {
+  createPlayerSkinTexture,
+  preloadSkinImages,
+} from '../lib/minecraftHumanoid';
 import { multiplayerClient } from '../lib/multiplayerClient';
 import { soundEngine } from '../lib/soundEngine';
 import {
@@ -599,6 +606,8 @@ export function BlockForceGame({
 
     const weaponAnimPrefix = primaryWeapon.id === 'awp' ? 'ai_awp' : 'ak47';
     soundEngine.preloadWeaponSounds(primaryWeapon.id);
+    preloadAllArmorAssets();
+    preloadSkinImages(SKINS);
 
     const fpsSkinTex = createPlayerSkinTexture(getSkinSpec(account.wardrobe.skin));
 
@@ -931,6 +940,8 @@ export function BlockForceGame({
     const duelOppName = initialDuelOpp?.name ?? 'Opponent';
     let duelOppWardrobe: WardrobeConfig = initialDuelOpp?.wardrobe ?? createDefaultWardrobe();
     let duelOppWeaponId: PrimaryWeaponId = initialDuelOpp?.primaryWeapon ?? 'ak47';
+    let duelOppArmorId: ArmorVestId = initialDuelOpp?.armor ?? 'ala_spc';
+    let duelOppHelmetId: ArmorHelmetId = initialDuelOpp?.helmet ?? 'ca_chops';
     let duelPhase: 'countdown' | 'fighting' | 'round_end' | 'match_end' =
       duelRoom?.phase ?? 'countdown';
     let duelCountdown = duelRoom?.countdownSec ?? 3;
@@ -948,17 +959,25 @@ export function BlockForceGame({
       walkSpeed: 0,
     };
     let oppRig: DuelOpponentRig | null = null;
+    let oppRigGearKey = '';
     let duelMoveSyncTimer = 0;
 
-    const ensureDuelOpponentRig = (wardrobe: WardrobeConfig, weaponId: PrimaryWeaponId) => {
+    const ensureDuelOpponentRig = (
+      wardrobe: WardrobeConfig,
+      weaponId: PrimaryWeaponId,
+      armorId: ArmorVestId = duelOppArmorId,
+      helmetId: ArmorHelmetId = duelOppHelmetId,
+    ) => {
       if (mode !== 'duel') return;
-      if (oppRig && oppRig.weaponId === weaponId) return;
+      const nextGearKey = `${wardrobe.skin}:${wardrobe.headgear}:${weaponId}:${armorId}:${helmetId}`;
+      if (oppRig && oppRig.weaponId === weaponId && oppRigGearKey === nextGearKey) return;
       if (oppRig) {
         dynamicGroup.remove(oppRig.group);
         oppRig.dispose();
         oppRig = null;
       }
-      oppRig = createDuelOpponentRig(wardrobe, weaponId);
+      oppRigGearKey = nextGearKey;
+      oppRig = createDuelOpponentRig(wardrobe, weaponId, { armor: armorId, helmet: helmetId });
       oppRig.group.position.copy(oppPos);
       volumetricFog.applyToObject(oppRig.group);
       dynamicGroup.add(oppRig.group);
@@ -1441,7 +1460,8 @@ export function BlockForceGame({
       for (let i = 0; i < count; i++) {
         const sp = spawns[i % spawns.length];
         const variant: 'raider' | 'heavy' = i % 3 === 2 && waveNum >= 2 ? 'heavy' : 'raider';
-        const rig = createEnemyBot(variant);
+        const botId = nextId++;
+        const rig = createEnemyBot(variant, undefined, botId);
         const pos = new THREE.Vector3(
           sp[0] + (Math.random() - 0.5) * 1.6,
           0,
@@ -1452,7 +1472,7 @@ export function BlockForceGame({
         dynamicGroup.add(rig.group);
         const maxHp = variant === 'heavy' ? 125 + waveNum * 15 : 65 + waveNum * 10;
         enemies.push({
-          id: nextId++,
+          id: botId,
           rig,
           pos,
           hp: maxHp,
@@ -2059,7 +2079,7 @@ export function BlockForceGame({
       oppTarget.pitch = 0;
       oppTarget.crouch = false;
       oppTarget.walkSpeed = 0;
-      ensureDuelOpponentRig(duelOppWardrobe, duelOppWeaponId);
+      ensureDuelOpponentRig(duelOppWardrobe, duelOppWeaponId, duelOppArmorId, duelOppHelmetId);
       if (oppRig) {
         oppRig.group.visible = true;
         oppRig.setPose({
@@ -2250,7 +2270,14 @@ export function BlockForceGame({
                 duelOppWins = oppSnap.roundWins;
                 duelOppWardrobe = oppSnap.wardrobe;
                 duelOppWeaponId = oppSnap.primaryWeapon;
-                ensureDuelOpponentRig(duelOppWardrobe, duelOppWeaponId);
+                duelOppArmorId = oppSnap.armor ?? 'ala_spc';
+                duelOppHelmetId = oppSnap.helmet ?? 'ca_chops';
+                ensureDuelOpponentRig(
+                  duelOppWardrobe,
+                  duelOppWeaponId,
+                  duelOppArmorId,
+                  duelOppHelmetId,
+                );
                 if (oppRig) {
                   oppRig.group.visible = oppSnap.alive;
                 }
@@ -2316,7 +2343,12 @@ export function BlockForceGame({
               oppTarget.walkSpeed = pkt.walkSpeed;
               if (pkt.weaponId && pkt.weaponId !== duelOppWeaponId) {
                 duelOppWeaponId = pkt.weaponId;
-                ensureDuelOpponentRig(duelOppWardrobe, duelOppWeaponId);
+                ensureDuelOpponentRig(
+                  duelOppWardrobe,
+                  duelOppWeaponId,
+                  duelOppArmorId,
+                  duelOppHelmetId,
+                );
               }
               return;
             }

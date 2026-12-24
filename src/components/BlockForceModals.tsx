@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
@@ -9,7 +9,6 @@ import {
   Minimize2,
   RotateCcw,
   Shield,
-  Shirt,
   SlidersHorizontal,
   Swords,
   Trash2,
@@ -27,21 +26,27 @@ import type {
   WardrobeConfig,
 } from '../types/blockForce';
 import {
-  HEADGEAR,
   PRIMARY_WEAPONS,
   SKINS,
   TACTICAL_KITS,
-  WEAPON_FINISHES,
   sanitizePlayerName,
   xpRequiredForLevel,
 } from '../lib/blockForceStore';
 import { soundEngine } from '../lib/soundEngine';
 import { useIsTouchHudDevice } from '../lib/touchHud';
+import { renderSkinThumbnail } from '../lib/characterThumbnail';
 import {
-  renderHeadgearThumbnail,
-  renderSkinThumbnail,
-} from '../lib/characterThumbnail';
+  preloadSkinImages,
+  subscribeSkinTextureUpdates,
+} from '../lib/minecraftHumanoid';
+import {
+  ARMOR_HELMETS,
+  ARMOR_VESTS,
+  getArmorHelmetSpec,
+  getArmorVestSpec,
+} from '../lib/armorModel';
 import { TouchHudEditor } from './TouchHudEditor';
+import { ArmorIcon3D } from './ArmorIcon3D';
 import { BlockKitIcon3D } from './BlockKitIcon3D';
 import { WeaponIcon3D } from './WeaponIcon3D';
 
@@ -241,9 +246,11 @@ export function LoadoutModal({
   onChange: (next: LoadoutConfig) => void;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<'primary' | 'tactical'>('primary');
+  const [tab, setTab] = useState<'primary' | 'armor' | 'helmet' | 'tactical'>('primary');
   const activePrimary = PRIMARY_WEAPONS.find((w) => w.id === loadout.primary) || PRIMARY_WEAPONS[0];
   const activeTactical = TACTICAL_KITS.find((t) => t.id === loadout.tactical) || TACTICAL_KITS[0];
+  const activeArmor = getArmorVestSpec(loadout.armor);
+  const activeHelmet = getArmorHelmetSpec(loadout.helmet);
 
   const renderStatBar = (
     label: string,
@@ -278,39 +285,37 @@ export function LoadoutModal({
   };
 
   return (
-    <OreModalShell title="Loadout" onClose={onClose} maxWidth="max-w-[780px]">
+    <OreModalShell title="Loadout" onClose={onClose} maxWidth="max-w-[820px]">
       {/* Slot tabs */}
-      <div className="mb-2.5 grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playClick();
-            setTab('primary');
-          }}
-          className={`font-mc-ten min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap px-3 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
-            tab === 'primary' ? 'ore-btn-green' : 'ore-btn-stone'
-          }`}
-        >
-          Primary
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playClick();
-            setTab('tactical');
-          }}
-          className={`font-mc-ten min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap px-3 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
-            tab === 'tactical' ? 'ore-btn-green' : 'ore-btn-stone'
-          }`}
-        >
-          Block Kit
-        </button>
+      <div className="mb-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {(
+          [
+            { id: 'primary', label: 'Primary' },
+            { id: 'armor', label: 'Armor' },
+            { id: 'helmet', label: 'Helmet' },
+            { id: 'tactical', label: 'Block Kit' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => {
+              soundEngine.playClick();
+              setTab(t.id);
+            }}
+            className={`font-mc-ten min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap px-2.5 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
+              tab === t.id ? 'ore-btn-green' : 'ore-btn-stone'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
       {/* Currently equipped summary bar */}
-      <div className="ore-inset mb-3 grid grid-cols-2 items-center gap-2 px-3 py-1.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-14 shrink-0 items-center justify-center">
+      <div className="ore-inset mb-3 grid grid-cols-2 items-center gap-2 px-3 py-1.5 sm:grid-cols-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-8 w-12 shrink-0 items-center justify-center">
             <WeaponIcon3D
               weaponId={activePrimary.id}
               alt={activePrimary.name}
@@ -319,14 +324,50 @@ export function LoadoutModal({
           </div>
           <div className="min-w-0">
             <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
-              Equipped Primary
+              Primary
             </div>
-            <div className="font-mc-ten truncate text-xs leading-tight text-white sm:text-sm">
+            <div className="font-mc-ten truncate text-xs leading-tight text-white">
               {activePrimary.name}
             </div>
           </div>
         </div>
-        <div className="flex min-w-0 items-center gap-2.5 border-l-2 border-[#1e1e1f] pl-3">
+        <div className="flex min-w-0 items-center gap-2 border-l-2 border-[#1e1e1f] pl-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+            <ArmorIcon3D
+              slot="armor"
+              itemId={activeArmor.id}
+              alt={activeArmor.name}
+              className="h-full w-full object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
+              Armor
+            </div>
+            <div className="font-mc-ten truncate text-xs leading-tight text-white">
+              {activeArmor.name}
+            </div>
+          </div>
+        </div>
+        <div className="flex min-w-0 items-center gap-2 sm:border-l-2 sm:border-[#1e1e1f] sm:pl-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+            <ArmorIcon3D
+              slot="helmet"
+              itemId={activeHelmet.id}
+              alt={activeHelmet.name}
+              className="h-full w-full object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
+              Helmet
+            </div>
+            <div className="font-mc-ten truncate text-xs leading-tight text-white">
+              {activeHelmet.name}
+            </div>
+          </div>
+        </div>
+        <div className="flex min-w-0 items-center gap-2 border-l-2 border-[#1e1e1f] pl-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center">
             <BlockKitIcon3D
               kitId={activeTactical.id}
@@ -336,9 +377,9 @@ export function LoadoutModal({
           </div>
           <div className="min-w-0">
             <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
-              Equipped Kit
+              Kit
             </div>
-            <div className="font-mc-ten truncate text-xs leading-tight text-white sm:text-sm">
+            <div className="font-mc-ten truncate text-xs leading-tight text-white">
               {activeTactical.name}
             </div>
           </div>
@@ -423,6 +464,108 @@ export function LoadoutModal({
         </div>
       )}
 
+      {tab === 'armor' && (
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {ARMOR_VESTS.map((v) => {
+            const equipped = loadout.armor === v.id;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChange({ ...loadout, armor: v.id });
+                }}
+                className={`flex cursor-pointer flex-col gap-2 p-2.5 text-left sm:p-3 ${
+                  equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                }`}
+              >
+                <div className="ore-inset relative flex h-28 w-full items-center justify-center overflow-hidden p-2">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
+                  />
+                  <ArmorIcon3D
+                    slot="armor"
+                    itemId={v.id}
+                    alt={`${v.name} 3D model`}
+                    className="relative z-10 h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(0,0,0,0.72)]"
+                  />
+                </div>
+                <div className="flex items-start justify-between gap-1.5">
+                  <div className="min-w-0">
+                    <h3 className="font-mc-ten truncate text-xs leading-tight text-white sm:text-sm">
+                      {v.name}
+                    </h3>
+                    <p
+                      className={`mt-0.5 truncate font-sans text-[10px] font-medium leading-tight ${
+                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
+                      }`}
+                    >
+                      {v.role}
+                    </p>
+                  </div>
+                  <span className="shrink-0 pt-0.5 text-white">
+                    {equipped ? <Check className="h-4 w-4" /> : null}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'helmet' && (
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {ARMOR_HELMETS.map((h) => {
+            const equipped = loadout.helmet === h.id;
+            return (
+              <button
+                key={h.id}
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChange({ ...loadout, helmet: h.id });
+                }}
+                className={`flex cursor-pointer flex-col gap-2 p-2.5 text-left sm:p-3 ${
+                  equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                }`}
+              >
+                <div className="ore-inset relative flex h-28 w-full items-center justify-center overflow-hidden p-2">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
+                  />
+                  <ArmorIcon3D
+                    slot="helmet"
+                    itemId={h.id}
+                    alt={`${h.name} 3D model`}
+                    className="relative z-10 h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(0,0,0,0.72)]"
+                  />
+                </div>
+                <div className="flex items-start justify-between gap-1.5">
+                  <div className="min-w-0">
+                    <h3 className="font-mc-ten truncate text-xs leading-tight text-white sm:text-sm">
+                      {h.name}
+                    </h3>
+                    <p
+                      className={`mt-0.5 truncate font-sans text-[10px] font-medium leading-tight ${
+                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
+                      }`}
+                    >
+                      {h.role}
+                    </p>
+                  </div>
+                  <span className="shrink-0 pt-0.5 text-white">
+                    {equipped ? <Check className="h-4 w-4" /> : null}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {tab === 'tactical' && (
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {TACTICAL_KITS.map((kit) => {
@@ -489,132 +632,50 @@ export function WardrobeModal({
   onChange: (next: WardrobeConfig) => void;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<'skin' | 'headgear' | 'finish'>('skin');
+  const [, setSkinTick] = useState(0);
+
+  useEffect(() => {
+    preloadSkinImages(SKINS);
+    return subscribeSkinTextureUpdates(() => {
+      setSkinTick((n) => n + 1);
+    });
+  }, []);
 
   return (
     <OreModalShell title="Wardrobe" onClose={onClose} maxWidth="max-w-[780px]">
-      <div className="mb-4 grid grid-cols-3 gap-2">
-        {[
-          { id: 'skin', label: 'Skin' },
-          { id: 'headgear', label: 'Helm' },
-          { id: 'finish', label: 'Camo' },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => {
-              soundEngine.playClick();
-              setTab(t.id as typeof tab);
-            }}
-            className={`font-mc-ten min-h-[42px] cursor-pointer px-1.5 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
-              tab === t.id ? 'ore-btn-green' : 'ore-btn-stone'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {SKINS.map((s) => {
+          const active = wardrobe.skin === s.id;
+          const thumb = renderSkinThumbnail(s.id);
+          return (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onChange({ ...wardrobe, skin: s.id });
+              }}
+              className={`flex cursor-pointer flex-col items-center gap-1.5 p-2.5 text-center ${
+                active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+              }`}
+            >
+              <div className="flex h-28 w-24 items-center justify-center">
+                {thumb ? (
+                  <img
+                    src={thumb}
+                    alt={s.name}
+                    draggable={false}
+                    className="h-full w-full object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
+                  />
+                ) : (
+                  <div className="h-20 w-14 border-2 border-[#1e1e1f] bg-[#242629]" />
+                )}
+              </div>
+              <span className="font-mc-ten text-xs leading-tight text-white sm:text-sm">{s.name}</span>
+            </button>
+          );
+        })}
       </div>
-
-      {tab === 'skin' && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {SKINS.map((s) => {
-            const active = wardrobe.skin === s.id;
-            const thumb = renderSkinThumbnail(s.id);
-            return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onChange({ ...wardrobe, skin: s.id });
-                }}
-                className={`flex cursor-pointer flex-col items-center gap-1.5 p-2.5 text-center ${
-                  active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
-                }`}
-              >
-                <div className="flex h-28 w-24 items-center justify-center">
-                  {thumb ? (
-                    <img
-                      src={thumb}
-                      alt={s.name}
-                      draggable={false}
-                      className="h-full w-full object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
-                    />
-                  ) : (
-                    <div className="h-20 w-14 border-2 border-[#1e1e1f] bg-[#242629]" />
-                  )}
-                </div>
-                <span className="font-mc-ten text-xs leading-tight text-white sm:text-sm">{s.name}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {tab === 'headgear' && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {HEADGEAR.map((h) => {
-            const active = wardrobe.headgear === h.id;
-            const thumb = renderHeadgearThumbnail(wardrobe.skin, h.id);
-            return (
-              <button
-                key={h.id}
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onChange({ ...wardrobe, headgear: h.id });
-                }}
-                className={`flex cursor-pointer flex-col items-center gap-1.5 p-2.5 text-center ${
-                  active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
-                }`}
-              >
-                <div className="flex h-20 w-20 items-center justify-center">
-                  {thumb ? (
-                    <img
-                      src={thumb}
-                      alt={h.name}
-                      draggable={false}
-                      className="h-full w-full object-contain drop-shadow-[0_3px_5px_rgba(0,0,0,0.55)]"
-                    />
-                  ) : (
-                    <Shirt className="h-6 w-6 text-[#8f949c]" />
-                  )}
-                </div>
-                <span className="font-mc-ten text-xs text-white sm:text-sm">{h.name}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {tab === 'finish' && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {WEAPON_FINISHES.map((f) => {
-            const active = wardrobe.weaponFinish === f.id;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onChange({ ...wardrobe, weaponFinish: f.id });
-                }}
-                className={`flex cursor-pointer flex-col items-center gap-2.5 p-3.5 text-center ${
-                  active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
-                }`}
-              >
-                <div
-                  className="h-9 w-20 border-2 border-[#1e1e1f]"
-                  style={{
-                    background: `linear-gradient(180deg, ${f.metal} 0%, ${f.metal} 60%, ${f.trim} 60%, ${f.trim} 100%)`,
-                  }}
-                />
-                <span className="font-mc-ten text-xs text-white sm:text-sm">{f.name}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
     </OreModalShell>
   );
 }

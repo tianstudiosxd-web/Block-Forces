@@ -9,6 +9,8 @@ import {
 import {
   createMinecraftHumanoid,
   createPlayerSkinTexture,
+  ensureSkinImageLoaded,
+  isSkinImageReady,
 } from './minecraftHumanoid';
 import { ensureRealTexLoaded, isRealTexReady } from './mcRealTextures';
 
@@ -64,6 +66,12 @@ export function renderSkinThumbnail(skinId: SkinId): string | null {
   const cached = skinCache.get(skinId);
   if (cached) return cached;
 
+  const skin = getSkinSpec(skinId);
+  if (!isSkinImageReady(skin)) {
+    void ensureSkinImageLoaded(skin);
+    return null;
+  }
+
   const width = 160;
   const height = 210;
   const renderer = getSharedRenderer(width, height);
@@ -72,7 +80,6 @@ export function renderSkinThumbnail(skinId: SkinId): string | null {
   const scene = new THREE.Scene();
   buildThumbnailLighting(scene);
 
-  const skin = getSkinSpec(skinId);
   const skinTex = createPlayerSkinTexture(skin);
   const humanoid = createMinecraftHumanoid(skinTex, {
     castShadow: false,
@@ -117,6 +124,12 @@ export function renderHeadgearThumbnail(
   const cached = helmCache.get(key);
   if (cached) return cached;
 
+  const skin = getSkinSpec(skinId);
+  if (!isSkinImageReady(skin)) {
+    void ensureSkinImageLoaded(skin);
+    return null;
+  }
+
   const width = 148;
   const height = 148;
   const renderer = getSharedRenderer(width, height);
@@ -125,7 +138,6 @@ export function renderHeadgearThumbnail(
   const scene = new THREE.Scene();
   buildThumbnailLighting(scene);
 
-  const skin = getSkinSpec(skinId);
   const skinTex = createPlayerSkinTexture(skin);
   const humanoid = createMinecraftHumanoid(skinTex, {
     castShadow: false,

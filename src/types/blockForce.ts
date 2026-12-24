@@ -1,13 +1,16 @@
 export type PrimaryWeaponId = 'ak47' | 'awp';
 export type TacticalKitId = 'oak_planks' | 'cobblestone' | 'obsidian' | 'tnt_charge';
 
+export type ArmorVestId = 'none' | 'ala_spc' | 'emr_6b45' | 'lbt_6094';
+export type ArmorHelmetId = 'none' | 'ca_chops' | 'lshz_2dtm_v1' | 'mch_fc';
+
 export type SkinId =
-  | 'steve_forge'
-  | 'emerald_scout'
-  | 'netherite_guard'
-  | 'enderman_spec'
-  | 'blaze_striker'
-  | 'frost_ranger';
+  | 'zack'
+  | 'terrorist'
+  | 'sunchi'
+  | 'rayga'
+  | 'counter_terrorist'
+  | 'bolt';
 
 export type HeadgearId =
   | 'none'
@@ -25,6 +28,8 @@ export type GraphicsQuality = 'performance' | 'balanced' | 'fancy';
 export interface LoadoutConfig {
   primary: PrimaryWeaponId;
   tactical: TacticalKitId;
+  armor: ArmorVestId;
+  helmet: ArmorHelmetId;
 }
 
 export interface WardrobeConfig {
@@ -145,6 +150,7 @@ export interface TacticalKitSpec {
 export interface SkinSpec {
   id: SkinId;
   name: string;
+  textureUrl: string;
   skin: string;
   hair: string;
   shirt: string;
@@ -189,6 +195,8 @@ export interface PublicPlayerSummary {
   level: number;
   wardrobe: WardrobeConfig;
   primaryWeapon: PrimaryWeaponId;
+  armor?: ArmorVestId;
+  helmet?: ArmorHelmetId;
   teamCode: string;
   online: boolean;
   inMatch?: boolean;
@@ -221,6 +229,8 @@ export interface LobbyMember {
   level: number;
   wardrobe: WardrobeConfig;
   primaryWeapon: PrimaryWeaponId;
+  armor?: ArmorVestId;
+  helmet?: ArmorHelmetId;
   isHost: boolean;
   online: boolean;
 }
@@ -237,6 +247,8 @@ export interface DuelPlayerSnapshot {
   level: number;
   wardrobe: WardrobeConfig;
   primaryWeapon: PrimaryWeaponId;
+  armor?: ArmorVestId;
+  helmet?: ArmorHelmetId;
   slot: 0 | 1;
   hp: number;
   maxHp: number;

@@ -10,10 +10,15 @@ import {
 } from './blockForceStore';
 import { type Ak47Rig, loadWeaponRig } from './bedrockModel';
 import {
-  createEnemySkinTexture,
   createMinecraftHumanoid,
   createPlayerSkinTexture,
 } from './minecraftHumanoid';
+import {
+  type EquippedArmorGear,
+  attachArmorToHumanoid,
+  getArmorVestSpec,
+  pickBotArmorPreset,
+} from './armorModel';
 import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
 import { createArenaNatureLayer } from './arenaFoliage';
 
@@ -493,6 +498,7 @@ export function attachHeadgearMeshes(
 export function createOperatorCharacter(
   wardrobe: WardrobeConfig,
   weaponId: PrimaryWeaponId,
+  gear: Partial<EquippedArmorGear> = {},
 ): OperatorCharacterRig {
   const skin = getSkinSpec(wardrobe.skin);
 
@@ -507,17 +513,27 @@ export function createOperatorCharacter(
   });
   root.add(humanoid.root);
 
-  // Authentic Minecraft helmet/visor proportions (in humanoid pixel units on 8x8x8 head)
-  attachHeadgearMeshes(humanoid.head, wardrobe.headgear, geos, mats);
+  const hasRealHelmet = Boolean(gear.helmet && gear.helmet !== 'none');
+  const hasRealArmor = Boolean(gear.armor && gear.armor !== 'none');
+  const armorBackOffsetZ = hasRealArmor ? (getArmorVestSpec(gear.armor!).backWeaponOffsetZ ?? 0) : 0;
 
-  // Mount selected primary weapon diagonally slung across the player's back (flush against back jacket, zero clipping)
+  // Hide outer hair bangs layer when wearing a real Bedrock tactical helmet so nothing clips through
+  humanoid.hat.visible = !hasRealHelmet;
+
+  // Attach exact Bedrock armor vest (plus arm shoulder pads) and tactical helmet with zero offset
+  const armorHandle = attachArmorToHumanoid(humanoid, gear, {
+    castShadow: true,
+    receiveShadow: true,
+  });
+
+  // Mount selected primary weapon diagonally slung across the player's back (resting flush on vest back plate)
   const isAwp = weaponId === 'awp';
   const WEAPON_SCALE_MULTIPLIER = isAwp ? 5.8 : 6.8;
   const weaponMount = new THREE.Group();
   weaponMount.rotation.order = 'ZYX';
   const baseMountPos = isAwp
-    ? new THREE.Vector3(0.95, -5.70, 3.22)
-    : new THREE.Vector3(1.35, -5.85, 3.08);
+    ? new THREE.Vector3(0.95, -5.70, 3.22 + armorBackOffsetZ)
+    : new THREE.Vector3(1.35, -5.85, 3.08 + armorBackOffsetZ);
   const baseMountRot = new THREE.Vector3(0, -Math.PI / 2, isAwp ? 0.88 : 0.82);
   weaponMount.position.copy(baseMountPos);
   weaponMount.rotation.set(baseMountRot.x, baseMountRot.y, baseMountRot.z);
@@ -660,6 +676,7 @@ export function createOperatorCharacter(
 
   const dispose = () => {
     disposed = true;
+    armorHandle.dispose();
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
     if (loadedWeapon) {
@@ -692,13 +709,30 @@ export interface EnemyBotRig {
   dispose: () => void;
 }
 
-export function createEnemyBot(variant: 'raider' | 'heavy' = 'raider'): EnemyBotRig {
+export function createEnemyBot(
+  variant: 'raider' | 'heavy' = 'raider',
+  gearOverride?: Partial<EquippedArmorGear>,
+  armorSeed = 0,
+): EnemyBotRig {
   const group = new THREE.Group();
-  const skinTex = createEnemySkinTexture(variant);
+  const skinTex = createPlayerSkinTexture(getSkinSpec('terrorist'));
   const humanoid = createMinecraftHumanoid(skinTex, {
     castShadow: true,
     receiveShadow: true,
     scaleMultiplier: variant === 'heavy' ? 1.12 : 1.0,
+  });
+
+  // Equip bots with the exact provided Bedrock armor & helmet models matched directly to their body/head/arms
+  const botGear: EquippedArmorGear = {
+    ...pickBotArmorPreset(variant, armorSeed),
+    ...(gearOverride ?? {}),
+  };
+  if (botGear.helmet && botGear.helmet !== 'none') {
+    humanoid.hat.visible = false;
+  }
+  const armorHandle = attachArmorToHumanoid(humanoid, botGear, {
+    castShadow: true,
+    receiveShadow: true,
   });
 
   // Rotate humanoid so its -Z front faces +Z toward the player (matching game yaw atan2)
@@ -749,6 +783,7 @@ export function createEnemyBot(variant: 'raider' | 'heavy' = 'raider'): EnemyBot
     bodyMeshes: humanoid.bodyMeshes,
     dispose: () => {
       disposed = true;
+      armorHandle.dispose();
       if (loadedWeapon) {
         weaponSocket.remove(loadedWeapon.root);
         loadedWeapon.dispose();
@@ -780,6 +815,7 @@ export interface DuelOpponentRig {
 export function createDuelOpponentRig(
   wardrobe: WardrobeConfig,
   weaponId: PrimaryWeaponId = 'ak47',
+  gear: Partial<EquippedArmorGear> = { armor: 'ala_spc', helmet: 'ca_chops' },
 ): DuelOpponentRig {
   const group = new THREE.Group();
   const geos: THREE.BufferGeometry[] = [];
@@ -797,7 +833,12 @@ export function createDuelOpponentRig(
   humanoid.root.rotation.y = Math.PI;
   group.add(humanoid.root);
 
-  attachHeadgearMeshes(humanoid.head, wardrobe.headgear, geos, mats);
+  const hasRealHelmet = Boolean(gear.helmet && gear.helmet !== 'none');
+  humanoid.hat.visible = !hasRealHelmet;
+  const armorHandle = attachArmorToHumanoid(humanoid, gear, {
+    castShadow: true,
+    receiveShadow: true,
+  });
 
   const isAwp = weaponId === 'awp';
   const baseRightArmX = Math.PI / 2 - 0.08;
@@ -889,6 +930,7 @@ export function createDuelOpponentRig(
 
   const dispose = () => {
     disposed = true;
+    armorHandle.dispose();
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
     if (loadedWeapon) {

@@ -20,6 +20,7 @@ import {
   cloneDefaultTouchHudLayout,
   sanitizeTouchHudLayout,
 } from './touchHud';
+import { ARMOR_HELMETS, ARMOR_VESTS } from './armorModel';
 
 const ACCOUNT_STORAGE_KEY = 'blockforce_account_v1';
 
@@ -122,70 +123,76 @@ export const TACTICAL_KITS: TacticalKitSpec[] = [
 
 export const SKINS: SkinSpec[] = [
   {
-    id: 'steve_forge',
-    name: 'Forge Operator',
-    skin: '#c68f68',
-    hair: '#4a2f1d',
-    shirt: '#2a9ab0',
-    armor: '#3f464d',
-    pants: '#363b8a',
-    boots: '#515459',
-    accent: '#63c241',
+    id: 'zack',
+    name: 'Zack',
+    textureUrl: '/assets/aistudio/Zack_f3808760.png',
+    skin: '#f2c1a0',
+    hair: '#4f301e',
+    shirt: '#1f3f52',
+    armor: '#262b2d',
+    pants: '#3b2c1e',
+    boots: '#241b13',
+    accent: '#3b8fb8',
   },
   {
-    id: 'emerald_scout',
-    name: 'Emerald Scout',
-    skin: '#d4a37c',
-    hair: '#2b241d',
-    shirt: '#2b7a38',
-    armor: '#263829',
-    pants: '#363c38',
-    boots: '#202421',
-    accent: '#67e87a',
+    id: 'terrorist',
+    name: 'Terrorist',
+    textureUrl: '/assets/aistudio/Terrorist_641ca3e5.png',
+    skin: '#e0b898',
+    hair: '#453b2c',
+    shirt: '#7a6850',
+    armor: '#2b471f',
+    pants: '#2e2b26',
+    boots: '#1e1c1a',
+    accent: '#598c35',
   },
   {
-    id: 'netherite_guard',
-    name: 'Netherite Guard',
-    skin: '#b88363',
-    hair: '#1e1b1f',
-    shirt: '#443a40',
-    armor: '#2c2529',
-    pants: '#30282c',
-    boots: '#1e181b',
-    accent: '#f08b4c',
+    id: 'sunchi',
+    name: 'Sunchi',
+    textureUrl: '/assets/aistudio/Sunchi_237db007.png',
+    skin: '#d9a07e',
+    hair: '#241914',
+    shirt: '#a82b2b',
+    armor: '#242326',
+    pants: '#456b7d',
+    boots: '#1c1c1f',
+    accent: '#4a8599',
   },
   {
-    id: 'enderman_spec',
-    name: 'Ender Spec',
-    skin: '#242029',
-    hair: '#15121a',
-    shirt: '#1c1822',
-    armor: '#30283d',
-    pants: '#191620',
-    boots: '#110f16',
-    accent: '#c768ff',
+    id: 'rayga',
+    name: 'Rayga',
+    textureUrl: '/assets/aistudio/Rayga_9232c5bb.png',
+    skin: '#d9a07e',
+    hair: '#2b1515',
+    shirt: '#2a2c30',
+    armor: '#363b40',
+    pants: '#264452',
+    boots: '#1b1c1f',
+    accent: '#a32828',
   },
   {
-    id: 'blaze_striker',
-    name: 'Blaze Striker',
-    skin: '#d99e6e',
-    hair: '#5c2414',
-    shirt: '#d67e1c',
-    armor: '#472a18',
-    pants: '#3d2c28',
-    boots: '#291d1a',
-    accent: '#ffe14d',
+    id: 'counter_terrorist',
+    name: 'Counter Terrorist',
+    textureUrl: '/assets/aistudio/Counter_Terrorist_8d9cba55.png',
+    skin: '#cfa082',
+    hair: '#222225',
+    shirt: '#2b1c1e',
+    armor: '#26282b',
+    pants: '#1c1b1f',
+    boots: '#151518',
+    accent: '#78262b',
   },
   {
-    id: 'frost_ranger',
-    name: 'Frost Ranger',
-    skin: '#e0b89e',
-    hair: '#5c6b78',
-    shirt: '#3988c4',
-    armor: '#2c4254',
-    pants: '#3a4f63',
-    boots: '#23303d',
-    accent: '#8fe9ff',
+    id: 'bolt',
+    name: 'Bolt',
+    textureUrl: '/assets/aistudio/Bolt_c507e365.png',
+    skin: '#f2be9d',
+    hair: '#6b422a',
+    shirt: '#e8eef2',
+    armor: '#21272e',
+    pants: '#252a30',
+    boots: '#1c2024',
+    accent: '#6be0f0',
   },
 ];
 
@@ -265,13 +272,15 @@ export function createDefaultLoadout(): LoadoutConfig {
   return {
     primary: 'ak47',
     tactical: 'cobblestone',
+    armor: 'ala_spc',
+    helmet: 'ca_chops',
   };
 }
 
 export function createDefaultWardrobe(): WardrobeConfig {
   return {
-    skin: 'steve_forge',
-    headgear: 'tactical_goggles',
+    skin: 'zack',
+    headgear: 'none',
     weaponFinish: 'classic',
   };
 }
@@ -369,16 +378,23 @@ export function loadAccount(): PlayerAccount | null {
           TACTICAL_KITS.some((k) => k.id === parsed.loadout?.tactical)
             ? parsed.loadout.tactical
             : createDefaultLoadout().tactical,
+        armor:
+          parsed.loadout?.armor &&
+          ARMOR_VESTS.some((v) => v.id === parsed.loadout?.armor)
+            ? parsed.loadout.armor
+            : createDefaultLoadout().armor,
+        helmet:
+          parsed.loadout?.helmet &&
+          ARMOR_HELMETS.some((h) => h.id === parsed.loadout?.helmet)
+            ? parsed.loadout.helmet
+            : createDefaultLoadout().helmet,
       },
       wardrobe: {
         skin:
           parsed.wardrobe?.skin && SKINS.some((s) => s.id === parsed.wardrobe?.skin)
             ? parsed.wardrobe.skin
             : createDefaultWardrobe().skin,
-        headgear:
-          parsed.wardrobe?.headgear && HEADGEAR.some((h) => h.id === parsed.wardrobe?.headgear)
-            ? parsed.wardrobe.headgear
-            : createDefaultWardrobe().headgear,
+        headgear: 'none',
         weaponFinish:
           parsed.wardrobe?.weaponFinish &&
           WEAPON_FINISHES.some((f) => f.id === parsed.wardrobe?.weaponFinish)

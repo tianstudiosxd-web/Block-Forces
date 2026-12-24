@@ -31,11 +31,15 @@ import {
 } from '../lib/blockForceScene';
 import { preloadWeaponAssets } from '../lib/bedrockModel';
 import {
-  renderHeadgearThumbnail,
-  renderSkinThumbnail,
-} from '../lib/characterThumbnail';
+  ARMOR_HELMETS,
+  ARMOR_VESTS,
+  preloadAllArmorAssets,
+} from '../lib/armorModel';
+import { renderArmorThumbnail } from '../lib/armorThumbnail';
+import { renderSkinThumbnail } from '../lib/characterThumbnail';
+import { preloadSkinImages } from '../lib/minecraftHumanoid';
 import { renderWeaponThumbnail } from '../lib/weaponThumbnail';
-import { HEADGEAR, SKINS, xpRequiredForLevel } from '../lib/blockForceStore';
+import { SKINS, xpRequiredForLevel } from '../lib/blockForceStore';
 import { soundEngine } from '../lib/soundEngine';
 import {
   LoadoutModal,
@@ -249,7 +253,7 @@ export function BlockForceMenu({
   const teammateSignature = teammates
     .map(
       (m) =>
-        `${m.idNumber}:${m.name}:${m.level}:${m.isHost}:${m.wardrobe.skin}:${m.wardrobe.headgear}:${m.wardrobe.weaponFinish}:${m.primaryWeapon}`,
+        `${m.idNumber}:${m.name}:${m.level}:${m.isHost}:${m.wardrobe.skin}:${m.wardrobe.headgear}:${m.wardrobe.weaponFinish}:${m.primaryWeapon}:${m.armor ?? 'ala_spc'}:${m.helmet ?? 'ca_chops'}`,
     )
     .join('|');
   const teammateCountRef = useRef(teammates.length);
@@ -326,8 +330,13 @@ export function BlockForceMenu({
     });
     scene.add(bunkerLobby.group);
 
+    preloadSkinImages(SKINS);
+
     // Build initial hero operator standing directly on the bunker warehouse floor (y = 0)
-    const initialHero = createOperatorCharacter(account.wardrobe, account.loadout.primary);
+    const initialHero = createOperatorCharacter(account.wardrobe, account.loadout.primary, {
+      armor: account.loadout.armor,
+      helmet: account.loadout.helmet,
+    });
     initialHero.root.position.set(0, 0, 0);
     initialHero.root.rotation.y = heroYawRef.current;
     scene.add(initialHero.root);
@@ -481,23 +490,27 @@ export function BlockForceMenu({
       scene.remove(heroRigRef.current.root);
       heroRigRef.current.dispose();
     }
-    const nextHero = createOperatorCharacter(account.wardrobe, account.loadout.primary);
+    const nextHero = createOperatorCharacter(account.wardrobe, account.loadout.primary, {
+      armor: account.loadout.armor,
+      helmet: account.loadout.helmet,
+    });
     nextHero.root.position.set(0, 0, 0);
     nextHero.root.rotation.y = heroYawRef.current;
     scene.add(nextHero.root);
     heroRigRef.current = nextHero;
-  }, [account.wardrobe, account.loadout.primary]);
+  }, [account.wardrobe, account.loadout.primary, account.loadout.armor, account.loadout.helmet]);
 
-  // Preload equipped weapon rig + audio silently while in lobby so entering a match is instant
+  // Preload equipped weapon rig + armor assets + audio silently while in lobby so entering a match is instant
   useEffect(() => {
     const id = window.setTimeout(() => {
       preloadWeaponAssets(account.loadout.primary);
+      preloadAllArmorAssets();
       soundEngine.preloadWeaponSounds(account.loadout.primary);
     }, 180);
     return () => clearTimeout(id);
   }, [account.loadout.primary]);
 
-  // Warm up Wardrobe skin & headgear thumbnails one-by-one during idle time so opening Wardrobe never stalls
+  // Warm up Wardrobe & Loadout 3D thumbnails one-by-one during idle time so opening modals never stalls
   useEffect(() => {
     let cancelled = false;
     let step = 0;
@@ -507,10 +520,19 @@ export function BlockForceMenu({
         renderSkinThumbnail(skin.id);
       });
     }
-    for (const hg of HEADGEAR) {
-      tasks.push(() => {
-        renderHeadgearThumbnail(account.wardrobe.skin, hg.id);
-      });
+    for (const vest of ARMOR_VESTS) {
+      if (vest.id !== 'none') {
+        tasks.push(() => {
+          void renderArmorThumbnail('armor', vest.id);
+        });
+      }
+    }
+    for (const helm of ARMOR_HELMETS) {
+      if (helm.id !== 'none') {
+        tasks.push(() => {
+          void renderArmorThumbnail('helmet', helm.id);
+        });
+      }
     }
     tasks.push(() => {
       void renderWeaponThumbnail('ak47');
@@ -553,7 +575,10 @@ export function BlockForceMenu({
 
     teammates.slice(0, 3).forEach((member, idx) => {
       const slot = slots[idx];
-      const rig = createOperatorCharacter(member.wardrobe, member.primaryWeapon);
+      const rig = createOperatorCharacter(member.wardrobe, member.primaryWeapon, {
+        armor: member.armor ?? 'ala_spc',
+        helmet: member.helmet ?? 'ca_chops',
+      });
       rig.root.position.set(slot.x, 0, slot.z);
       rig.root.rotation.y = slot.yaw;
       scene.add(rig.root);

@@ -16,6 +16,8 @@ interface WardrobeConfig {
 interface StoredLoadout {
   primary: PrimaryWeaponId;
   tactical: string;
+  armor?: string;
+  helmet?: string;
 }
 
 interface StoredAccountSnapshot {
@@ -57,6 +59,8 @@ interface StoredPlayer {
   level: number;
   wardrobe: WardrobeConfig;
   primaryWeapon: PrimaryWeaponId;
+  armor: string;
+  helmet: string;
   teamCode: string;
   inMatch: boolean;
   updatedAt: number;
@@ -104,6 +108,8 @@ interface DuelPlayerState {
   level: number;
   wardrobe: WardrobeConfig;
   primaryWeapon: PrimaryWeaponId;
+  armor: string;
+  helmet: string;
   slot: 0 | 1;
   hp: number;
   maxHp: number;
@@ -213,20 +219,43 @@ function sanitizeId(raw: unknown): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
 }
 
+const VALID_SKINS = new Set([
+  'zack',
+  'terrorist',
+  'sunchi',
+  'rayga',
+  'counter_terrorist',
+  'bolt',
+]);
+
 function sanitizeWardrobe(raw: unknown): WardrobeConfig {
   const w = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawSkin = typeof w.skin === 'string' ? w.skin.slice(0, 32) : 'zack';
   return {
-    skin: typeof w.skin === 'string' ? w.skin.slice(0, 32) : 'steve_forge',
-    headgear: typeof w.headgear === 'string' ? w.headgear.slice(0, 32) : 'tactical_goggles',
+    skin: VALID_SKINS.has(rawSkin) ? rawSkin : 'zack',
+    headgear: 'none',
     weaponFinish: typeof w.weaponFinish === 'string' ? w.weaponFinish.slice(0, 32) : 'classic',
   };
+}
+
+const VALID_ARMOR_VESTS = new Set(['none', 'ala_spc', 'emr_6b45', 'lbt_6094']);
+const VALID_ARMOR_HELMETS = new Set(['none', 'ca_chops', 'lshz_2dtm_v1', 'mch_fc']);
+
+function sanitizeArmor(raw: unknown, fallback = 'ala_spc'): string {
+  return typeof raw === 'string' && VALID_ARMOR_VESTS.has(raw) ? raw : fallback;
+}
+
+function sanitizeHelmet(raw: unknown, fallback = 'ca_chops'): string {
+  return typeof raw === 'string' && VALID_ARMOR_HELMETS.has(raw) ? raw : fallback;
 }
 
 function sanitizeLoadout(raw: unknown): StoredLoadout {
   const l = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const primary: PrimaryWeaponId = l.primary === 'awp' ? 'awp' : 'ak47';
   const tactical = typeof l.tactical === 'string' ? l.tactical.slice(0, 32) : 'cobblestone';
-  return { primary, tactical };
+  const armor = sanitizeArmor(l.armor, 'ala_spc');
+  const helmet = sanitizeHelmet(l.helmet, 'ca_chops');
+  return { primary, tactical, armor, helmet };
 }
 
 function clampInt(val: unknown, fallback: number, min = 0, max = 999999999): number {
@@ -435,6 +464,8 @@ function loadPersistedSocial() {
             level: clampInt(p.level, 1, 1, 9999),
             wardrobe: sanitizeWardrobe(p.wardrobe),
             primaryWeapon: p.primaryWeapon === 'awp' ? 'awp' : 'ak47',
+            armor: sanitizeArmor((p as { armor?: unknown }).armor, 'ala_spc'),
+            helmet: sanitizeHelmet((p as { helmet?: unknown }).helmet, 'ca_chops'),
             teamCode: p.teamCode || generateTeamCode(),
             inMatch: false,
             updatedAt: typeof p.updatedAt === 'number' ? p.updatedAt : Date.now(),
@@ -623,6 +654,8 @@ function toPublicSummary(p: StoredPlayer) {
     level: p.level,
     wardrobe: p.wardrobe,
     primaryWeapon: p.primaryWeapon,
+    armor: p.armor,
+    helmet: p.helmet,
     teamCode: p.teamCode,
     online: isOnline(p.idNumber),
     inMatch: p.inMatch,
@@ -716,6 +749,8 @@ function serializeTeam(room: TeamRoom) {
       level: p.level,
       wardrobe: p.wardrobe,
       primaryWeapon: p.primaryWeapon,
+      armor: p.armor,
+      helmet: p.helmet,
       isHost: p.idNumber === room.hostIdNumber,
       online: isOnline(p.idNumber),
     }));
@@ -908,6 +943,8 @@ function buildDuelSnapshot(room: DuelRoom) {
       level: pl.level,
       wardrobe: pl.wardrobe,
       primaryWeapon: pl.primaryWeapon,
+      armor: pl.armor,
+      helmet: pl.helmet,
       slot: pl.slot,
       hp: pl.hp,
       maxHp: pl.maxHp,
@@ -992,6 +1029,8 @@ function createDuelMatch(p1Id: string, p2Id: string) {
         level: p1.level,
         wardrobe: p1.wardrobe,
         primaryWeapon: p1.primaryWeapon,
+        armor: p1.armor,
+        helmet: p1.helmet,
         slot: 0,
         hp: 100,
         maxHp: 100,
@@ -1007,6 +1046,8 @@ function createDuelMatch(p1Id: string, p2Id: string) {
         level: p2.level,
         wardrobe: p2.wardrobe,
         primaryWeapon: p2.primaryWeapon,
+        armor: p2.armor,
+        helmet: p2.helmet,
         slot: 1,
         hp: 100,
         maxHp: 100,
@@ -1111,10 +1152,10 @@ async function startServer() {
         wins: 0,
         matches: 0,
         bestRangeScore: 0,
-        loadout: { primary: 'ak47', tactical: 'cobblestone' },
+        loadout: { primary: 'ak47', tactical: 'cobblestone', armor: 'ala_spc', helmet: 'ca_chops' },
         wardrobe: {
-          skin: 'steve_forge',
-          headgear: 'tactical_goggles',
+          skin: 'zack',
+          headgear: 'none',
           weaponFinish: 'classic',
         },
       };
@@ -1139,6 +1180,8 @@ async function startServer() {
         level: 1,
         wardrobe: snapshot.wardrobe,
         primaryWeapon: snapshot.loadout.primary,
+        armor: snapshot.loadout.armor ?? 'ala_spc',
+        helmet: snapshot.loadout.helmet ?? 'ca_chops',
         teamCode: generateTeamCode(),
         inMatch: false,
         updatedAt: now,
@@ -1278,6 +1321,8 @@ async function startServer() {
       p.level = nextSnapshot.level;
       p.wardrobe = nextSnapshot.wardrobe;
       p.primaryWeapon = nextSnapshot.loadout.primary;
+      p.armor = nextSnapshot.loadout.armor ?? 'ala_spc';
+      p.helmet = nextSnapshot.loadout.helmet ?? 'ca_chops';
       p.updatedAt = now;
       const team = teams.get(p.teamCode);
       if (team) broadcastTeam(team);
@@ -1376,6 +1421,8 @@ async function startServer() {
               : existing?.level ?? 1,
           wardrobe: sanitizeWardrobe(payload.wardrobe),
           primaryWeapon,
+          armor: sanitizeArmor(payload.armor, existing?.armor ?? 'ala_spc'),
+          helmet: sanitizeHelmet(payload.helmet, existing?.helmet ?? 'ca_chops'),
           teamCode: existing?.teamCode || generateTeamCode(),
           inMatch: false,
           updatedAt: Date.now(),
@@ -1418,6 +1465,12 @@ async function startServer() {
         if (payload.wardrobe) me.wardrobe = sanitizeWardrobe(payload.wardrobe);
         if (payload.primaryWeapon === 'awp' || payload.primaryWeapon === 'ak47') {
           me.primaryWeapon = payload.primaryWeapon;
+        }
+        if (payload.armor !== undefined) {
+          me.armor = sanitizeArmor(payload.armor, me.armor);
+        }
+        if (payload.helmet !== undefined) {
+          me.helmet = sanitizeHelmet(payload.helmet, me.helmet);
         }
         me.updatedAt = now;
         const acc = accountsById.get(myId);
