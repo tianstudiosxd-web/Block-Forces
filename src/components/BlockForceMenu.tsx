@@ -542,6 +542,9 @@ export function BlockForceMenu({
     tasks.push(() => {
       void renderWeaponThumbnail('awp');
     });
+    tasks.push(() => {
+      void renderWeaponThumbnail('m870');
+    });
     let timer = 0;
     const runNext = () => {
       if (cancelled || step >= tasks.length) return;
@@ -846,7 +849,7 @@ export function BlockForceMenu({
               {m.name} {m.isHost && <span className="text-[#ffd24d]">★</span>}
             </div>
             <div className="font-mc-ten mt-0.5 text-[9px] leading-none text-[#8fe06a] tabular-nums">
-              LV.{m.level} · {m.primaryWeapon === 'awp' ? 'AWP' : 'AK-47'}
+              LV.{m.level} · {m.primaryWeapon === 'awp' ? 'AWP' : m.primaryWeapon === 'm870' ? 'M870' : 'AK-47'}
             </div>
           </div>
         ))}

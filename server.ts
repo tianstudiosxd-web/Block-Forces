@@ -5,7 +5,11 @@ import fs from 'fs';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
 
-type PrimaryWeaponId = 'ak47' | 'awp';
+type PrimaryWeaponId = 'ak47' | 'awp' | 'm870';
+
+function sanitizePrimaryWeapon(raw: unknown): PrimaryWeaponId {
+  return raw === 'awp' ? 'awp' : raw === 'm870' ? 'm870' : 'ak47';
+}
 
 interface WardrobeConfig {
   skin: string;
@@ -257,7 +261,7 @@ function sanitizeHelmet(raw: unknown, fallback = 'ocf_gpnvg18'): string {
 
 function sanitizeLoadout(raw: unknown): StoredLoadout {
   const l = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const primary: PrimaryWeaponId = l.primary === 'awp' ? 'awp' : 'ak47';
+  const primary: PrimaryWeaponId = sanitizePrimaryWeapon(l.primary);
   const tactical = typeof l.tactical === 'string' ? l.tactical.slice(0, 32) : 'cobblestone';
   const armor = sanitizeArmor(l.armor, 'ala_spc');
   const helmet = sanitizeHelmet(l.helmet, 'ocf_gpnvg18');
@@ -469,7 +473,7 @@ function loadPersistedSocial() {
             name: sanitizeName(p.name),
             level: clampInt(p.level, 1, 1, 9999),
             wardrobe: sanitizeWardrobe(p.wardrobe),
-            primaryWeapon: p.primaryWeapon === 'awp' ? 'awp' : 'ak47',
+            primaryWeapon: sanitizePrimaryWeapon(p.primaryWeapon),
             armor: sanitizeArmor((p as { armor?: unknown }).armor, 'ala_spc'),
             helmet: sanitizeHelmet((p as { helmet?: unknown }).helmet, 'ocf_gpnvg18'),
             teamCode: p.teamCode || generateTeamCode(),
@@ -540,7 +544,7 @@ function loadPersistedSocial() {
             fromName: sanitizeName(req.fromName),
             fromLevel: clampInt(req.fromLevel, 1, 1, 9999),
             fromWardrobe: sanitizeWardrobe(req.fromWardrobe),
-            fromPrimaryWeapon: req.fromPrimaryWeapon === 'awp' ? 'awp' : 'ak47',
+            fromPrimaryWeapon: sanitizePrimaryWeapon(req.fromPrimaryWeapon),
             toIdNumber: req.toIdNumber,
             toName: sanitizeName(req.toName),
             createdAt: typeof req.createdAt === 'number' ? req.createdAt : Date.now(),
@@ -1416,8 +1420,7 @@ async function startServer() {
         }
 
         const existing = players.get(idNumber);
-        const primaryWeapon: PrimaryWeaponId =
-          payload.primaryWeapon === 'awp' ? 'awp' : 'ak47';
+        const primaryWeapon: PrimaryWeaponId = sanitizePrimaryWeapon(payload.primaryWeapon);
         const profile: StoredPlayer = {
           idNumber,
           name: sanitizeName(payload.name),
@@ -1469,7 +1472,7 @@ async function startServer() {
         if (typeof payload.name === 'string') me.name = sanitizeName(payload.name);
         if (typeof payload.level === 'number') me.level = Math.max(1, Math.round(payload.level));
         if (payload.wardrobe) me.wardrobe = sanitizeWardrobe(payload.wardrobe);
-        if (payload.primaryWeapon === 'awp' || payload.primaryWeapon === 'ak47') {
+        if (payload.primaryWeapon === 'awp' || payload.primaryWeapon === 'ak47' || payload.primaryWeapon === 'm870') {
           me.primaryWeapon = payload.primaryWeapon;
         }
         if (payload.armor !== undefined) {
@@ -1876,7 +1879,7 @@ async function startServer() {
           crouch: Boolean(payload.crouch),
           aiming: Boolean(payload.aiming),
           walkSpeed: Number(payload.walkSpeed) || 0,
-          weaponId: payload.weaponId === 'awp' ? 'awp' : 'ak47',
+          weaponId: sanitizePrimaryWeapon(payload.weaponId),
         });
         return;
       }
@@ -1893,7 +1896,7 @@ async function startServer() {
           idNumber: myId,
           origin: payload.origin,
           dir: payload.dir,
-          weaponId: payload.weaponId === 'awp' ? 'awp' : 'ak47',
+          weaponId: sanitizePrimaryWeapon(payload.weaponId),
         });
         return;
       }
@@ -1929,8 +1932,9 @@ async function startServer() {
         if (!shooter || !target || !shooter.alive || !target.alive) return;
 
         const now = Date.now();
-        const weaponId: PrimaryWeaponId = payload.weaponId === 'awp' ? 'awp' : 'ak47';
-        const minIntervalMs = weaponId === 'awp' ? 850 : 85;
+        const weaponId: PrimaryWeaponId = sanitizePrimaryWeapon(payload.weaponId);
+        // Shotgun fires 12 pellets simultaneously, so allow tight burst arrivals while capping rifle/sniper fire rate
+        const minIntervalMs = weaponId === 'awp' ? 850 : weaponId === 'm870' ? 10 : 85;
         if (now - shooter.lastHitAt < minIntervalMs) return;
         shooter.lastHitAt = now;
 
@@ -1940,9 +1944,13 @@ async function startServer() {
             ? headshot
               ? 160
               : 115
-            : headshot
-              ? 64
-              : 34;
+            : weaponId === 'm870'
+              ? headshot
+                ? 22
+                : 14
+              : headshot
+                ? 64
+                : 34;
 
         target.hp = Math.max(0, target.hp - dmg);
         if (target.hp <= 0) {

@@ -449,7 +449,7 @@ export function BlockForceGame({
     const muzzleFlashMat = new THREE.MeshBasicMaterial({
       color: '#ffd95e',
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.8,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -457,7 +457,7 @@ export function BlockForceGame({
     const muzzleCoreMat = new THREE.MeshBasicMaterial({
       color: '#fff9d6',
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.78,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -475,7 +475,7 @@ export function BlockForceGame({
     muzzleFlashMesh.visible = false;
     scene.add(muzzleFlashMesh);
 
-    const muzzleFlashLight = new THREE.PointLight('#ffaa38', 0, 10.5, 2);
+    const muzzleFlashLight = new THREE.PointLight('#ffaa38', 0, 7.5, 2);
     muzzleFlashLight.layers.enable(1);
     scene.add(muzzleFlashLight);
 
@@ -580,7 +580,9 @@ export function BlockForceGame({
         effectName === 'ai_awp.reload_magin' ||
         effectName === 'ai_awp.reload_empty_magin' ||
         effectName === 'ai_awp.inspect_magin_01' ||
-        effectName === 'ai_awp.inspect_magin_02'
+        effectName === 'ai_awp.inspect_magin_02' ||
+        effectName === 'm870.reload_shell' ||
+        effectName === 'm870.reload'
       ) {
         pushReloadSpring(0.0165, -0.0065, -0.012, 0.014, 0.56);
         if (adsBlend < 0.5) fovPunch = Math.max(fovPunch, 0.5 * (1 - adsBlend));
@@ -594,7 +596,9 @@ export function BlockForceGame({
         effectName === 'ai_awp.rechamber_out' ||
         effectName === 'ai_awp.rechamber_in' ||
         effectName === 'ai_awp.reload_empty_boltclose' ||
-        effectName === 'ai_awp.inspect_boltback'
+        effectName === 'ai_awp.inspect_boltback' ||
+        effectName === 'm870.pump_eject' ||
+        effectName === 'm870.reload_empty_finish'
       ) {
         pushReloadSpring(0.013, -0.0075, 0.009, -0.015, 0.56);
         if (adsBlend < 0.5) fovPunch = Math.max(fovPunch, 0.4 * (1 - adsBlend));
@@ -605,7 +609,8 @@ export function BlockForceGame({
         effectName === 'ak47.reload_empty_shoulder' ||
         effectName === 'ai_awp.reload_end' ||
         effectName === 'ai_awp.reload_empty_end' ||
-        effectName === 'ai_awp.rechamber_end'
+        effectName === 'ai_awp.rechamber_end' ||
+        effectName === 'm870.reload_finish'
       ) {
         pushReloadSpring(-0.005, 0.0022, -0.004, 0.0055, 0.55);
       }
@@ -614,13 +619,17 @@ export function BlockForceGame({
         effectName === 'ak47.inspect_turn' ||
         effectName === 'ak47.inspect_hit' ||
         effectName === 'ai_awp.inspect_fast_tilt' ||
-        effectName === 'ai_awp.inspect_mag_tilt'
+        effectName === 'ai_awp.inspect_mag_tilt' ||
+        effectName === 'm870.reload_intro' ||
+        effectName === 'm870.reload_start' ||
+        effectName === 'm870.inspect'
       ) {
         pushReloadSpring(-0.0075, 0.0035, 0.0085, 0.004, 0.65);
       }
     };
 
-    const weaponAnimPrefix = primaryWeapon.id === 'awp' ? 'ai_awp' : 'ak47';
+    const weaponAnimPrefix =
+      primaryWeapon.id === 'awp' ? 'ai_awp' : primaryWeapon.id === 'm870' ? 'm870' : 'ak47';
     soundEngine.preloadWeaponSounds(primaryWeapon.id);
     preloadAllArmorAssets();
     preloadSkinImages(SKINS);
@@ -634,6 +643,11 @@ export function BlockForceGame({
       receiveShadow: false,
       handTexture: fpsSkinTex,
       onSoundEffect: (effectName) => {
+        if (effectName === 'm870.pump_eject') {
+          spawnSpentShell();
+          applyReloadCameraImpulse(effectName);
+          return;
+        }
         soundEngine.playAk47Cue(effectName, 0.86, true);
         applyReloadCameraImpulse(effectName);
         // Empty magazine drop: AK-47 ONLY, and ONLY on a truly empty reload (never tactical reload or AWP)
@@ -663,6 +677,32 @@ export function BlockForceGame({
       onActionInterrupted: () => {
         soundEngine.stopWeaponFoley();
       },
+      onActionFinished: (finishedClip) => {
+        if (primaryWeapon.id !== 'm870' || !ak47Rig || !reloading) return;
+        if (finishedClip === 'animation.m870.fp.reload_start') {
+          ak47Rig.playAction('animation.m870.fp.reload');
+        } else if (finishedClip === 'animation.m870.fp.reload') {
+          const w = getCurrentWeapon();
+          ammo = Math.min(w.magSize, ammo + 1);
+          m870ReloadShellsRemaining = Math.max(0, m870ReloadShellsRemaining - 1);
+          if (m870ReloadShellsRemaining > 0 && ammo < w.magSize) {
+            ak47Rig.playAction('animation.m870.fp.reload');
+          } else {
+            ak47Rig.playAction(
+              reloadWasEmpty
+                ? 'animation.m870.fp.reload_empty_finish'
+                : 'animation.m870.fp.reload_finish',
+            );
+          }
+        } else if (
+          finishedClip === 'animation.m870.fp.reload_finish' ||
+          finishedClip === 'animation.m870.fp.reload_empty_finish'
+        ) {
+          reloading = false;
+          reloadTimer = 0;
+          m870ReloadShellsRemaining = 0;
+        }
+      },
     })
       .then((rig) => {
         if (rigDisposed) {
@@ -674,7 +714,11 @@ export function BlockForceGame({
           o.layers.set(1);
         });
         vmPivot.add(rig.root);
-        rig.playAction(`animation.${weaponAnimPrefix}.draw`);
+        rig.playAction(
+          primaryWeapon.id === 'm870'
+            ? 'animation.m870.fp.draw'
+            : `animation.${weaponAnimPrefix}.draw`,
+        );
       })
       .catch(() => {
         // Keep game running safely if asset fetch fails
@@ -906,6 +950,7 @@ export function BlockForceGame({
     let reloading = false;
     let reloadTimer = 0;
     let reloadWasEmpty = false;
+    let m870ReloadShellsRemaining = 0;
     let magDroppedThisReload = false;
     let pendingAwpShell = false;
     const pendingAkShellTimers: number[] = [];
@@ -1199,6 +1244,10 @@ export function BlockForceGame({
       body.position.z = -0.04;
       const streak = new THREE.Mesh(bulletStreakGeo, fromPlayer ? playerStreakMat : enemyStreakMat);
       streak.position.z = -0.56;
+      if (fromPlayer) {
+        // Defer player tracer visibility until safely ahead of camera near plane so walking/recoil never clips it
+        streak.visible = false;
+      }
       grp.add(tip, body, streak);
       return grp;
     };
@@ -1233,9 +1282,12 @@ export function BlockForceGame({
     };
 
     const spawnGunSmoke = (muzzlePos: THREE.Vector3, dir: THREE.Vector3) => {
+      if (wallClampDist < 0.65) return;
+      const muzzleDist = _tmpV1.copy(muzzlePos).sub(camera.position).dot(dir);
+      const minClearOffset = Math.max(0.06, 0.68 - muzzleDist);
       for (let i = 0; i < 2; i++) {
         const sMesh = new THREE.Mesh(smokeCubeGeo, gunSmokeMats[i % gunSmokeMats.length]);
-        sMesh.position.copy(muzzlePos).addScaledVector(dir, 0.06 + i * 0.08);
+        sMesh.position.copy(muzzlePos).addScaledVector(dir, minClearOffset + i * 0.08);
         sMesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
         dynamicGroup.add(sMesh);
         particles.push({
@@ -2257,6 +2309,7 @@ export function BlockForceGame({
       ammo = primaryWeapon.magSize;
       reloading = false;
       reloadTimer = 0;
+      m870ReloadShellsRemaining = 0;
       pendingAwpShell = false;
       pendingAkShellTimers.length = 0;
       boltDelayTimer = -1;
@@ -2308,7 +2361,11 @@ export function BlockForceGame({
           dt: 0,
         });
       }
-      ak47Rig?.playAction(`animation.${weaponAnimPrefix}.draw`);
+      ak47Rig?.playAction(
+        primaryWeapon.id === 'm870'
+          ? 'animation.m870.fp.draw'
+          : `animation.${weaponAnimPrefix}.draw`,
+      );
       banner = `Duel Round ${roundNum}`;
       bannerTimer = 2.0;
     };
@@ -2339,6 +2396,7 @@ export function BlockForceGame({
       reloading = false;
       reloadTimer = 0;
       reloadWasEmpty = false;
+      m870ReloadShellsRemaining = 0;
       magDroppedThisReload = false;
       pendingAwpShell = false;
       pendingAkShellTimers.length = 0;
@@ -2397,7 +2455,11 @@ export function BlockForceGame({
       damageFlash = 0;
       waveTransitionTimer = 0;
       pausedRef.current = false;
-      ak47Rig?.playAction(`animation.${weaponAnimPrefix}.draw`);
+      ak47Rig?.playAction(
+        primaryWeapon.id === 'm870'
+          ? 'animation.m870.fp.draw'
+          : `animation.${weaponAnimPrefix}.draw`,
+      );
       setResult(null);
 
       if (mode === 'duel') {
@@ -2644,7 +2706,9 @@ export function BlockForceGame({
                 projectiles.push({
                   mesh,
                   pos: start,
-                  vel: dir.multiplyScalar(pkt.weaponId === 'awp' ? 210 : 120),
+                  vel: dir.multiplyScalar(
+                    pkt.weaponId === 'awp' ? 210 : pkt.weaponId === 'm870' ? 145 : 120,
+                  ),
                   life: 1.5,
                   fromPlayer: false,
                   damage: 0,
@@ -2815,15 +2879,21 @@ export function BlockForceGame({
       anim === `animation.${weaponAnimPrefix}.reload` ||
       anim === `animation.${weaponAnimPrefix}.reload_ads` ||
       anim === `animation.${weaponAnimPrefix}.tacreload` ||
-      anim === `animation.${weaponAnimPrefix}.tacreload_ads`;
+      anim === `animation.${weaponAnimPrefix}.tacreload_ads` ||
+      anim === 'animation.m870.fp.reload_start' ||
+      anim === 'animation.m870.fp.reload' ||
+      anim === 'animation.m870.fp.reload_finish' ||
+      anim === 'animation.m870.fp.reload_empty_finish';
 
     const isInspectAction = (anim: string | null): boolean =>
       anim === `animation.${weaponAnimPrefix}.inspect` ||
-      anim === `animation.${weaponAnimPrefix}.emptyinspect`;
+      anim === `animation.${weaponAnimPrefix}.emptyinspect` ||
+      anim === 'animation.m870.fp.inspect';
 
     const isFireAction = (anim: string | null): boolean =>
       anim === `animation.${weaponAnimPrefix}.fire` ||
-      anim === `animation.${weaponAnimPrefix}.fire2`;
+      anim === `animation.${weaponAnimPrefix}.fire2` ||
+      anim === 'animation.m870.shoot.nsight';
 
     const triggerReload = () => {
       const w = getCurrentWeapon();
@@ -2847,6 +2917,17 @@ export function BlockForceGame({
       magHandoffElapsed = 0;
       magHandoffHasSample = false;
       reloading = true;
+      if (w.id === 'm870') {
+        m870ReloadShellsRemaining = Math.max(1, w.magSize - ammo);
+        // Padded safety timeout; real per-shell reload transitions are driven by onActionFinished
+        reloadTimer = 0.46 + m870ReloadShellsRemaining * 0.61 + (isEmpty ? 1.01 : 0.66) + 0.8;
+        if (ak47Rig) {
+          ak47Rig.playAction('animation.m870.fp.reload_start');
+        } else {
+          soundEngine.playReload();
+        }
+        return;
+      }
       reloadTimer = isEmpty ? w.emptyReloadSec : w.reloadSec;
       const clipName = isEmpty
         ? adsBlend > 0.4
@@ -2929,6 +3010,31 @@ export function BlockForceGame({
       return best;
     };
 
+    // Keeps world-space muzzle flash & point light safely clear of the camera near plane and close cover
+    const syncMuzzleFlashTransform = () => {
+      if (muzzleFlashTimer <= 0 || !ak47Rig || wallClampDist < 0.48) {
+        muzzleFlashMesh.visible = false;
+        return;
+      }
+      ak47Rig.getMuzzleWorldPosition(_muzzlePos);
+      const rawAlong = _tmpV1.copy(_muzzlePos).sub(camera.position).dot(_aimDir);
+      const maxAlong = wallClampDist - 0.14;
+      if (rawAlong < 0.42) {
+        muzzleFlashMesh.visible = false;
+        return;
+      }
+      if (rawAlong > maxAlong) {
+        if (maxAlong < 0.44) {
+          muzzleFlashMesh.visible = false;
+          return;
+        }
+        _muzzlePos.copy(camera.position).addScaledVector(_aimDir, maxAlong);
+      }
+      muzzleFlashMesh.position.copy(_muzzlePos);
+      muzzleFlashMesh.visible = true;
+      muzzleFlashLight.position.copy(_muzzlePos).addScaledVector(_aimDir, 0.18);
+    };
+
     const fireWeapon = () => {
       const w = getCurrentWeapon();
       if (reloading || fireCooldown > 0) return;
@@ -2966,43 +3072,42 @@ export function BlockForceGame({
       weaponRecoilZ = Math.min(w.recoilKickback * 1.9, weaponRecoilZ + w.recoilKickback * recoilCrouchMult);
       recoilKick = Math.min(1, recoilKick + (0.28 + w.recoilVertical * 12) * recoilAdsMult * recoilCrouchMult);
 
-      muzzleFlashTimer = 0.055;
-      muzzleLightIntensity = 8.2;
+      muzzleFlashTimer = 0.05;
+      muzzleLightIntensity = 3.6;
       shotsFired += 1;
       soundEngine.playShot(w.id);
 
       fireAlt = !fireAlt;
       ak47Rig?.playAction(
-        fireAlt ? `animation.${weaponAnimPrefix}.fire` : `animation.${weaponAnimPrefix}.fire2`,
+        w.id === 'm870'
+          ? 'animation.m870.shoot.nsight'
+          : fireAlt
+            ? `animation.${weaponAnimPrefix}.fire`
+            : `animation.${weaponAnimPrefix}.fire2`,
       );
       if (w.id === 'awp') {
         pendingAwpShell = true;
         if (ammo > 0) {
           boltDelayTimer = 0.24;
         }
+      } else if (w.id === 'm870') {
+        // M870 red 12-gauge shell ejects on the injected `m870.pump_eject` cue as the pump racks back
       } else {
         // Sync AK-47 ejection with bolt carrier full rearward peak (~42ms after trigger pull)
         pendingAkShellTimers.push(0.042);
       }
 
       camera.getWorldDirection(_aimDir);
-      _muzzlePos.copy(camera.position).addScaledVector(_aimDir, Math.max(0.28, Math.min(0.85, wallClampDist - 0.14)));
+      _muzzlePos.copy(camera.position).addScaledVector(_aimDir, Math.max(0.46, Math.min(0.85, wallClampDist - 0.14)));
       _muzzlePos.y -= 0.08;
       if (ak47Rig) {
-        ak47Rig.getMuzzleWorldPosition(_muzzlePos);
-        const rawMuzzleAlong = _tmpV1.copy(_muzzlePos).sub(camera.position).dot(_aimDir);
-        if (rawMuzzleAlong > wallClampDist - 0.12) {
-          _muzzlePos.copy(camera.position).addScaledVector(_aimDir, Math.max(0.24, wallClampDist - 0.12));
-        }
-        muzzleFlashMesh.position.copy(_muzzlePos);
         muzzleFlashMesh.rotation.set(
           Math.random() * Math.PI,
           Math.random() * Math.PI,
           Math.random() * Math.PI,
         );
-        muzzleFlashMesh.scale.setScalar(0.85 + Math.random() * 0.5);
-        muzzleFlashMesh.visible = true;
-        muzzleFlashLight.position.copy(_muzzlePos).addScaledVector(_aimDir, 0.14);
+        muzzleFlashMesh.scale.setScalar(0.78 + Math.random() * 0.28);
+        syncMuzzleFlashTransform();
         muzzleFlashLight.intensity = muzzleLightIntensity;
       } else {
         muzzleFlashLight.position.copy(_muzzlePos);
@@ -3011,19 +3116,47 @@ export function BlockForceGame({
 
       spawnGunSmoke(_muzzlePos, _aimDir);
 
-      // First shot fires dead-center; subsequent shots widen based on weapon's base spread & maxSpraySpread
+      // Single-projectile weapons fire dead-center on the first shot; shotguns always scatter in a wide radial cone
       const sprayAdsMult = THREE.MathUtils.lerp(1, Math.max(0.4, w.adsSpreadMult), adsBlend);
-      const dynamicSpread = isCleanFirstShot
-        ? 0
-        : (w.spread * spreadAdsMult + sprayHeat * sprayHeat * w.maxSpraySpread * sprayAdsMult) * spreadCrouchMult;
+      const dynamicSpread =
+        isCleanFirstShot && w.pellets <= 1
+          ? 0
+          : (w.spread * spreadAdsMult + sprayHeat * sprayHeat * w.maxSpraySpread * sprayAdsMult) * spreadCrouchMult;
 
       for (let p = 0; p < w.pellets; p++) {
         _rayDir.copy(_aimDir);
         if (dynamicSpread > 0) {
-          _rayDir.x += (Math.random() - 0.5) * dynamicSpread;
-          _rayDir.y += (Math.random() - 0.5) * dynamicSpread;
-          _rayDir.z += (Math.random() - 0.5) * dynamicSpread;
-          _rayDir.normalize();
+          if (w.pellets > 1) {
+            // Authentic circular buckshot pattern perpendicular to aim ray
+            const angle = (p / w.pellets) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+            const radius =
+              p === 0
+                ? Math.random() * dynamicSpread * 0.16
+                : dynamicSpread * (0.28 + Math.sqrt(Math.random()) * 0.72);
+            const refUpX = Math.abs(_aimDir.y) > 0.9 ? 1 : 0;
+            const refUpY = Math.abs(_aimDir.y) > 0.9 ? 0 : 1;
+            const rx = -_aimDir.z * refUpY;
+            const ry = _aimDir.z * refUpX;
+            const rz = _aimDir.x * refUpY - _aimDir.y * refUpX;
+            const rLen = Math.hypot(rx, ry, rz) || 1;
+            const rightX = rx / rLen;
+            const rightY = ry / rLen;
+            const rightZ = rz / rLen;
+            const ux = rightY * _aimDir.z - rightZ * _aimDir.y;
+            const uy = rightZ * _aimDir.x - rightX * _aimDir.z;
+            const uz = rightX * _aimDir.y - rightY * _aimDir.x;
+            const offR = Math.cos(angle) * radius;
+            const offU = Math.sin(angle) * radius;
+            _rayDir.x += rightX * offR + ux * offU;
+            _rayDir.y += rightY * offR + uy * offU;
+            _rayDir.z += rightZ * offR + uz * offU;
+            _rayDir.normalize();
+          } else {
+            _rayDir.x += (Math.random() - 0.5) * dynamicSpread;
+            _rayDir.y += (Math.random() - 0.5) * dynamicSpread;
+            _rayDir.z += (Math.random() - 0.5) * dynamicSpread;
+            _rayDir.normalize();
+          }
         }
 
         // Spawn and propel bullet directly along the exact crosshair ray so steep downward & close shots
@@ -3588,9 +3721,11 @@ export function BlockForceGame({
               ak47Rig
             ) {
               ak47Rig.playAction(
-                ammo > 0
-                  ? `animation.${weaponAnimPrefix}.inspect`
-                  : `animation.${weaponAnimPrefix}.emptyinspect`,
+                primaryWeapon.id === 'm870'
+                  ? 'animation.m870.fp.inspect'
+                  : ammo > 0
+                    ? `animation.${weaponAnimPrefix}.inspect`
+                    : `animation.${weaponAnimPrefix}.emptyinspect`,
               );
             }
           }
@@ -3628,7 +3763,7 @@ export function BlockForceGame({
             inputRef.current.keys.has('ControlLeft') ||
             inputRef.current.keys.has('ControlRight') ||
             inputRef.current.keys.has('KeyC');
-        crouchBlend = THREE.MathUtils.damp(crouchBlend, wantCrouch ? 1 : 0, 11.5, dt);
+        crouchBlend = THREE.MathUtils.damp(crouchBlend, wantCrouch ? 1 : 0, 9.0, dt);
         targetEyeHeight = THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend);
 
         const prevPosX = playerPos.x;
@@ -3640,11 +3775,11 @@ export function BlockForceGame({
         const baseWalkSpeed = 5.4;
         const sprintSpeedMult = 1.34;
         const currentWalkSpeed = isSprinting ? baseWalkSpeed * sprintSpeedMult : baseWalkSpeed;
-        const crouchSpeed = 2.6;
+        const crouchSpeed = 1.65;
         const baseSpeed = THREE.MathUtils.lerp(currentWalkSpeed, crouchSpeed, crouchBlend);
-        const adsMinMult = primaryWeapon.id === 'awp' ? 0.36 : 0.48;
+        const adsMinMult = primaryWeapon.id === 'awp' ? 0.36 : primaryWeapon.id === 'm870' ? 0.74 : 0.48;
         const adsSpeedMult = THREE.MathUtils.lerp(1, adsMinMult, adsBlend);
-        const speed = Math.max(1.6, baseSpeed * adsSpeedMult);
+        const speed = Math.max(1.05, baseSpeed * adsSpeedMult);
         playerPos.x += _moveVec.x * speed * dt;
         playerPos.z += _moveVec.z * speed * dt;
 
@@ -3750,6 +3885,7 @@ export function BlockForceGame({
           reloadTimer -= dt;
           if (reloadTimer <= 0) {
             reloading = false;
+            m870ReloadShellsRemaining = 0;
             ammo = wActive.magSize;
           }
         }
@@ -3757,11 +3893,15 @@ export function BlockForceGame({
         // Update ADS, viewmodel bob/pull-back, shake & camera animation offset BEFORE firing
         // so camera.getWorldDirection matches the exact crosshair rendered on screen
         const targetMoveBlend = grounded ? speedNorm : 0;
-        moveBlend = THREE.MathUtils.damp(moveBlend, targetMoveBlend, targetMoveBlend > moveBlend ? 7.2 : 9.0, dt);
+        const moveDampIn = THREE.MathUtils.lerp(6.4, 4.8, crouchBlend);
+        const moveDampOut = THREE.MathUtils.lerp(8.2, 6.2, crouchBlend);
+        moveBlend = THREE.MathUtils.damp(moveBlend, targetMoveBlend, targetMoveBlend > moveBlend ? moveDampIn : moveDampOut, dt);
         groundedBlend = THREE.MathUtils.damp(groundedBlend, grounded ? 1 : 0, 10.5, dt);
-        // Advance stride phase proportionally to actual ground speed (~10.4 rad/s at full walk)
-        if (grounded && speedNorm > 0.03) {
-          stridePhase += dt * (4.2 + speedNorm * 6.2);
+        // Drive stride frequency from actual world speed so crouching bob matches slow steps (~3.5 rad/s crouch, ~10.4 rad/s walk)
+        const gaitSpeedRatio = THREE.MathUtils.clamp(actualSpeed / baseWalkSpeed, 0, 1.35);
+        const strideRate = THREE.MathUtils.lerp(2.2 + gaitSpeedRatio * 8.2, 1.6 + gaitSpeedRatio * 6.2, crouchBlend);
+        if (grounded && actualSpeed > 0.12) {
+          stridePhase += dt * strideRate;
         }
         // Subtle body banking while strafing left/right
         const localStrafe = (dispX * _right.x + dispZ * _right.z) / Math.max(dt * speed, 1e-4);
@@ -3792,7 +3932,7 @@ export function BlockForceGame({
         recoilKick = THREE.MathUtils.damp(recoilKick, 0, 12, dt);
 
         fovPunch = THREE.MathUtils.damp(fovPunch, 0, 8.5, dt);
-        const adsZoomDrop = wActive.id === 'awp' ? 30 : 12;
+        const adsZoomDrop = wActive.id === 'awp' ? 30 : wActive.id === 'm870' ? 7 : 12;
         const targetFov = account.settings.fov - adsBlend * adsZoomDrop + fovPunch;
         if (Math.abs(camera.fov - targetFov) > 0.05) {
           camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, reloading ? 10 : 14, dt);
@@ -3832,23 +3972,41 @@ export function BlockForceGame({
         const adsSwayRoll = Math.sin(elapsed * 1.4) * 0.0014 * adsBlend * breathReloadMult;
 
         // Realistic speed-synced footstep gait: smooth weighted figure-8 with heel-strike cushion & weapon lag
-        const crouchBobMult = THREE.MathUtils.lerp(1, 0.52, crouchBlend);
+        const crouchBobMult = THREE.MathUtils.lerp(1, 0.38, crouchBlend);
+        const crouchCamBobMult = THREE.MathUtils.lerp(1, 0.42, crouchBlend);
         const walkWeight = moveBlend * groundedBlend * crouchBobMult;
+        const camWalkWeight = moveBlend * groundedBlend * crouchCamBobMult;
         const camBobScale = 1 - adsBlend * 0.78;
         const gaitX = Math.sin(stridePhase);
         // Soft harmonic shaping gives a cushioned foot-plant dip and rounded push-off crest (zero sharp cusps)
         const gaitY = Math.sin(stridePhase * 2) - 0.12 * Math.cos(stridePhase * 4);
         const gaitRoll = Math.sin(stridePhase + 0.18);
         // Physical eye translation (gentle lateral shift along camera right + vertical stride rise/drop + landing dip)
-        const eyeBobX = gaitX * 0.014 * walkWeight * camBobScale;
-        const eyeBobY = gaitY * 0.028 * walkWeight * camBobScale + landDip * 0.068;
+        const eyeBobX = gaitX * 0.014 * camWalkWeight * camBobScale;
+        const eyeBobY = gaitY * 0.028 * camWalkWeight * camBobScale + landDip * 0.068;
         camera.position.x += _right.x * eyeBobX;
         camera.position.y += eyeBobY;
         camera.position.z += _right.z * eyeBobX;
 
-        const moveSwayPitch = gaitY * 0.0034 * walkWeight * camBobScale + landDip * 0.01;
-        const moveSwayYaw = gaitX * 0.002 * walkWeight * (1 - adsBlend * 0.82);
-        const moveSwayRoll = gaitRoll * 0.0026 * walkWeight * (1 - adsBlend * 0.75) + strafeTilt;
+        const moveSwayPitch = gaitY * 0.0034 * camWalkWeight * camBobScale + landDip * 0.01;
+        const moveSwayYaw = gaitX * 0.002 * camWalkWeight * (1 - adsBlend * 0.82);
+        const moveSwayRoll = gaitRoll * 0.0026 * camWalkWeight * (1 - adsBlend * 0.75) + strafeTilt;
+
+        // Organic idle breathing body-sway on hands & weapon while standing still
+        const idleWeight = THREE.MathUtils.clamp(1 - moveBlend * 0.8, 0.18, 1) * groundedBlend;
+        const breathCalm =
+          (reloading ? 0.55 : 1) *
+          THREE.MathUtils.lerp(1, 0.68, crouchBlend) *
+          (1 - adsBlend * 0.82);
+        const breathLift = Math.sin(elapsed * 1.42) + 0.18 * Math.sin(elapsed * 2.84 - 0.45);
+        const bodyShiftX = Math.sin(elapsed * 0.68 + 0.55) * 0.72 + Math.sin(elapsed * 1.13 + 2.1) * 0.28;
+        const shoulderNuance = Math.cos(elapsed * 2.05 + 1.2);
+        const idlePosX = bodyShiftX * 0.0068 * idleWeight * breathCalm;
+        const idlePosY = (breathLift * 0.0085 + shoulderNuance * 0.0012) * idleWeight * breathCalm;
+        const idlePosZ = breathLift * 0.0028 * idleWeight * breathCalm;
+        const idleRotPitch = (breathLift * 0.0062 + shoulderNuance * 0.001) * idleWeight * breathCalm;
+        const idleRotYaw = bodyShiftX * 0.0044 * idleWeight * breathCalm;
+        const idleRotRoll = (bodyShiftX * 0.0052 + breathLift * 0.0018) * idleWeight * breathCalm;
 
         // Slightly phase-lagged weapon sway for authentic inertial hand/arm follow-through
         const vmLagX = Math.sin(stridePhase - 0.38);
@@ -3859,14 +4017,14 @@ export function BlockForceGame({
         const vmInertiaScale = THREE.MathUtils.lerp(1, 0.45, adsBlend);
         const crouchVmDrop = -0.026 * crouchBlend * (1 - adsBlend * 0.7);
         vmPivot.position.set(
-          vmBasePos.x + vmLagX * 0.026 * walkWeight * bobScale + shakeX * 0.015 + lookInertiaX * 0.3 * vmInertiaScale,
-          vmBasePos.y + crouchVmDrop + vmLagY * 0.011 * walkWeight * bobScale + landDip * 0.02 + shakeY * 0.015 - lookInertiaY * 0.3 * vmInertiaScale,
-          vmBasePos.z + weaponRecoilZ * (1 - adsBlend * 0.35) + vmZShift + Math.sin(stridePhase * 2) * 0.005 * walkWeight * bobScale,
+          vmBasePos.x + vmLagX * 0.026 * walkWeight * bobScale + idlePosX + shakeX * 0.015 + lookInertiaX * 0.3 * vmInertiaScale,
+          vmBasePos.y + crouchVmDrop + vmLagY * 0.011 * walkWeight * bobScale + idlePosY + landDip * 0.02 + shakeY * 0.015 - lookInertiaY * 0.3 * vmInertiaScale,
+          vmBasePos.z + weaponRecoilZ * (1 - adsBlend * 0.35) + vmZShift + idlePosZ + Math.sin(stridePhase * 2) * 0.005 * walkWeight * bobScale,
         );
         vmPivot.rotation.set(
-          -lookInertiaY * 0.38 * vmInertiaScale + reloadCamKickPitch * vmSpringScale + adsSwayPitch * 0.35 + vmLagPitch * 0.009 * walkWeight * bobScale + landDip * 0.016,
-          lookInertiaX * 0.38 * vmInertiaScale + reloadCamKickYaw * vmSpringScale + adsSwayYaw * 0.35 - vmLagX * 0.014 * walkWeight * bobScale,
-          shakeRoll * 0.4 + reloadCamKickRoll * vmSpringScale + adsSwayRoll * 0.35 + vmLagX * 0.018 * walkWeight * bobScale + strafeTilt * 0.85,
+          -lookInertiaY * 0.38 * vmInertiaScale + reloadCamKickPitch * vmSpringScale + adsSwayPitch * 0.35 + idleRotPitch + vmLagPitch * 0.009 * walkWeight * bobScale + landDip * 0.016,
+          lookInertiaX * 0.38 * vmInertiaScale + reloadCamKickYaw * vmSpringScale + adsSwayYaw * 0.35 + idleRotYaw - vmLagX * 0.014 * walkWeight * bobScale,
+          shakeRoll * 0.4 + reloadCamKickRoll * vmSpringScale + adsSwayRoll * 0.35 + idleRotRoll + vmLagX * 0.018 * walkWeight * bobScale + strafeTilt * 0.85,
         );
 
         if (ak47Rig) {
@@ -4059,18 +4217,8 @@ export function BlockForceGame({
 
         if (muzzleFlashTimer > 0) {
           muzzleFlashTimer = Math.max(0, muzzleFlashTimer - dt);
-          if (ak47Rig) {
-            ak47Rig.getMuzzleWorldPosition(muzzleFlashMesh.position);
-            const rawAlong = _tmpV1.copy(muzzleFlashMesh.position).sub(camera.position).dot(_aimDir);
-            if (rawAlong > wallClampDist - 0.12) {
-              muzzleFlashMesh.position.copy(camera.position).addScaledVector(_aimDir, Math.max(0.24, wallClampDist - 0.12));
-            }
-            muzzleFlashLight.position.copy(muzzleFlashMesh.position).addScaledVector(_aimDir, 0.14);
-          }
-          muzzleFlashMesh.visible = muzzleFlashTimer > 0;
-        } else {
-          muzzleFlashMesh.visible = false;
         }
+        syncMuzzleFlashTransform();
         if (muzzleLightIntensity > 0.05) {
           muzzleLightIntensity = THREE.MathUtils.damp(muzzleLightIntensity, 0, 34, dt);
           muzzleFlashLight.intensity = muzzleLightIntensity;
@@ -4298,6 +4446,12 @@ export function BlockForceGame({
           p.life -= dt;
           p.pos.addScaledVector(p.vel, dt);
           p.mesh.position.copy(p.pos);
+          if (p.fromPlayer) {
+            const streakMesh = p.mesh.children[2];
+            if (streakMesh && !streakMesh.visible && p.pos.distanceToSquared(camera.position) > 1.35 * 1.35) {
+              streakMesh.visible = true;
+            }
+          }
 
           let remove = p.life <= 0;
 
@@ -5724,6 +5878,9 @@ export function BlockForceGame({
       camera.near = 0.035;
       camera.far = 4.5;
       camera.updateProjectionMatrix();
+      if (muzzleFlashTimer > 0 && !playerDying) {
+        syncMuzzleFlashTransform();
+      }
       renderer.render(scene, camera);
 
       camera.near = savedNear;

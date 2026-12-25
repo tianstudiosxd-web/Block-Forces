@@ -516,14 +516,17 @@ export function createOperatorCharacter(
 
   // Mount selected primary weapon diagonally slung across the player's back (proportional to held weapon size relative to torso)
   const isAwp = weaponId === 'awp';
-  const WEAPON_SCALE_MULTIPLIER = isAwp ? 7.8 : 9.2;
-  const baseMountZ = isAwp ? 3.43 : 3.30;
+  const isM870 = weaponId === 'm870';
+  const WEAPON_SCALE_MULTIPLIER = isAwp ? 7.8 : isM870 ? 8.4 : 9.2;
+  const baseMountZ = isAwp ? 3.43 : isM870 ? 3.36 : 3.30;
   const weaponMount = new THREE.Group();
   weaponMount.rotation.order = 'ZYX';
   const baseMountPos = isAwp
     ? new THREE.Vector3(0.95, -5.70, baseMountZ)
-    : new THREE.Vector3(1.35, -5.85, baseMountZ);
-  const baseMountRot = new THREE.Vector3(0, -Math.PI / 2, isAwp ? 0.88 : 0.82);
+    : isM870
+      ? new THREE.Vector3(1.18, -5.78, baseMountZ)
+      : new THREE.Vector3(1.35, -5.85, baseMountZ);
+  const baseMountRot = new THREE.Vector3(0, -Math.PI / 2, isAwp ? 0.88 : isM870 ? 0.85 : 0.82);
   weaponMount.position.copy(baseMountPos);
   weaponMount.rotation.set(baseMountRot.x, baseMountRot.y, baseMountRot.z);
   humanoid.body.add(weaponMount);
@@ -557,9 +560,9 @@ export function createOperatorCharacter(
       }
       // Center Bedrock rig bounding box onto the back-sling pivot so it rests flush on the torso back
       rig.root.position.set(
-        isAwp ? -1.88 : -1.99,
-        isAwp ? -10.99 : -11.74,
-        isAwp ? 10.10 : 7.40,
+        isAwp ? -1.88 : isM870 ? -1.59 : -1.99,
+        isAwp ? -10.99 : isM870 ? -12.36 : -11.74,
+        isAwp ? 10.10 : isM870 ? 5.43 : 7.40,
       );
       loadedWeapon = rig;
       weaponMount.add(rig.root);
@@ -844,6 +847,7 @@ export function createDuelOpponentRig(
   });
 
   const isAwp = weaponId === 'awp';
+  const isM870 = weaponId === 'm870';
   const baseRightArmX = Math.PI / 2 - 0.08;
   const baseRightArmY = 0.12;
   const baseLeftArmX = Math.PI / 2 - 0.16;
@@ -856,14 +860,14 @@ export function createDuelOpponentRig(
   const weaponSocket = new THREE.Group();
   weaponSocket.rotation.order = 'XYZ';
   weaponSocket.rotation.set(-baseRightArmX, -baseRightArmY, 0);
-  weaponSocket.position.set(isAwp ? -0.45 : -0.6, -1.0, isAwp ? -0.8 : -0.5);
+  weaponSocket.position.set(isAwp ? -0.45 : isM870 ? -0.52 : -0.6, -1.0, isAwp ? -0.8 : isM870 ? -0.6 : -0.5);
   humanoid.rightItem.add(weaponSocket);
 
   let disposed = false;
   let loadedWeapon: Ak47Rig | null = null;
   void loadWeaponRig(weaponId, {
     showHands: false,
-    scaleMultiplier: isAwp ? 7.6 : 8.2,
+    scaleMultiplier: isAwp ? 7.6 : isM870 ? 7.9 : 8.2,
     castShadow: true,
     receiveShadow: false,
   })
@@ -873,9 +877,9 @@ export function createDuelOpponentRig(
         return;
       }
       rig.root.position.set(
-        isAwp ? -1.45 : -1.54,
-        isAwp ? -10.8 : -11.3,
-        isAwp ? 4.4 : 3.3,
+        isAwp ? -1.45 : isM870 ? -1.50 : -1.54,
+        isAwp ? -10.8 : isM870 ? -11.63 : -11.3,
+        isAwp ? 4.4 : isM870 ? 5.11 : 3.3,
       );
       loadedWeapon = rig;
       weaponSocket.add(rig.root);
@@ -1011,17 +1015,18 @@ export function createDuelRagdollRig(
   group.rotation.y = pose.yaw + Math.PI;
 
   const isAwp = weaponId === 'awp';
+  const isM870 = weaponId === 'm870';
   const weaponSocket = new THREE.Group();
   weaponSocket.rotation.order = 'XYZ';
   weaponSocket.rotation.set(-baseRightArmX, -0.12, 0);
-  weaponSocket.position.set(isAwp ? -0.45 : -0.6, -1.0, isAwp ? -0.8 : -0.5);
+  weaponSocket.position.set(isAwp ? -0.45 : isM870 ? -0.52 : -0.6, -1.0, isAwp ? -0.8 : isM870 ? -0.6 : -0.5);
   humanoid.rightItem.add(weaponSocket);
 
   let disposed = false;
   let loadedWeapon: Ak47Rig | null = null;
   void loadWeaponRig(weaponId, {
     showHands: false,
-    scaleMultiplier: isAwp ? 7.6 : 8.2,
+    scaleMultiplier: isAwp ? 7.6 : isM870 ? 7.9 : 8.2,
     castShadow: true,
     receiveShadow: false,
   })
@@ -1031,9 +1036,9 @@ export function createDuelRagdollRig(
         return;
       }
       rig.root.position.set(
-        isAwp ? -1.45 : -1.54,
-        isAwp ? -10.8 : -11.3,
-        isAwp ? 4.4 : 3.3,
+        isAwp ? -1.45 : isM870 ? -1.50 : -1.54,
+        isAwp ? -10.8 : isM870 ? -11.63 : -11.3,
+        isAwp ? 4.4 : isM870 ? 5.11 : 3.3,
       );
       loadedWeapon = rig;
       weaponSocket.add(rig.root);

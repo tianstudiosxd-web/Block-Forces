@@ -83,6 +83,16 @@ const AK47_SOUND_FILES: Record<string, string> = {
   'ai_awp.inspect_magin_02': '/assets/aistudio/ai_awp_inspect_magin_02_7c190555.ogg',
   'ai_awp.inspect_rattle': '/assets/aistudio/ai_awp_inspect_rattle_6b8d46eb.ogg',
   'ai_awp.inspect_rattle_catchbullet': '/assets/aistudio/ai_awp_inspect_rattle_catchbullet_7836b15c.ogg',
+  // Remington M870 Pump-Action Shotgun
+  'm870.shoot': '/assets/aistudio/shoot_f343b365.ogg',
+  'm870.draw': '/assets/aistudio/draw_5fe6f342.ogg',
+  'm870.inspect': '/assets/aistudio/inspect_250b289b.ogg',
+  'm870.reload_intro': '/assets/aistudio/reload_intro_185d2361.ogg',
+  'm870.reload_start': '/assets/aistudio/reload_intro_185d2361.ogg',
+  'm870.reload_shell': '/assets/aistudio/reload_48269776.ogg',
+  'm870.reload': '/assets/aistudio/reload_48269776.ogg',
+  'm870.reload_finish': '/assets/aistudio/reload_finish_eb89ccc3.ogg',
+  'm870.reload_empty_finish': '/assets/aistudio/reload_empty_finish_2c1d4d5f.ogg',
 };
 
 class BlockForceSoundEngine {
@@ -175,7 +185,7 @@ class BlockForceSoundEngine {
 
   preloadWeaponSounds(weaponId: PrimaryWeaponId): void {
     if (typeof fetch === 'undefined') return;
-    const prefix = weaponId === 'awp' ? 'ai_awp.' : 'ak47.';
+    const prefix = weaponId === 'awp' ? 'ai_awp.' : weaponId === 'm870' ? 'm870.' : 'ak47.';
     if (this.preloadedPrefixes.has(prefix)) return;
     this.preloadedPrefixes.add(prefix);
     const keys = Object.keys(AK47_SOUND_FILES).filter((k) => k.startsWith(prefix));
@@ -329,8 +339,9 @@ class BlockForceSoundEngine {
 
   playShot(weaponId: PrimaryWeaponId): void {
     const isAwp = weaponId === 'awp';
-    const cue = isAwp ? 'ai_awp.shoot' : 'ak47.shoot';
-    if (this.playAk47Cue(cue, isAwp ? 0.96 : 0.88, false)) {
+    const isM870 = weaponId === 'm870';
+    const cue = isAwp ? 'ai_awp.shoot' : isM870 ? 'm870.shoot' : 'ak47.shoot';
+    if (this.playAk47Cue(cue, isAwp ? 0.96 : isM870 ? 0.94 : 0.88, false)) {
       return;
     }
 
@@ -340,18 +351,21 @@ class BlockForceSoundEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
 
-    // Fallback punchy rifle/sniper report while OGG buffer decodes
-    osc.type = isAwp ? 'triangle' : 'sawtooth';
-    osc.frequency.setValueAtTime(isAwp ? 135 : 195, now);
-    osc.frequency.exponentialRampToValueAtTime(isAwp ? 28 : 48, now + (isAwp ? 0.24 : 0.11));
-    gain.gain.setValueAtTime((isAwp ? 0.28 : 0.18) * this.volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (isAwp ? 0.28 : 0.12));
+    // Fallback punchy rifle/sniper/shotgun report while OGG buffer decodes
+    osc.type = isAwp ? 'triangle' : isM870 ? 'triangle' : 'sawtooth';
+    osc.frequency.setValueAtTime(isAwp ? 135 : isM870 ? 112 : 195, now);
+    osc.frequency.exponentialRampToValueAtTime(
+      isAwp ? 28 : isM870 ? 24 : 48,
+      now + (isAwp ? 0.24 : isM870 ? 0.22 : 0.11),
+    );
+    gain.gain.setValueAtTime((isAwp ? 0.28 : isM870 ? 0.3 : 0.18) * this.volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isAwp ? 0.28 : isM870 ? 0.25 : 0.12));
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + (isAwp ? 0.3 : 0.13));
+    osc.stop(now + (isAwp ? 0.3 : isM870 ? 0.27 : 0.13));
 
-    const dur = isAwp ? 0.22 : 0.085;
+    const dur = isAwp ? 0.22 : isM870 ? 0.2 : 0.085;
     const len = Math.floor(ctx.sampleRate * dur);
     const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -362,9 +376,9 @@ class BlockForceSoundEngine {
     noise.buffer = buffer;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = isAwp ? 1650 : 2100;
+    filter.frequency.value = isAwp ? 1650 : isM870 ? 1350 : 2100;
     const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime((isAwp ? 0.26 : 0.16) * this.volume, now);
+    nGain.gain.setValueAtTime((isAwp ? 0.26 : isM870 ? 0.28 : 0.16) * this.volume, now);
     nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     noise.connect(filter);
     filter.connect(nGain);
@@ -374,7 +388,13 @@ class BlockForceSoundEngine {
 
   playEnemyShot(distanceToPlayer: number, weaponId: PrimaryWeaponId = 'ak47'): void {
     const atten = Math.max(0.08, 1 - distanceToPlayer / 38);
-    this.playAk47Cue(weaponId === 'awp' ? 'ai_awp.shoot_3p' : 'ak47.shoot_3p', 0.45 * atten, false);
+    const cue =
+      weaponId === 'awp'
+        ? 'ai_awp.shoot_3p'
+        : weaponId === 'm870'
+          ? 'm870.shoot'
+          : 'ak47.shoot_3p';
+    this.playAk47Cue(cue, (weaponId === 'm870' ? 0.48 : 0.45) * atten, false);
   }
 
   playHit(killed = false): void {

@@ -16,6 +16,10 @@ export const AWP_GEO_URL = '/assets/aistudio/ai_awp_geo_bd0666c6.json';
 export const AWP_ANIM_URL = '/assets/aistudio/ai_awp.animation_ef21a9e2.json';
 export const AWP_TEX_URL = '/assets/aistudio/ai_awp_f0c69db1.png';
 
+export const M870_GEO_URL = '/assets/aistudio/m870_57a33f32.json';
+export const M870_ANIM_URL = '/assets/aistudio/m870.animation_1b8ce083.json';
+export const M870_TEX_URL = '/assets/aistudio/m870_4c3a17af.png';
+
 const BEDROCK_UNIT_SCALE = 1 / 16;
 const DEG2RAD = Math.PI / 180;
 
@@ -32,6 +36,10 @@ const AWP_HIDDEN_BONES = new Set<string>([
   'mag_extended',
 ]);
 
+const M870_HIDDEN_BONES = new Set<string>([
+  'm870tp',
+]);
+
 const ADDITIONAL_MAG_CLIPS = new Set<string>([
   'animation.ak47.reload',
   'animation.ak47.reload_ads',
@@ -39,7 +47,7 @@ const ADDITIONAL_MAG_CLIPS = new Set<string>([
 
 interface WeaponAssetConfig {
   geoUrl: string;
-  animUrl: string;
+  animUrl: string | null;
   texUrl: string;
   animPrefix: string;
   hiddenBones: Set<string>;
@@ -85,6 +93,20 @@ const WEAPON_ASSET_CONFIGS: Record<PrimaryWeaponId, WeaponAssetConfig> = {
     shellPortOffset: [0.55, -0.1, 0.11],
     magCloneBoneName: null,
   },
+  m870: {
+    geoUrl: M870_GEO_URL,
+    animUrl: M870_ANIM_URL,
+    texUrl: M870_TEX_URL,
+    animPrefix: 'm870',
+    hiddenBones: M870_HIDDEN_BONES,
+    additionalMagClips: new Set<string>(),
+    adsBoneOffset: [0, 0, 0],
+    shellBoneName: '12_gauge2',
+    shellStripBeforeZ: null,
+    shellScale: 1.05,
+    shellPortOffset: [0, 0, 0],
+    magCloneBoneName: null,
+  },
 };
 
 type Vec3Tuple = [number, number, number];
@@ -100,6 +122,7 @@ interface BedrockPolyMesh {
 interface BedrockFaceUv {
   uv: [number, number];
   uv_size?: [number, number];
+  uv_rotation?: number;
 }
 
 interface BedrockCube {
@@ -119,6 +142,7 @@ interface BedrockBoneDef {
   mirror?: boolean;
   cubes?: BedrockCube[];
   poly_mesh?: BedrockPolyMesh;
+  locators?: Record<string, Vec3Tuple>;
 }
 
 interface BedrockGeoFile {
@@ -211,6 +235,16 @@ function parseMolangScalar(val: unknown): number {
   if (typeof val === 'string') {
     const scopeZeroMatch = val.match(/v\.scope\s*==\s*0\s*\)\s*\?\s*([+-]?\d*\.?\d+)/);
     if (scopeZeroMatch) return Number(scopeZeroMatch[1]) || 0;
+    const ternaryMatch = val.match(/\?[^:]+:\s*([+-]?\d*\.?\d+)\s*$/);
+    if (ternaryMatch) return Number(ternaryMatch[1]) || 0;
+    const addSubMatch = val.trim().match(/^([+-]?\d*\.?\d+)\s*([+-])\s*(\d*\.?\d+)$/);
+    if (addSubMatch) {
+      const a = Number(addSubMatch[1]);
+      const b = Number(addSubMatch[3]);
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        return addSubMatch[2] === '+' ? a + b : a - b;
+      }
+    }
     const direct = Number(val);
     return Number.isFinite(direct) ? direct : 0;
   }
@@ -564,6 +598,213 @@ function loadTexture(url: string): Promise<THREE.Texture> {
   });
 }
 
+function offsetCompiledChannel(ch: CompiledChannel, delta: Vec3Tuple): CompiledChannel {
+  if (ch.isStatic) {
+    return {
+      isStatic: true,
+      staticVal: [ch.staticVal[0] + delta[0], ch.staticVal[1] + delta[1], ch.staticVal[2] + delta[2]],
+      keyframes: [],
+    };
+  }
+  return {
+    isStatic: false,
+    staticVal: [...ch.staticVal],
+    keyframes: ch.keyframes.map((kf) => ({
+      time: kf.time,
+      lerpMode: kf.lerpMode,
+      pre: [kf.pre[0] + delta[0], kf.pre[1] + delta[1], kf.pre[2] + delta[2]],
+      post: [kf.post[0] + delta[0], kf.post[1] + delta[1], kf.post[2] + delta[2]],
+    })),
+  };
+}
+
+function postProcessM870Clips(clips: Map<string, CompiledClip>): void {
+  const holdClip = clips.get('animation.m870.fp.hold');
+  if (!holdClip) return;
+
+  const tmp: Vec3Tuple = [0, 0, 0];
+
+  // 1. In m870.animation_1b8ce083.json, draw's m870larm pos/rot are additive deltas on top of hold.
+  //    Bake hold's base m870larm transform in so the left hand stays locked onto the shotgun during draw.
+  const drawClip = clips.get('animation.m870.fp.draw');
+  const holdLarm = holdClip.bones.get('m870larm');
+  const drawLarm = drawClip?.bones.get('m870larm');
+  if (drawLarm && holdLarm) {
+    if (drawLarm.position && holdLarm.position) {
+      sampleChannel(holdLarm.position, 0, tmp);
+      drawLarm.position = offsetCompiledChannel(drawLarm.position, [...tmp]);
+    }
+    if (drawLarm.rotation && holdLarm.rotation) {
+      sampleChannel(holdLarm.rotation, 0, tmp);
+      drawLarm.rotation = offsetCompiledChannel(drawLarm.rotation, [...tmp]);
+    }
+  }
+
+  // 2. In shoot.nsight, 12_gauge2 position [0, 0, 150] is additive on hold's [-10, 12, "-14.4-150"].
+  //    Bake hold's parked shell position in so the shell appears right at [-10, 12, -14.4] during pump rack.
+  const shootClip = clips.get('animation.m870.shoot.nsight');
+  const holdShell = holdClip.bones.get('12_gauge2');
+  const shootShell = shootClip?.bones.get('12_gauge2');
+  if (shootShell?.position && holdShell?.position) {
+    sampleChannel(holdShell.position, 0, tmp);
+    shootShell.position = offsetCompiledChannel(shootShell.position, [...tmp]);
+  }
+  if (shootClip && !shootClip.soundEffects.some((s) => s.effect === 'm870.pump_eject')) {
+    shootClip.soundEffects.push({ time: 0.16, effect: 'm870.pump_eject' });
+    shootClip.soundEffects.sort((a, b) => a.time - b.time);
+  }
+
+  // 3. Inject inspect audio cue since the official JSON leaves sound_effects empty on fp.inspect.
+  const inspectClip = clips.get('animation.m870.fp.inspect');
+  if (inspectClip && !inspectClip.soundEffects.some((s) => s.effect === 'm870.inspect')) {
+    inspectClip.soundEffects.push({ time: 0.04, effect: 'm870.inspect' });
+    inspectClip.soundEffects.sort((a, b) => a.time - b.time);
+  }
+
+  // 4. Build synthetic delta ads clip from (fp.sight.bone3.position - fp.hold.bone3.position),
+  //    with -0.07 X nudge so iron sights align dead-center on the crosshair.
+  const sightClip = clips.get('animation.m870.fp.sight');
+  const holdBone3 = holdClip.bones.get('bone3')?.position;
+  const sightBone3 = sightClip?.bones.get('bone3')?.position;
+  if (holdBone3 && sightBone3) {
+    const hPos: Vec3Tuple = [0, 0, 0];
+    const sPos: Vec3Tuple = [0, 0, 0];
+    sampleChannel(holdBone3, 0, hPos);
+    sampleChannel(sightBone3, 0, sPos);
+    const delta: Vec3Tuple = [
+      sPos[0] - hPos[0] - 0.07,
+      sPos[1] - hPos[1],
+      sPos[2] - hPos[2],
+    ];
+    clips.set('animation.m870.ads', {
+      name: 'animation.m870.ads',
+      loop: 'hold_on_last_frame',
+      duration: 0,
+      bones: new Map([
+        [
+          'bone3',
+          {
+            position: {
+              isStatic: true,
+              staticVal: delta,
+              keyframes: [],
+            },
+          },
+        ],
+      ]),
+      soundEffects: [],
+    });
+  }
+
+  // 5. Align 12_gauge2 shell cleanly into the M870 bottom loading port & magazine tube during reload.
+  //    The raw animation seats the shell at X=20.813, Y=1.656 (off-center into the left receiver wall
+  //    and ~0.97u too high toward the barrel), whereas the receiver cavity, lifter panel, and tube
+  //    magazine (group3) are centered at X=21.163, Y=0.69. Shifting by Bedrock [-0.35, -0.97, 0]
+  //    aligns the shell dead-center into the port and tube without touching the original JSON.
+  for (const reloadName of [
+    'animation.m870.fp.reload',
+    'animation.m870.fp.reload_empty_finish',
+  ]) {
+    const rShell = clips.get(reloadName)?.bones.get('12_gauge2');
+    if (rShell?.position) {
+      rShell.position = offsetCompiledChannel(rShell.position, [-0.35, -0.97, 0]);
+    }
+  }
+
+  //    Refine 12_gauge and inserting left hand (m870larm2) in fp.reload (keeping shell scale at 1x)
+  //    so the shell sits cleanly cradled on the fingertips from pickup into the center of the loading
+  //    port (Z=-0.85 within [-2.60..+0.90]), then glides forward straight into the magazine tube.
+  const reloadHandBedrockDelta: Array<[number, Vec3Tuple]> = [
+    [0.0, [-0.03, 0.126, -0.168]],
+    [0.04, [0.003, 0.224, -0.396]],
+    [0.06, [0.029, 0.34, -0.67]],
+    [0.08, [0.058, 0.465, -0.94]],
+    [0.11, [0.081, 0.562, -1.171]],
+    [0.12, [0.026, 0.587, -1.221]],
+    [0.16, [0.061, 0.597, -1.29]],
+    [0.17, [0.081, 0.595, -1.287]],
+    [0.21, [0.076, 0.439, -0.952]],
+    [0.26, [0.12, 0.306, -0.953]],
+    [0.31, [0.145, 0.105, -1.044]],
+    [0.33, [0.183, 0.021, -1.079]],
+    [0.36, [0.231, -0.045, -1.102]],
+    [0.41, [0.395, -0.124, -1.306]],
+    [0.42, [0.267, -0.072, -1.016]],
+    [0.46, [0.115, -0.043, -0.505]],
+    [0.51, [0.04, -0.015, -0.2]],
+    [0.61, [0, 0, 0]],
+  ];
+
+  const reloadClip = clips.get('animation.m870.fp.reload');
+  const reloadGauge = reloadClip?.bones.get('12_gauge');
+  if (reloadGauge?.position && !reloadGauge.position.isStatic) {
+    const posOverrides: Array<[number, Vec3Tuple]> = [
+      [0.0, [3.27, -9.28, -3.68]],
+      [0.04, [2.0, -5.93, -3.34]],
+      [0.06, [1.65, -4.81, -3.59]],
+      [0.08, [1.18, -3.17, -3.65]],
+      [0.11, [0.68, -1.57, -3.62]],
+      [0.12, [0.42, -1.13, -3.62]],
+      [0.16, [0, -0.38, -3.55]],
+      [0.17, [0, -0.19, -3.5]],
+      [0.21, [0, -0.02, -3.27]],
+      [0.26, [0, 0, -2.62]],
+      [0.31, [0, 0, -1.62]],
+      [0.33, [0, 0, -1.12]],
+      [0.36, [0, 0, -0.52]],
+      [0.41, [0, 0, -0.05]],
+    ];
+    for (const kf of reloadGauge.position.keyframes) {
+      const hit = posOverrides.find(([kt]) => Math.abs(kf.time - kt) < 0.005);
+      if (hit) {
+        kf.pre[0] = hit[1][0];
+        kf.pre[1] = hit[1][1];
+        kf.pre[2] = hit[1][2];
+        kf.post[0] = hit[1][0];
+        kf.post[1] = hit[1][1];
+        kf.post[2] = hit[1][2];
+      }
+    }
+  }
+  if (reloadGauge?.rotation && !reloadGauge.rotation.isStatic) {
+    const rotOverrides: Array<[number, Vec3Tuple]> = [
+      [0.12, [2, -1, 0]],
+      [0.16, [10, 0, 0]],
+      [0.17, [10, 0, 0]],
+      [0.21, [4, 0, 0]],
+      [0.26, [0, 0, 0]],
+      [0.31, [0, 0, 0]],
+      [0.33, [0, 0, 0]],
+      [0.36, [0, 0, 0]],
+      [0.41, [0, 0, 0]],
+    ];
+    for (const kf of reloadGauge.rotation.keyframes) {
+      const hit = rotOverrides.find(([kt]) => Math.abs(kf.time - kt) < 0.005);
+      if (hit) {
+        kf.pre[0] = hit[1][0];
+        kf.pre[1] = hit[1][1];
+        kf.pre[2] = hit[1][2];
+        kf.post[0] = hit[1][0];
+        kf.post[1] = hit[1][1];
+        kf.post[2] = hit[1][2];
+      }
+    }
+  }
+  const reloadLarm2Pos = reloadClip?.bones.get('m870larm2')?.position;
+  if (reloadLarm2Pos && !reloadLarm2Pos.isStatic) {
+    for (const kf of reloadLarm2Pos.keyframes) {
+      const hit = reloadHandBedrockDelta.find(([kt]) => Math.abs(kf.time - kt) < 0.005);
+      if (!hit) continue;
+      kf.pre[0] += hit[1][0];
+      kf.pre[1] += hit[1][1];
+      kf.pre[2] += hit[1][2];
+      kf.post[0] += hit[1][0];
+      kf.post[1] += hit[1][1];
+      kf.post[2] += hit[1][2];
+    }
+  }
+}
+
 async function fetchWeaponAssets(weaponId: PrimaryWeaponId): Promise<CachedAk47Assets> {
   const existing = cachedAssetsPromises.get(weaponId);
   if (existing) return existing;
@@ -574,16 +815,23 @@ async function fetchWeaponAssets(weaponId: PrimaryWeaponId): Promise<CachedAk47A
         if (!r.ok) throw new Error(`Failed to load ${cfg.geoUrl}`);
         return r.json() as Promise<BedrockGeoFile>;
       }),
-      fetch(cfg.animUrl).then((r) => {
-        if (!r.ok) throw new Error(`Failed to load ${cfg.animUrl}`);
-        return r.json() as Promise<BedrockAnimFile>;
-      }),
+      cfg.animUrl
+        ? fetch(cfg.animUrl).then((r) => {
+            if (!r.ok) throw new Error(`Failed to load ${cfg.animUrl}`);
+            return r.json() as Promise<BedrockAnimFile>;
+          })
+        : Promise.resolve(null),
       loadTexture(cfg.texUrl),
     ]);
 
     const geo = geoRes['minecraft:geometry']?.[0];
     if (!geo) throw new Error('Invalid Bedrock geometry file');
-    const clips = compileAnimations(animRes);
+    const clips = animRes
+      ? compileAnimations(animRes)
+      : new Map<string, CompiledClip>();
+    if (weaponId === 'm870') {
+      postProcessM870Clips(clips);
+    }
     return { geo, clips, texture };
   })();
   cachedAssetsPromises.set(weaponId, promise);
@@ -887,9 +1135,9 @@ function buildCubeGeometry(
 
   const getFaceUv = (
     face: 'north' | 'south' | 'east' | 'west' | 'up' | 'down',
-  ): [number, number, number, number] | null => {
+  ): { rect: [number, number, number, number]; rotation: number } | null => {
     if (Array.isArray(cube.uv)) {
-      return [0, 0, 0, 0];
+      return { rect: [0, 0, 0, 0], rotation: 0 };
     }
     const fd = uvDict?.[face];
     if (!fd) return null;
@@ -916,7 +1164,21 @@ function buildCubeGeometry(
       v0 += v0 < vMid ? sv : -sv;
       v1 += v1 < vMid ? sv : -sv;
     }
-    return [u0, v0, u1, v1];
+    return { rect: [u0, v0, u1, v1], rotation: fd.uv_rotation ?? 0 };
+  };
+
+  const rotateUvs = (
+    t0: [number, number],
+    t1: [number, number],
+    t2: [number, number],
+    t3: [number, number],
+    rotationDeg: number,
+  ): [[number, number], [number, number], [number, number], [number, number]] => {
+    const steps = ((((Math.round(rotationDeg / 90) % 4) + 4) % 4));
+    if (steps === 1) return [t3, t0, t1, t2];
+    if (steps === 2) return [t2, t3, t0, t1];
+    if (steps === 3) return [t1, t2, t3, t0];
+    return [t0, t1, t2, t3];
   };
 
   const addQuad = (
@@ -1064,108 +1326,54 @@ function buildCubeGeometry(
   {
     const f = getFaceUv('north');
     if (f) {
-      const [u0, v0, u1, v1] = f;
-      addQuad(
-        [x1, y0, z0],
-        [x0, y0, z0],
-        [x0, y1, z0],
-        [x1, y1, z0],
-        [0, 0, -1],
-        [u0, v1],
-        [u1, v1],
-        [u1, v0],
-        [u0, v0],
-      );
+      const [u0, v0, u1, v1] = f.rect;
+      const [t0, t1, t2, t3] = rotateUvs([u0, v1], [u1, v1], [u1, v0], [u0, v0], f.rotation);
+      addQuad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], t0, t1, t2, t3);
     }
   }
   // south (+Z)
   {
     const f = getFaceUv('south');
     if (f) {
-      const [u0, v0, u1, v1] = f;
-      addQuad(
-        [x0, y0, z1],
-        [x1, y0, z1],
-        [x1, y1, z1],
-        [x0, y1, z1],
-        [0, 0, 1],
-        [u0, v1],
-        [u1, v1],
-        [u1, v0],
-        [u0, v0],
-      );
+      const [u0, v0, u1, v1] = f.rect;
+      const [t0, t1, t2, t3] = rotateUvs([u0, v1], [u1, v1], [u1, v0], [u0, v0], f.rotation);
+      addQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], t0, t1, t2, t3);
     }
   }
   // mirrored +X (x1 = -ox) corresponds to Bedrock -X, which is the 'east' face
   {
     const f = getFaceUv('east');
     if (f) {
-      const [u0, v0, u1, v1] = f;
-      addQuad(
-        [x1, y0, z1],
-        [x1, y0, z0],
-        [x1, y1, z0],
-        [x1, y1, z1],
-        [1, 0, 0],
-        [u1, v1],
-        [u0, v1],
-        [u0, v0],
-        [u1, v0],
-      );
+      const [u0, v0, u1, v1] = f.rect;
+      const [t0, t1, t2, t3] = rotateUvs([u1, v1], [u0, v1], [u0, v0], [u1, v0], f.rotation);
+      addQuad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], t0, t1, t2, t3);
     }
   }
   // mirrored -X (x0 = -(ox+sx)) corresponds to Bedrock +X, which is the 'west' face
   {
     const f = getFaceUv('west');
     if (f) {
-      const [u0, v0, u1, v1] = f;
-      addQuad(
-        [x0, y0, z0],
-        [x0, y0, z1],
-        [x0, y1, z1],
-        [x0, y1, z0],
-        [-1, 0, 0],
-        [u1, v1],
-        [u0, v1],
-        [u0, v0],
-        [u1, v0],
-      );
+      const [u0, v0, u1, v1] = f.rect;
+      const [t0, t1, t2, t3] = rotateUvs([u1, v1], [u0, v1], [u0, v0], [u1, v0], f.rotation);
+      addQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], t0, t1, t2, t3);
     }
   }
   // up (+Y)
   {
     const f = getFaceUv('up');
     if (f) {
-      const [u0, v0, u1, v1] = f;
-      addQuad(
-        [x0, y1, z1],
-        [x1, y1, z1],
-        [x1, y1, z0],
-        [x0, y1, z0],
-        [0, 1, 0],
-        [u1, v1],
-        [u0, v1],
-        [u0, v0],
-        [u1, v0],
-      );
+      const [u0, v0, u1, v1] = f.rect;
+      const [t0, t1, t2, t3] = rotateUvs([u1, v1], [u0, v1], [u0, v0], [u1, v0], f.rotation);
+      addQuad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], t0, t1, t2, t3);
     }
   }
   // down (-Y)
   {
     const f = getFaceUv('down');
     if (f) {
-      const [u0, v0, u1, v1] = f;
-      addQuad(
-        [x0, y0, z0],
-        [x1, y0, z0],
-        [x1, y0, z1],
-        [x0, y0, z1],
-        [0, -1, 0],
-        [u1, v0],
-        [u0, v0],
-        [u0, v1],
-        [u1, v1],
-      );
+      const [u0, v0, u1, v1] = f.rect;
+      const [t0, t1, t2, t3] = rotateUvs([u1, v0], [u0, v0], [u0, v1], [u1, v1], f.rotation);
+      addQuad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0], t0, t1, t2, t3);
     }
   }
 
@@ -1177,29 +1385,208 @@ function buildCubeGeometry(
   return geometry;
 }
 
+interface SkinHandBasis {
+  /** Bone-local signed unit axis pointing from shoulder toward fist/wrist */
+  axisFist: Vec3Tuple;
+  /** Bone-local signed unit axis pointing toward the thumb edge (u+4..8) */
+  axisThumb: Vec3Tuple;
+  /** Bone-local signed unit axis cross(axisFist, axisThumb): RightArm OUTER / LeftArm INNER PALM (u+0..4) */
+  axisStrip0: Vec3Tuple;
+}
+
+const DEFAULT_INVERT_V_BASIS: SkinHandBasis = {
+  axisFist: [0, -1, 0],
+  axisThumb: [0, 0, -1],
+  axisStrip0: [1, 0, 0],
+};
+
+const DEFAULT_AK_BASIS: SkinHandBasis = {
+  axisFist: [0, 1, 0],
+  axisThumb: [0, 0, -1],
+  axisStrip0: [-1, 0, 0],
+};
+
+function negateVec3(v: Vec3Tuple): Vec3Tuple {
+  return [-v[0], -v[1], -v[2]];
+}
+
+function crossVec3(a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+function dotAbs(axis: Vec3Tuple, ext: Vec3Tuple): number {
+  return Math.abs(axis[0]) * ext[0] + Math.abs(axis[1]) * ext[1] + Math.abs(axis[2]) * ext[2];
+}
+
+function classifySkinHandBoneName(boneName: string): 'right' | 'left' | null {
+  const lower = boneName.toLowerCase();
+  if (lower.endsWith('2') && /arm2$/i.test(lower)) return null;
+  if (/(?:^|[_-])and(?:$|[_-])/i.test(lower)) return null;
+  if (
+    /^(?:[a-z0-9]+[_-]?)?(?:right[_-]?hand(?:[_-]?pos)?|right[_-]?arm(?:[_-]?pos)?|r[_-]?hand(?:[_-]?pos)?|rarm)$/i.test(
+      lower,
+    )
+  ) {
+    return 'right';
+  }
+  if (
+    /^(?:[a-z0-9]+[_-]?)?(?:left[_-]?hand(?:[_-]?pos)?|left[_-]?arm(?:[_-]?pos)?|l[_-]?hand(?:[_-]?pos)?|larm)$/i.test(
+      lower,
+    )
+  ) {
+    return 'left';
+  }
+  return null;
+}
+
 /**
- * Builds an FPS hand/arm cube mapped directly onto a standard 64x64 Minecraft player skin texture.
- * In ak47_geo arm cubes, y1 is the wrist/fist gripping the weapon and y0 is the shoulder end,
- * so side-face V coordinates place the bare hand pixels at y1 and the sleeve at y0.
+ * Solves the anatomical local basis of an FPS skin-hand bone from its idle camera-space orientation.
+ * Guarantees that regardless of how a weapon model authors or rolls its arm bones (AK47, AWP, M870,
+ * or any future weapon), the inner palm (bare/white hand inside fingerless gloves) always faces
+ * inward toward the weapon, outer glove details face outward, and fingers point along the arm.
+ */
+function solveSkinHandBasisFromMatrix(
+  matrixWorld: THREE.Matrix4,
+  cubeSize: Vec3Tuple,
+  isRight: boolean,
+): SkinHandBasis {
+  const colX = new THREE.Vector3();
+  const colY = new THREE.Vector3();
+  const colZ = new THREE.Vector3();
+  matrixWorld.extractBasis(colX, colY, colZ);
+  colX.normalize();
+  colY.normalize();
+  colZ.normalize();
+
+  const camDir = (v: Vec3Tuple): [number, number, number] => [
+    colX.x * v[0] + colY.x * v[1] + colZ.x * v[2],
+    colX.y * v[0] + colY.y * v[1] + colZ.y * v[2],
+    colX.z * v[0] + colY.z * v[1] + colZ.z * v[2],
+  ];
+
+  const [sx, sy, sz] = cubeSize;
+  let longPos: Vec3Tuple;
+  let sideAxes: Vec3Tuple[];
+  if (sy >= sx && sy >= sz) {
+    longPos = [0, 1, 0];
+    sideAxes = [
+      [0, 0, -1],
+      [0, 0, 1],
+      [1, 0, 0],
+      [-1, 0, 0],
+    ];
+  } else if (sx >= sy && sx >= sz) {
+    longPos = [1, 0, 0];
+    sideAxes = [
+      [0, 0, -1],
+      [0, 0, 1],
+      [0, 1, 0],
+      [0, -1, 0],
+    ];
+  } else {
+    longPos = [0, 0, 1];
+    sideAxes = [
+      [0, 1, 0],
+      [0, -1, 0],
+      [1, 0, 0],
+      [-1, 0, 0],
+    ];
+  }
+
+  const longNeg = negateVec3(longPos);
+  // In FPS camera space, barrel/forward is -Z: wrist/fist sits forward (-Z), shoulder behind (+Z)
+  const axisFist = camDir(longPos)[2] <= camDir(longNeg)[2] ? longPos : longNeg;
+
+  // Target anatomical camera-space directions:
+  // Right hand grips from the right: thumb UP (+Y), outer glove RIGHT (+X -> palm LEFT inward)
+  // Left hand cups from below-left: thumb UP-LEFT (-0.5, +0.866), palm UP-RIGHT (+0.707, +0.707)
+  const thumbTarget: Vec3Tuple = isRight ? [0, 1, 0] : [-0.5, 0.866, 0];
+  const strip0Target: Vec3Tuple = isRight ? [1, 0, 0] : [0.707, 0.707, 0];
+
+  let bestThumb = sideAxes[0];
+  let bestScore = -Infinity;
+  for (const t of sideAxes) {
+    const s0 = crossVec3(axisFist, t);
+    const ct = camDir(t);
+    const cs0 = camDir(s0);
+    const score =
+      ct[0] * thumbTarget[0] +
+      ct[1] * thumbTarget[1] +
+      ct[2] * thumbTarget[2] +
+      cs0[0] * strip0Target[0] +
+      cs0[1] * strip0Target[1] +
+      cs0[2] * strip0Target[2];
+    if (score > bestScore) {
+      bestScore = score;
+      bestThumb = t;
+    }
+  }
+
+  return {
+    axisFist,
+    axisThumb: bestThumb,
+    axisStrip0: crossVec3(axisFist, bestThumb),
+  };
+}
+
+interface SkinHandFacePlan {
+  normal: Vec3Tuple;
+  axisU: Vec3Tuple;
+  axisV: Vec3Tuple;
+  uv: [number, number, number, number];
+}
+
+function buildSkinHandFacePlans(
+  basis: SkinHandBasis,
+  uvOrigin: [number, number],
+): SkinHandFacePlan[] {
+  const [u, v] = uvOrigin;
+  const F = basis.axisFist;
+  const H = negateVec3(F); // Shoulder end
+  const T = basis.axisThumb;
+  const P = negateVec3(T); // Pinky end
+  const S0 = basis.axisStrip0; // u+0..4: RightArm outer / LeftArm inner palm
+  const S2 = negateVec3(S0); // u+8..12: RightArm inner palm / LeftArm outer
+  return [
+    { normal: T, axisU: S2, axisV: F, uv: [u + 4, v + 4, 4, 12] }, // Thumb / front
+    { normal: P, axisU: S0, axisV: F, uv: [u + 12, v + 4, 4, 12] }, // Pinky / back
+    { normal: S0, axisU: T, axisV: F, uv: [u, v + 4, 4, 12] }, // Strip 0 (R-outer / L-palm)
+    { normal: S2, axisU: P, axisV: F, uv: [u + 8, v + 4, 4, 12] }, // Strip 2 (R-palm / L-outer)
+    { normal: H, axisU: S2, axisV: T, uv: [u + 4, v, 4, 4] }, // Shoulder cap
+    { normal: F, axisU: S2, axisV: P, uv: [u + 8, v, 4, 4] }, // Fist cap
+  ];
+}
+
+/**
+ * Builds an FPS hand/arm cube mapped directly onto a standard 64x64 Minecraft player skin texture
+ * using the weapon bone's anatomical SkinHandBasis so palms face inward and fingers face forward.
  */
 function buildSkinHandCubeGeometry(
   cube: BedrockCube,
   bonePivot: Vec3Tuple,
   uvOrigin: [number, number],
+  basisOrInvertV: SkinHandBasis | boolean = DEFAULT_AK_BASIS,
 ): THREE.BufferGeometry {
+  const basis =
+    typeof basisOrInvertV === 'boolean'
+      ? basisOrInvertV
+        ? DEFAULT_INVERT_V_BASIS
+        : DEFAULT_AK_BASIS
+      : basisOrInvertV;
   const inf = cube.inflate ?? 0;
   const [ox, oy, oz] = cube.origin;
   const [sx, sy, sz] = cube.size;
-  const [u, v] = uvOrigin;
   const texW = 64;
   const texH = 64;
 
-  const x0 = -(ox + sx + inf - bonePivot[0]);
-  const x1 = -(ox - inf - bonePivot[0]);
-  const y0 = oy - inf - bonePivot[1];
-  const y1 = oy + sy + inf - bonePivot[1];
-  const z0 = oz - inf - bonePivot[2];
-  const z1 = oz + sz + inf - bonePivot[2];
+  const cx = -(ox + sx * 0.5 - bonePivot[0]);
+  const cy = oy + sy * 0.5 - bonePivot[1];
+  const cz = oz + sz * 0.5 - bonePivot[2];
+  const halfExt: Vec3Tuple = [sx * 0.5 + inf, sy * 0.5 + inf, sz * 0.5 + inf];
 
   const positions: number[] = [];
   const normals: number[] = [];
@@ -1236,42 +1623,37 @@ function buildSkinHandCubeGeometry(
     }
   };
 
-  // Side strip V flipped so y0=shoulder (v+4) and y1=bare fist/wrist (v+16).
-  // FPS arm bones are rolled ~180deg around Z (y1 forward, -Z thumb up), so +X is RightArm-palm / LeftArm-outer
-  // and -X is RightArm-outer / LeftArm-palm — mirror X UV wrap so both palms & fingers face inward toward the gun.
-  const [vShoulder, vHand] = vRect(v + 4, 12);
+  for (const plan of buildSkinHandFacePlans(basis, uvOrigin)) {
+    const hN = dotAbs(plan.normal, halfExt);
+    const hU = dotAbs(plan.axisU, halfExt);
+    const hV = dotAbs(plan.axisV, halfExt);
+    const spanU = 2 * hU;
+    const spanV = 2 * hV;
 
-  // North (-Z, thumb/top side)
-  {
-    const [u0, u1] = uRect(u + 4, 4);
-    addQuad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, -1], [u0, vShoulder], [u1, vShoulder], [u1, vHand], [u0, vHand]);
-  }
-  // South (+Z, pinky/bottom side)
-  {
-    const [u0, u1] = uRect(u + 12, 4);
-    addQuad([x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [0, 0, 1], [u0, vShoulder], [u1, vShoulder], [u1, vHand], [u0, vHand]);
-  }
-  // Right (+X = RightArm inner palm [u+8..12] facing gun / LeftArm outer back [u+8..12] facing away)
-  {
-    const [u0, u1] = uRect(u + 8, 4);
-    addQuad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [1, 0, 0], [u0, vShoulder], [u1, vShoulder], [u1, vHand], [u0, vHand]);
-  }
-  // Left (-X = RightArm outer back [u+0..4] facing away / LeftArm inner palm [u+0..4] facing gun)
-  {
-    const [u0, u1] = uRect(u, 4);
-    addQuad([x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [-1, 0, 0], [u0, vShoulder], [u1, vShoulder], [u1, vHand], [u0, vHand]);
-  }
-  // Up (+Y = fist/hand end cap) uses Minecraft bottom hand cap [u+8, v, 4, 4]
-  {
-    const [u0, u1] = uRect(u + 8, 4);
-    const [vTop, vBot] = vRect(v, 4);
-    addQuad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0], [u0, vTop], [u1, vTop], [u1, vBot], [u0, vBot]);
-  }
-  // Down (-Y = shoulder end cap) uses Minecraft top shoulder cap [u+4, v, 4, 4]
-  {
-    const [u0, u1] = uRect(u + 4, 4);
-    const [vTop, vBot] = vRect(v, 4);
-    addQuad([x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], [0, -1, 0], [u0, vBot], [u1, vBot], [u1, vTop], [u0, vTop]);
+    const p0: Vec3Tuple = [
+      cx + plan.normal[0] * hN - plan.axisU[0] * hU - plan.axisV[0] * hV,
+      cy + plan.normal[1] * hN - plan.axisU[1] * hU - plan.axisV[1] * hV,
+      cz + plan.normal[2] * hN - plan.axisU[2] * hU - plan.axisV[2] * hV,
+    ];
+    const p1: Vec3Tuple = [
+      p0[0] + plan.axisV[0] * spanV,
+      p0[1] + plan.axisV[1] * spanV,
+      p0[2] + plan.axisV[2] * spanV,
+    ];
+    const p2: Vec3Tuple = [
+      p1[0] + plan.axisU[0] * spanU,
+      p1[1] + plan.axisU[1] * spanU,
+      p1[2] + plan.axisU[2] * spanU,
+    ];
+    const p3: Vec3Tuple = [
+      p0[0] + plan.axisU[0] * spanU,
+      p0[1] + plan.axisU[1] * spanU,
+      p0[2] + plan.axisU[2] * spanU,
+    ];
+
+    const [u0, u1] = uRect(plan.uv[0], plan.uv[2]);
+    const [vTop, vBot] = vRect(plan.uv[1], plan.uv[3]);
+    addQuad(p0, p1, p2, p3, plan.normal, [u0, vTop], [u0, vBot], [u1, vBot], [u1, vTop]);
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -1288,97 +1670,62 @@ function buildSkinHand3DCubeGeometry(
   uvOrigin: [number, number],
   pixels: SkinPixelData,
   boneName: string,
+  basisOrInvertV: SkinHandBasis | boolean = DEFAULT_AK_BASIS,
 ): THREE.BufferGeometry {
+  const basis =
+    typeof basisOrInvertV === 'boolean'
+      ? basisOrInvertV
+        ? DEFAULT_INVERT_V_BASIS
+        : DEFAULT_AK_BASIS
+      : basisOrInvertV;
   const inf = cube.inflate ?? 0.25;
   const [ox, oy, oz] = cube.origin;
   const [sx, sy, sz] = cube.size;
   const [u, v] = uvOrigin;
 
-  const bx0 = -(ox + sx - bonePivot[0]);
-  const bx1 = -(ox - bonePivot[0]);
-  const by0 = oy - bonePivot[1];
-  const by1 = oy + sy - bonePivot[1];
-  const bz0 = oz - bonePivot[2];
-  const bz1 = oz + sz - bonePivot[2];
+  const cx = -(ox + sx * 0.5 - bonePivot[0]);
+  const cy = oy + sy * 0.5 - bonePivot[1];
+  const cz = oz + sz * 0.5 - bonePivot[2];
+  const halfExt: Vec3Tuple = [sx * 0.5, sy * 0.5, sz * 0.5];
 
   const infZ = inf;
   const infX = Math.max(0.05, inf - 0.002);
   const infY = Math.max(0.05, inf - 0.004);
 
-  const faces: ExtrudedLayerFaceSpec[] = [
-    // North (-Z, thumb/top side)
-    {
-      origin: [bx0 - infZ, by0 - infZ, bz0],
-      axisU: [1, 0, 0],
-      axisV: [0, 1, 0],
-      normal: [0, 0, -1],
-      spanU: sx + 2 * infZ,
-      spanV: sy + 2 * infZ,
-      uv: [u + 4, v + 4, 4, 12],
-      dOuter: infZ,
-    },
-    // South (+Z, pinky/bottom side)
-    {
-      origin: [bx1 + infZ, by0 - infZ, bz1],
-      axisU: [-1, 0, 0],
-      axisV: [0, 1, 0],
-      normal: [0, 0, 1],
-      spanU: sx + 2 * infZ,
-      spanV: sy + 2 * infZ,
-      uv: [u + 12, v + 4, 4, 12],
-      dOuter: infZ,
-    },
-    // Right (+X)
-    {
-      origin: [bx1, by0 - infX, bz0 - infX],
-      axisU: [0, 0, 1],
-      axisV: [0, 1, 0],
-      normal: [1, 0, 0],
-      spanU: sz + 2 * infX,
-      spanV: sy + 2 * infX,
-      uv: [u + 8, v + 4, 4, 12],
-      dOuter: infX,
-    },
-    // Left (-X)
-    {
-      origin: [bx0, by0 - infX, bz1 + infX],
-      axisU: [0, 0, -1],
-      axisV: [0, 1, 0],
-      normal: [-1, 0, 0],
-      spanU: sz + 2 * infX,
-      spanV: sy + 2 * infX,
-      uv: [u, v + 4, 4, 12],
-      dOuter: infX,
-    },
-    // Up (+Y, fist/hand end cap)
-    {
-      origin: [bx0 - infY, by1, bz0 - infY],
-      axisU: [1, 0, 0],
-      axisV: [0, 0, 1],
-      normal: [0, 1, 0],
-      spanU: sx + 2 * infY,
-      spanV: sz + 2 * infY,
-      uv: [u + 8, v, 4, 4],
-      dOuter: infY,
-    },
-    // Down (-Y, shoulder end cap)
-    {
-      origin: [bx0 - infY, by0, bz1 + infY],
-      axisU: [1, 0, 0],
-      axisV: [0, 0, -1],
-      normal: [0, -1, 0],
-      spanU: sx + 2 * infY,
-      spanV: sz + 2 * infY,
-      uv: [u + 4, v, 4, 4],
-      dOuter: infY,
-    },
-  ];
+  const faces: ExtrudedLayerFaceSpec[] = buildSkinHandFacePlans(basis, uvOrigin).map((plan) => {
+    const hN = dotAbs(plan.normal, halfExt);
+    const hU = dotAbs(plan.axisU, halfExt);
+    const hV = dotAbs(plan.axisV, halfExt);
+    const dOuter =
+      Math.abs(plan.normal[2]) > 0.5
+        ? infZ
+        : Math.abs(plan.normal[0]) > 0.5
+          ? infX
+          : infY;
+    const extU = hU + dOuter;
+    const extV = hV + dOuter;
+    return {
+      origin: [
+        cx + plan.normal[0] * hN - plan.axisU[0] * extU - plan.axisV[0] * extV,
+        cy + plan.normal[1] * hN - plan.axisU[1] * extU - plan.axisV[1] * extV,
+        cz + plan.normal[2] * hN - plan.axisU[2] * extU - plan.axisV[2] * extV,
+      ],
+      axisU: plan.axisU,
+      axisV: plan.axisV,
+      normal: plan.normal,
+      spanU: 2 * extU,
+      spanV: 2 * extV,
+      uv: plan.uv,
+      dOuter,
+    };
+  });
 
   const key = pixels.cacheKey
-    ? `fpshand|${pixels.cacheKey}|${boneName}|${u},${v}|${inf}`
+    ? `fpshand|${pixels.cacheKey}|${boneName}|${u},${v}|${inf}|${sx},${sy},${sz}|${cx.toFixed(3)},${cy.toFixed(3)},${cz.toFixed(3)}|F${basis.axisFist.join(',')}|T${basis.axisThumb.join(',')}`
     : undefined;
   return buildExtrudedLayerFromFaces(faces, pixels, 64, 64, key);
 }
+
 
 interface BoneNode {
   name: string;
@@ -1451,6 +1798,8 @@ export interface LoadWeaponOptions {
   onSoundEffect?: (effectName: string, clipName: string, time: number) => void;
   /** Called when an active non-looping action is interrupted/cancelled before finishing */
   onActionInterrupted?: (prevClipName: string) => void;
+  /** Called right when a non-looping action reaches its end (before idle pose is applied) */
+  onActionFinished?: (clipName: string) => void;
 }
 
 export type LoadAk47Options = LoadWeaponOptions;
@@ -1471,6 +1820,7 @@ export async function loadWeaponRig(
     handTexture,
     onSoundEffect,
     onActionInterrupted,
+    onActionFinished,
   } = options;
 
   const cfg = WEAPON_ASSET_CONFIGS[weaponId];
@@ -1525,6 +1875,7 @@ export async function loadWeaponRig(
     pivot: Vec3Tuple;
     uvOrigin: [number, number];
     boneName: string;
+    basis: SkinHandBasis;
   }> = [];
   const initialHandPixels = handTexture ? extractSkinPixelData(handTexture) : null;
   const root = new THREE.Group();
@@ -1538,6 +1889,7 @@ export async function loadWeaponRig(
   root.add(wrapper);
 
   const boneMap = new Map<string, BoneNode>();
+  const locatorMap = new Map<string, THREE.Object3D>();
   const rawPivots = new Map<string, Vec3Tuple>();
   // Shared rest-space face registry prevents coplanar Z-fighting across overlapping Bedrock cubes (e.g. AI AWP)
   const weaponPlacedFaces: PlacedFace[] = [];
@@ -1546,7 +1898,38 @@ export async function loadWeaponRig(
     rawPivots.set(bDef.name, bDef.pivot ?? [0, 0, 0]);
   }
 
-  // First pass: create groups
+  const idleClip =
+    clips.get(`animation.${animPrefix}.fp.hold`) ??
+    clips.get(`animation.${animPrefix}.hold`) ??
+    clips.get(`animation.${animPrefix}.fp.idle`) ??
+    clips.get(`animation.${animPrefix}.idle`) ??
+    Array.from(clips.values()).find((c) => /\.(?:fp\.)?(?:hold|idle)$/i.test(c.name)) ??
+    null;
+
+  // Defer skin-hand mesh construction until after hierarchy parenting & idle pose world-matrix solve
+  // so every weapon (current & future) solves its palm/thumb/fist orientation automatically.
+  const pendingExistingHandBones: Array<{ bDef: BedrockBoneDef; side: 'right' | 'left' }> = [];
+
+  const hasNonHandDescendantGeometry = new Set<string>();
+  if (!showHands) {
+    const parentOf = new Map<string, string>();
+    for (const b of geo.bones) {
+      if (b.parent) parentOf.set(b.name, b.parent);
+    }
+    for (const b of geo.bones) {
+      if ((b.cubes?.length ?? 0) > 0 || b.poly_mesh) {
+        if (!classifySkinHandBoneName(b.name)) {
+          let p = b.parent;
+          for (let d = 0; d < 16 && p; d++) {
+            hasNonHandDescendantGeometry.add(p);
+            p = parentOf.get(p);
+          }
+        }
+      }
+    }
+  }
+
+  // First pass: create groups and build non-hand geometry
   for (const bDef of geo.bones) {
     const group = new THREE.Group();
     group.name = bDef.name;
@@ -1570,11 +1953,26 @@ export async function loadWeaponRig(
       'ZYX',
     );
 
+    const handClass = classifySkinHandBoneName(bDef.name);
     if (cfg.hiddenBones.has(bDef.name)) {
       group.visible = false;
     }
-    if (!showHands && (bDef.name === 'lefthand' || bDef.name === 'righthand')) {
+    if (!showHands && handClass && !hasNonHandDescendantGeometry.has(bDef.name)) {
       group.visible = false;
+    }
+
+    if (bDef.locators) {
+      for (const [locName, locPos] of Object.entries(bDef.locators)) {
+        const locObj = new THREE.Object3D();
+        locObj.name = locName;
+        locObj.position.set(
+          -(locPos[0] - pivot[0]),
+          locPos[1] - pivot[1],
+          locPos[2] - pivot[2],
+        );
+        group.add(locObj);
+        locatorMap.set(locName, locObj);
+      }
     }
 
     if (bDef.poly_mesh) {
@@ -1590,72 +1988,238 @@ export async function loadWeaponRig(
     }
 
     if (bDef.cubes) {
-      const isRightHand = bDef.name === 'righthand_pos';
-      const isLeftHand = bDef.name === 'lefthand_pos';
-      const useSkinHand = Boolean(handMaterial && (isRightHand || isLeftHand));
-      const isSightDot =
-        bDef.name === 'fore_sight_illuminated' || bDef.name === 'rear_sight_illuminated';
-      const isHidden = cfg.hiddenBones.has(bDef.name);
-      const isMovingOrBulletBone =
-        bDef.name === 'mag_standard' ||
-        bDef.name === 'mag' ||
-        bDef.name === 'bullet_in_barrel' ||
-        bDef.name === 'bullet_in_bolt' ||
-        bDef.name === 'bullet_in_mag' ||
-        bDef.name.startsWith('86x') ||
-        bDef.name.startsWith('762x');
-      const bonePlacedFaces: PlacedFace[] | undefined =
-        isRightHand || isLeftHand || isHidden
+      const useSkinHand = Boolean(handMaterial && handClass);
+      if (useSkinHand && handClass) {
+        pendingExistingHandBones.push({ bDef, side: handClass });
+      } else {
+        const isSightDot =
+          bDef.name === 'fore_sight_illuminated' || bDef.name === 'rear_sight_illuminated';
+        const isHidden = cfg.hiddenBones.has(bDef.name);
+        const isMovingOrBulletBone =
+          bDef.name === 'mag_standard' ||
+          bDef.name === 'mag' ||
+          bDef.name === 'bullet_in_barrel' ||
+          bDef.name === 'bullet_in_bolt' ||
+          bDef.name === 'bullet_in_mag' ||
+          bDef.name === '12_gauge2' ||
+          bDef.name.startsWith('86x') ||
+          bDef.name.startsWith('762x');
+        const bonePlacedFaces: PlacedFace[] | undefined = isHidden
           ? undefined
           : isMovingOrBulletBone
             ? []
             : weaponPlacedFaces;
-      const spaceOffset: Vec3Tuple = isMovingOrBulletBone
-        ? [0, 0, 0]
-        : [-pivot[0], pivot[1], pivot[2]];
-      const cubeMat = useSkinHand ? handMaterial! : isSightDot ? sightMaterial : material;
+        const spaceOffset: Vec3Tuple = isMovingOrBulletBone
+          ? [0, 0, 0]
+          : [-pivot[0], pivot[1], pivot[2]];
+        const cubeMat = isSightDot ? sightMaterial : material;
+        for (const cube of bDef.cubes) {
+          const cubeGeo = buildCubeGeometry(
+            cube,
+            pivot,
+            texW,
+            texH,
+            actualTexW,
+            actualTexH,
+            bonePlacedFaces,
+            spaceOffset,
+          );
+          geometries.add(cubeGeo);
+          // Use DoubleSide material so all partial-shell and hollow Bedrock cubes (169+ in AI AWP) remain 100% solid
+          const mesh = new THREE.Mesh(cubeGeo, cubeMat);
+          mesh.castShadow = castShadow;
+          mesh.receiveShadow = receiveShadow;
+          group.add(mesh);
+        }
+      }
+    }
+
+    boneMap.set(bDef.name, { name: bDef.name, group, restLocalPos, restRotDeg });
+  }
+
+  // Second pass: parent bones cleanly
+  for (const bDef of geo.bones) {
+    const node = boneMap.get(bDef.name);
+    if (!node) continue;
+    if (bDef.parent && boneMap.has(bDef.parent)) {
+      boneMap.get(bDef.parent)!.group.add(node.group);
+    } else {
+      wrapper.add(node.group);
+    }
+  }
+
+  // Pose bones at idle @ t=0 temporarily so solveSkinHandBasisFromMatrix measures the true
+  // camera-space orientation of each arm bone for AK47, AWP, M870, and any future weapon.
+  const _solvePosBuf: Vec3Tuple = [0, 0, 0];
+  const _solveRotBuf: Vec3Tuple = [0, 0, 0];
+  boneMap.forEach((node) => {
+    let px = node.restLocalPos[0];
+    let py = node.restLocalPos[1];
+    let pz = node.restLocalPos[2];
+    let rx = node.restRotDeg[0];
+    let ry = node.restRotDeg[1];
+    let rz = node.restRotDeg[2];
+    const idleBone = idleClip?.bones.get(node.name);
+    if (idleBone) {
+      if (idleBone.position) {
+        sampleChannel(idleBone.position, 0, _solvePosBuf);
+        px += -_solvePosBuf[0];
+        py += _solvePosBuf[1];
+        pz += _solvePosBuf[2];
+      }
+      if (idleBone.rotation) {
+        sampleChannel(idleBone.rotation, 0, _solveRotBuf);
+        rx += _solveRotBuf[0];
+        ry += _solveRotBuf[1];
+        rz += _solveRotBuf[2];
+      }
+    }
+    node.group.position.set(px, py, pz);
+    node.group.rotation.set(-rx * DEG2RAD, -ry * DEG2RAD, rz * DEG2RAD, 'ZYX');
+  });
+  root.updateMatrixWorld(true);
+
+  const solvedHandDefs: Record<string, { cube: BedrockCube; pivot: Vec3Tuple; basis: SkinHandBasis }> = {};
+  let resolvedRightHandBoneName: string | null = null;
+  let resolvedLeftHandBoneName: string | null = null;
+
+  // Build skin hands on bones that already carry arm cubes (AK47 / AWP / future weapons with arm cubes)
+  if (handMaterial) {
+    for (const { bDef, side } of pendingExistingHandBones) {
+      const node = boneMap.get(bDef.name);
+      if (!node || !bDef.cubes?.length) continue;
+      const isRight = side === 'right';
+      if (isRight && !resolvedRightHandBoneName) resolvedRightHandBoneName = bDef.name;
+      if (!isRight && !resolvedLeftHandBoneName) resolvedLeftHandBoneName = bDef.name;
+
+      const pivot = bDef.pivot ?? [0, 0, 0];
+      const refCube = bDef.cubes.find((c) => !c.inflate) ?? bDef.cubes[0];
+      const basis = solveSkinHandBasisFromMatrix(node.group.matrixWorld, refCube.size, isRight);
+      solvedHandDefs[bDef.name] = { cube: refCube, pivot, basis };
+
       for (const cube of bDef.cubes) {
         const isOuter = (cube.inflate ?? 0) > 0;
-        const uvOrigin: [number, number] = isRightHand
+        const uvOrigin: [number, number] = isRight
           ? isOuter
             ? [40, 32]
             : [40, 16]
           : isOuter
             ? [48, 48]
             : [32, 48];
-        const cubeGeo = useSkinHand
-          ? isOuter && initialHandPixels
-            ? buildSkinHand3DCubeGeometry(cube, pivot, uvOrigin, initialHandPixels, bDef.name)
-            : buildSkinHandCubeGeometry(cube, pivot, uvOrigin)
-          : buildCubeGeometry(
-              cube,
-              pivot,
-              texW,
-              texH,
-              actualTexW,
-              actualTexH,
-              bonePlacedFaces,
-              spaceOffset,
-            );
+        const cubeGeo =
+          isOuter && initialHandPixels
+            ? buildSkinHand3DCubeGeometry(cube, pivot, uvOrigin, initialHandPixels, bDef.name, basis)
+            : buildSkinHandCubeGeometry(cube, pivot, uvOrigin, basis);
         geometries.add(cubeGeo);
-        // Use DoubleSide material so all partial-shell and hollow Bedrock cubes (169+ in AI AWP) remain 100% solid
-        const mesh = new THREE.Mesh(cubeGeo, cubeMat);
+        const mesh = new THREE.Mesh(cubeGeo, handMaterial);
         mesh.castShadow = castShadow;
         mesh.receiveShadow = receiveShadow;
-        group.add(mesh);
-        if (useSkinHand && isOuter && !initialHandPixels) {
+        node.group.add(mesh);
+        if (isOuter && !initialHandPixels) {
           handOverlayUpgrades.push({
             mesh,
             cube,
             pivot,
             uvOrigin,
             boneName: bDef.name,
+            basis,
           });
         }
       }
     }
 
-    boneMap.set(bDef.name, { name: bDef.name, group, restLocalPos, restRotDeg });
+    // Attach standard 4x12x4 Minecraft skin arm cubes onto placeholder FP arm bones without cubes
+    // (such as M870's m870rarm / m870larm, or future Bedrock weapons using empty player arm bones).
+    if (showHands && (!resolvedRightHandBoneName || !resolvedLeftHandBoneName)) {
+      const parentOf = new Map<string, string>();
+      for (const b of geo.bones) {
+        if (b.parent) parentOf.set(b.name, b.parent);
+      }
+      const hasDescendantWithCubes = new Set<string>();
+      for (const b of geo.bones) {
+        if (b.cubes?.length) {
+          let p = b.parent;
+          for (let d = 0; d < 12 && p; d++) {
+            hasDescendantWithCubes.add(p);
+            p = parentOf.get(p);
+          }
+        }
+      }
+      const isUnderTpBody = (boneName: string): boolean => {
+        let cur: string | undefined = boneName;
+        for (let d = 0; d < 12 && cur; d++) {
+          if (cur === 'body' || cur === 'waist') return true;
+          cur = parentOf.get(cur);
+        }
+        return false;
+      };
+      const attachSyntheticSkinArm = (side: 'right' | 'left') => {
+        const isRight = side === 'right';
+        if (isRight && resolvedRightHandBoneName) return;
+        if (!isRight && resolvedLeftHandBoneName) return;
+        const candidates = geo.bones.filter(
+          (b) =>
+            classifySkinHandBoneName(b.name) === side &&
+            !b.cubes?.length &&
+            !hasDescendantWithCubes.has(b.name) &&
+            !isUnderTpBody(b.name),
+        );
+        // Prefer *arm bones (e.g. m870rarm / m870larm) over item-slot *Hand locators (RightHand / LeftHand)
+        const candidate =
+          candidates.find((b) => /arm$/i.test(b.name)) ?? candidates[0];
+        if (!candidate) return;
+        const armNode = boneMap.get(candidate.name);
+        if (!armNode) return;
+        if (isRight) resolvedRightHandBoneName = candidate.name;
+        else resolvedLeftHandBoneName = candidate.name;
+
+        const pivot: Vec3Tuple = rawPivots.get(candidate.name) ?? (isRight ? [-5, 22, 0] : [5, 22, 0]);
+        const baseCube: BedrockCube = {
+          origin: isRight ? [-8, 12, -2] : [4, 12, -2],
+          size: [4, 12, 4],
+          uv: [0, 0],
+        };
+        const basis = solveSkinHandBasisFromMatrix(armNode.group.matrixWorld, baseCube.size, isRight);
+        solvedHandDefs[candidate.name] = { cube: baseCube, pivot, basis };
+
+        const baseUv: [number, number] = isRight ? [40, 16] : [32, 48];
+        const baseGeo = buildSkinHandCubeGeometry(baseCube, pivot, baseUv, basis);
+        geometries.add(baseGeo);
+        const baseMesh = new THREE.Mesh(baseGeo, handMaterial);
+        baseMesh.castShadow = castShadow;
+        baseMesh.receiveShadow = receiveShadow;
+        armNode.group.add(baseMesh);
+
+        const outerCube: BedrockCube = {
+          origin: isRight ? [-8, 12, -2] : [4, 12, -2],
+          size: [4, 12, 4],
+          inflate: 0.25,
+          uv: [0, 0],
+        };
+        const outerUv: [number, number] = isRight ? [40, 32] : [48, 48];
+        const outerGeo = initialHandPixels
+          ? buildSkinHand3DCubeGeometry(outerCube, pivot, outerUv, initialHandPixels, candidate.name, basis)
+          : buildSkinHandCubeGeometry(outerCube, pivot, outerUv, basis);
+        geometries.add(outerGeo);
+        const outerMesh = new THREE.Mesh(outerGeo, handMaterial);
+        outerMesh.castShadow = castShadow;
+        outerMesh.receiveShadow = receiveShadow;
+        armNode.group.add(outerMesh);
+
+        if (!initialHandPixels) {
+          handOverlayUpgrades.push({
+            mesh: outerMesh,
+            cube: outerCube,
+            pivot,
+            uvOrigin: outerUv,
+            boneName: candidate.name,
+            basis,
+          });
+        }
+      };
+      attachSyntheticSkinArm('right');
+      attachSyntheticSkinArm('left');
+    }
   }
 
   let unsubHandSkin: (() => void) | null = null;
@@ -1671,6 +2235,7 @@ export async function loadWeaponRig(
           entry.uvOrigin,
           pixels,
           entry.boneName,
+          entry.basis,
         );
         entry.mesh.geometry = nextGeo;
         geometries.delete(prevGeo);
@@ -1678,27 +2243,64 @@ export async function loadWeaponRig(
         prevGeo.dispose();
       }
       handOverlayUpgrades.length = 0;
+
       unsubHandSkin?.();
       unsubHandSkin = null;
     });
   }
 
-  // Second pass: parent bones cleanly
-  for (const bDef of geo.bones) {
-    const node = boneMap.get(bDef.name);
-    if (!node) continue;
-    if (bDef.parent && boneMap.has(bDef.parent)) {
-      boneMap.get(bDef.parent)!.group.add(node.group);
-    } else {
-      wrapper.add(node.group);
+  // Real rear hinge pivot for M870's bottom loading gate / shell lifter (`panel`).
+  // The original animation JSON leaves `panel` static, and its raw bone pivot sits far outside
+  // the receiver ([-29.1875, 6.588, 14.854]), so wrap its meshes inside a hinge at the plate's
+  // rear edge (raw geom [-8.0, 7.42, 10.50]) so it pushes cleanly UP into the receiver on reload.
+  let m870PanelHinge: THREE.Group | null = null;
+  if (weaponId === 'm870') {
+    const panelNode = boneMap.get('panel');
+    if (panelNode && panelNode.group.children.length > 0) {
+      const pPivot = rawPivots.get('panel') ?? [-29.1875, 6.58817, 14.85388];
+      const hx = -(-8.0 - pPivot[0]);
+      const hy = 7.42 - pPivot[1];
+      const hz = 10.5 - pPivot[2];
+      const hinge = new THREE.Group();
+      hinge.name = 'm870_panel_hinge';
+      hinge.position.set(hx, hy, hz);
+      const panelChildren = [...panelNode.group.children];
+      for (const child of panelChildren) {
+        child.position.set(
+          child.position.x - hx,
+          child.position.y - hy,
+          child.position.z - hz,
+        );
+        hinge.add(child);
+      }
+      panelNode.group.add(hinge);
+      m870PanelHinge = hinge;
+    }
+  }
+
+  let m870PortAnchor: THREE.Object3D | null = null;
+  if (weaponId === 'm870') {
+    const classicNode = boneMap.get('m870_classic');
+    const classicDef = geo.bones.find((b) => b.name === 'm870_classic');
+    if (classicNode && classicDef) {
+      const cp = classicDef.pivot ?? [0, 0, 0];
+      const anchor = new THREE.Object3D();
+      anchor.name = 'm870_ejection_port';
+      anchor.position.set(-(-7.15 - cp[0]), 8.45 - cp[1], 8.2 - cp[2]);
+      classicNode.group.add(anchor);
+      m870PortAnchor = anchor;
     }
   }
 
   const additionalMagBone = boneMap.get('additional_magazine')?.group ?? null;
   if (additionalMagBone) additionalMagBone.visible = false;
 
-  const muzzleBone = boneMap.get('muzzle_flash')?.group ?? boneMap.get('muzzle_pos')?.group ?? null;
-  const shellBone = boneMap.get('shell')?.group ?? null;
+  const muzzleBone =
+    boneMap.get('muzzle_flash')?.group ??
+    boneMap.get('muzzle_pos')?.group ??
+    locatorMap.get('m870muzzle') ??
+    null;
+  const shellBone = m870PortAnchor ?? boneMap.get('shell')?.group ?? null;
   const magBone =
     boneMap.get('mag_standard')?.group ??
     boneMap.get('magazine')?.group ??
@@ -1737,25 +2339,37 @@ export async function loadWeaponRig(
     }
   }
 
-  const extractPalmAnchor = (boneName: string): { bone: THREE.Object3D; local: THREE.Vector3 } | null => {
+  const extractPalmAnchor = (boneName: string | null): { bone: THREE.Object3D; local: THREE.Vector3 } | null => {
+    if (!boneName) return null;
     const node = boneMap.get(boneName);
-    const bDef = geo.bones.find((b) => b.name === boneName);
-    if (!node || !bDef?.cubes?.length) return null;
-    const baseCube = bDef.cubes.find((c) => !c.inflate) ?? bDef.cubes[0];
-    const pivot = bDef.pivot ?? [0, 0, 0];
-    const [ox, oy, oz] = baseCube.origin;
-    const [sx, sy, sz] = baseCube.size;
-    // In Blockbench FPS arm geometry, y1 is the wrist/palm end touching the gun; y0 + 11 centers inside the fist
-    const palmY = Math.min(oy + sy, oy + 11) - pivot[1];
-    const palmX = -((ox + sx * 0.5) - pivot[0]);
-    const palmZ = oz + sz * 0.5 - pivot[2];
-    return { bone: node.group, local: new THREE.Vector3(palmX, palmY, palmZ) };
+    if (!node) return null;
+    const handDef = solvedHandDefs[boneName];
+    if (handDef) {
+      const { cube, pivot, basis } = handDef;
+      const [ox, oy, oz] = cube.origin;
+      const [sx, sy, sz] = cube.size;
+      const cx = -(ox + sx * 0.5 - pivot[0]);
+      const cy = oy + sy * 0.5 - pivot[1];
+      const cz = oz + sz * 0.5 - pivot[2];
+      const halfFist = Math.max(0, dotAbs(basis.axisFist, [sx * 0.5, sy * 0.5, sz * 0.5]) - 1);
+      return {
+        bone: node.group,
+        local: new THREE.Vector3(
+          cx + basis.axisFist[0] * halfFist,
+          cy + basis.axisFist[1] * halfFist,
+          cz + basis.axisFist[2] * halfFist,
+        ),
+      };
+    }
+    return null;
   };
 
-  const rightPalmAnchor = extractPalmAnchor('righthand_pos');
-  const leftPalmAnchor = extractPalmAnchor('lefthand_pos');
-
-  const idleClip = clips.get(`animation.${animPrefix}.idle`) ?? null;
+  const rightPalmAnchor = extractPalmAnchor(
+    resolvedRightHandBoneName ?? (weaponId === 'm870' ? 'm870rarm' : 'righthand_pos'),
+  );
+  const leftPalmAnchor = extractPalmAnchor(
+    resolvedLeftHandBoneName ?? (weaponId === 'm870' ? 'm870larm' : 'lefthand_pos'),
+  );
   const adsClip = clips.get(`animation.${animPrefix}.ads`) ?? null;
 
   let activeClip: CompiledClip | null = null;
@@ -1781,6 +2395,20 @@ export async function loadWeaponRig(
   const _posBuf: Vec3Tuple = [0, 0, 0];
   const _rotBuf: Vec3Tuple = [0, 0, 0];
   const _scaleBuf: Vec3Tuple = [1, 1, 1];
+  const _clrInvC2 = new THREE.Matrix4();
+  const _clrArmToC2 = new THREE.Matrix4();
+  const _clrParentInv = new THREE.Matrix4();
+  const _clrPt = new THREE.Vector3();
+  const _clrOrigin = new THREE.Vector3();
+  const _clrShift = new THREE.Vector3();
+  const m870InspectC2Node = weaponId === 'm870' ? boneMap.get('m870_classic2') : undefined;
+  const m870InspectLarmNode = weaponId === 'm870' ? boneMap.get('m870larm') : undefined;
+  const m870InspectLarmParentNode = weaponId === 'm870' ? boneMap.get('m870larm2') : undefined;
+  const smoothstep01 = (e0: number, e1: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  let smoothM870InspectPush = 0;
 
   let additionalMagForceHidden = false;
 
@@ -1921,10 +2549,92 @@ export async function loadWeaponRig(
         node.group.visible = showAdditionalMag && !isScaleZero;
       } else if (node.name === 'bullet_in_mag' || node.name === 'bullet') {
         node.group.visible = !isScaleZero;
+      } else if (node.name === '12_gauge') {
+        // During shoot.nsight, spawnSpentShell() ejects the single physical falling red shotgun shell,
+        // so hide the viewmodel's animated duplicate flying shell (keep visible during reload).
+        node.group.visible =
+          !isScaleZero &&
+          !(weaponId === 'm870' && activeClip?.name === 'animation.m870.shoot.nsight');
+      } else if (node.name === '12_gauge2') {
+        node.group.visible = !isScaleZero && Math.abs(pz) <= 80;
       } else if (node.name === 'bullet_in_barrel') {
         node.group.visible = activeClip?.name !== `animation.${animPrefix}.emptyinspect` && !isScaleZero;
       }
     });
+
+    // Keep the left arm (including 3D outer sleeve) flush outside the M870 receiver during fp.inspect
+    // using smooth C1 spatial weights + exponential decay so there is zero clipping and zero snap/blink.
+    if (
+      weaponId === 'm870' &&
+      showHands &&
+      activeClip?.name === 'animation.m870.fp.inspect' &&
+      m870InspectC2Node &&
+      m870InspectLarmNode &&
+      m870InspectLarmParentNode
+    ) {
+      let targetPush = 0;
+      if (activeTime > 0.5) {
+        wrapper.updateMatrixWorld(true);
+        const c2W = m870InspectC2Node.group.matrixWorld;
+        _clrInvC2.copy(c2W).invert();
+        _clrArmToC2.multiplyMatrices(_clrInvC2, m870InspectLarmNode.group.matrixWorld);
+
+        const timeMask =
+          smoothstep01(1.5, 2.1, activeTime) *
+          (1 - smoothstep01(activeClip.duration - 0.51, activeClip.duration - 0.08, activeTime));
+        const targetOuterX = 22.02; // 0.11u hair clearance past receiver outer face (21.91)
+        for (let ix = 0; ix < 2; ix++) {
+          const ax = ix === 0 ? -3.25 : 1.25;
+          for (let iy = 0; iy < 3; iy++) {
+            const ay = iy === 0 ? -10.25 : iy === 1 ? -3.5 : 2.25;
+            for (let iz = 0; iz < 2; iz++) {
+              const az = iz === 0 ? -2.25 : 2.25;
+              _clrPt.set(ax, ay, az).applyMatrix4(_clrArmToC2);
+              if (_clrPt.x >= targetOuterX) continue;
+              const zWeight =
+                smoothstep01(-12.5, -9.0, _clrPt.z) * (1 - smoothstep01(4.5, 7.0, _clrPt.z));
+              const yWeight =
+                smoothstep01(-3.8, -1.6, _clrPt.y) * (1 - smoothstep01(4.5, 6.2, _clrPt.y));
+              const cand = Math.min(3.5, targetOuterX - _clrPt.x) * zWeight * yWeight * timeMask;
+              if (cand > targetPush) targetPush = cand;
+            }
+          }
+        }
+
+        const decayAlpha = 1 - Math.exp(-14 * lastUpdateDt);
+        smoothM870InspectPush =
+          targetPush > smoothM870InspectPush
+            ? targetPush
+            : smoothM870InspectPush + (targetPush - smoothM870InspectPush) * decayAlpha;
+
+        if (smoothM870InspectPush > 0.001) {
+          _clrOrigin.set(0, 0, 0).applyMatrix4(c2W);
+          _clrShift.set(smoothM870InspectPush, 0, 0).applyMatrix4(c2W).sub(_clrOrigin);
+          _clrParentInv.copy(m870InspectLarmParentNode.group.matrixWorld).invert();
+          _clrOrigin.set(0, 0, 0).applyMatrix4(_clrParentInv);
+          _clrShift.applyMatrix4(_clrParentInv).sub(_clrOrigin);
+          m870InspectLarmNode.group.position.add(_clrShift);
+        }
+      } else {
+        smoothM870InspectPush = 0;
+      }
+    } else {
+      smoothM870InspectPush = 0;
+    }
+
+    // Spring-loaded M870 shell lifter / loading gate (`panel`): pushes UP (+19° into receiver)
+    // as the shell presses against it during fp.reload, holds open while the shell slides into
+    // the magazine tube, and snaps back shut once the rim clears the port.
+    if (m870PanelHinge) {
+      if (activeClip?.name === 'animation.m870.fp.reload') {
+        const openW = smoothstep01(0.13, 0.2, activeTime);
+        const closeW = 1 - smoothstep01(0.32, 0.4, activeTime);
+        m870PanelHinge.rotation.x = 19 * DEG2RAD * openW * closeW;
+      } else {
+        m870PanelHinge.rotation.x = 0;
+      }
+    }
+
   };
 
   // Apply initial idle pose immediately so first rendered frame is ready
@@ -1978,10 +2688,12 @@ export async function loadWeaponRig(
           nextCueIdx = 0;
           emitCuesUpTo(activeClip, activeTime);
         } else {
-          // One-shot clip completed — return cleanly to idle
+          // One-shot clip completed — notify listener before applying idle pose so chained reloads don't snap
+          const finishedName = activeClip.name;
           activeClip = null;
           activeTime = 0;
           nextCueIdx = 0;
+          onActionFinished?.(finishedName);
         }
       }
     }

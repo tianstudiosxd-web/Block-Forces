@@ -1,4 +1,4 @@
-export type PrimaryWeaponId = 'ak47' | 'awp';
+export type PrimaryWeaponId = 'ak47' | 'awp' | 'm870';
 export type TacticalKitId = 'oak_planks' | 'cobblestone' | 'obsidian' | 'tnt_charge';
 
 export type ArmorVestId = 'none' | 'ala_spc' | 'emr_6b45' | 'lbt_6094';

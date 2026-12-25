@@ -938,14 +938,22 @@ async function loadGearAsset(
       for (const bone of geoDef.bones) {
         if (!bone.cubes || bone.cubes.length === 0) continue;
         const anchor = resolveAttachBone(bone.name, slot, boneMap);
-        const boneWorldMat = computeBoneMatrixRelativeToAnchor(
+        let boneWorldMat = computeBoneMatrixRelativeToAnchor(
           bone.name,
           anchor,
           boneMap,
           matrixCache,
         );
+        // Keep LBT-6094 tall rear radio antenna clear of the rotating head corner diagonal
+        const isRearAntenna = slot === 'armor' && bone.name.toLowerCase() === 'antena';
+        if (isRearAntenna) {
+          boneWorldMat = boneWorldMat.clone().premultiply(
+            new THREE.Matrix4().makeTranslation(-0.55, 0, 0.55),
+          );
+        }
         const bonePivot: Vec3Tuple = bone.pivot ?? [0, 0, 0];
         const bucket = getBucket(buckets, anchor);
+        const startVertIdx = bucket.positions.length;
 
         for (const cube of bone.cubes) {
           appendBedrockCubeToBucket(
@@ -959,6 +967,33 @@ async function loadGearAsset(
             bucket,
             Boolean(bone.mirror),
           );
+        }
+
+        // Prevent vest shoulder straps & high collars from penetrating upward into the solid head (y > 0)
+        // across its entire rotation sweep (diagonal radius = sqrt(4^2+4^2) = 5.66px), using a strictly
+        // monotonic compression below y = -0.02 so stacked strap layers keep ordering with zero Z-fighting.
+        if (slot === 'armor' && anchor === 'body' && !isRearAntenna) {
+          const pos = bucket.positions;
+          const headSweepSq = 5.75 * 5.75;
+          for (let i = startVertIdx; i < pos.length; i += 3) {
+            const vx = pos[i];
+            const vy = pos[i + 1];
+            const vz = pos[i + 2];
+            if (vy > -0.06 && vx * vx + vz * vz < headSweepSq) {
+              pos[i + 1] = -0.06 + (vy + 0.06) * 0.01;
+            }
+          }
+        }
+      }
+
+      // Give helmets clean outward clearance around the 8x8x8 head box ([-4..4, 0..8, -4..4])
+      // to eliminate coplanar Z-fighting and chin-strap clipping with zero visible distortion.
+      if (slot === 'helmet' && buckets.head) {
+        const pos = buckets.head.positions;
+        for (let i = 0; i < pos.length; i += 3) {
+          pos[i] *= 1.045;
+          pos[i + 1] *= 1.02;
+          pos[i + 2] *= 1.045;
         }
       }
 

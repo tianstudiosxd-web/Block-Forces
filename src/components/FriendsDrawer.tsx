@@ -449,7 +449,7 @@ export function FriendsDrawer({
                               </div>
                               <div className="font-mc-ten text-[10px] text-[#9ea4ab] tabular-nums">
                                 ID {m.idNumber} · LV.{m.level} ·{' '}
-                                {m.primaryWeapon === 'awp' ? 'AWP' : 'AK-47'}
+                                {m.primaryWeapon === 'awp' ? 'AWP' : m.primaryWeapon === 'm870' ? 'M870' : 'AK-47'}
                               </div>
                             </div>
                           </div>
