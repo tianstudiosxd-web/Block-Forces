@@ -143,11 +143,14 @@ function buildBoxUvCubeGeometry(
   const uvs: number[] = [];
 
   const uvRect = (px: number, py: number, pw: number, ph: number): [number, number, number, number] => {
-    const u0 = px / texW;
-    const u1 = (px + pw) / texW;
+    // Tiny inset (strictly < 5% of a 128px texel) keeps NearestFilter off adjacent transparent/black borders
+    const epsU = 0.04 / 128;
+    const epsV = 0.04 / 128;
+    const u0 = px / texW + epsU;
+    const u1 = (px + pw) / texW - epsU;
     // Three.js flipY=true: v=0 is bottom of PNG; Bedrock skin UV starts at top-left
-    const vTop = 1 - py / texH;
-    const vBot = 1 - (py + ph) / texH;
+    const vTop = 1 - py / texH - epsV;
+    const vBot = 1 - (py + ph) / texH + epsV;
     return [u0, vBot, u1, vTop];
   };
 
@@ -254,7 +257,7 @@ function buildBoxUvCubeGeometry(
       [u0, vTop],
     );
   }
-  // Bottom (-Y)
+  // Bottom (-Y): vTop is back (+Z), vBot is front (-Z chin/toe)
   {
     const [u0, vBot, u1, vTop] = uvRect(u + sz + sx, v, sx, sz);
     pushQuad(
@@ -263,10 +266,10 @@ function buildBoxUvCubeGeometry(
       [x0, y0, z0],
       [x1, y0, z0],
       [0, -1, 0],
-      [u0, vBot],
-      [u1, vBot],
-      [u1, vTop],
       [u0, vTop],
+      [u1, vTop],
+      [u1, vBot],
+      [u0, vBot],
     );
   }
 
@@ -276,6 +279,527 @@ function buildBoxUvCubeGeometry(
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.computeBoundingSphere();
   return geo;
+}
+
+export interface ExtrudedLayerFaceSpec {
+  /** Base inner-surface corner at (iu=0, iv=0), matching UV top-left (px, py) */
+  origin: Vec3Tuple;
+  /** Unit vector along increasing UV U */
+  axisU: Vec3Tuple;
+  /** Unit vector along increasing UV V (top-to-bottom on PNG) */
+  axisV: Vec3Tuple;
+  /** Outward face normal (must equal axisV x axisU) */
+  normal: Vec3Tuple;
+  /** Face width in Bedrock units along axisU */
+  spanU: number;
+  /** Face height in Bedrock units along axisV */
+  spanV: number;
+  /** Top-left UV pixel coordinates & size in 64x64 space */
+  uv: [number, number, number, number];
+  /** Extrusion depth outward from base inner surface */
+  dOuter: number;
+}
+
+export interface SkinPixelData {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+  cacheKey: string | null;
+}
+
+interface CachedLayerArrays {
+  positions: Float32Array;
+  normals: Float32Array;
+  uvs: Float32Array;
+}
+
+const skinPixelDataCache = new Map<string, SkinPixelData>();
+const layerArraysCache = new Map<string, CachedLayerArrays>();
+let scratchPixelCanvas: HTMLCanvasElement | null = null;
+let scratchPixelCtx: CanvasRenderingContext2D | null = null;
+
+function readImagePixels(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+): Uint8ClampedArray | null {
+  if (typeof document === 'undefined' || width <= 0 || height <= 0) return null;
+  if (!scratchPixelCanvas) {
+    scratchPixelCanvas = document.createElement('canvas');
+    scratchPixelCtx = scratchPixelCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (!scratchPixelCanvas || !scratchPixelCtx) return null;
+  if (scratchPixelCanvas.width !== width || scratchPixelCanvas.height !== height) {
+    scratchPixelCanvas.width = width;
+    scratchPixelCanvas.height = height;
+  }
+  scratchPixelCtx.imageSmoothingEnabled = false;
+  scratchPixelCtx.clearRect(0, 0, width, height);
+  scratchPixelCtx.drawImage(source, 0, 0, width, height);
+  return scratchPixelCtx.getImageData(0, 0, width, height).data;
+}
+
+export function extractSkinPixelData(texture: THREE.Texture | null | undefined): SkinPixelData | null {
+  if (!texture) return null;
+
+  const skinUrl = typeof texture.userData?.skinUrl === 'string' ? texture.userData.skinUrl : null;
+  if (skinUrl) {
+    const cached = skinPixelDataCache.get(skinUrl);
+    if (cached) return cached;
+    const img = loadedSkinImages.get(skinUrl);
+    if (!img) return null;
+    const w = img.naturalWidth || img.width || 128;
+    const h = img.naturalHeight || img.height || 128;
+    const data = readImagePixels(img, w, h);
+    if (!data) return null;
+    const entry: SkinPixelData = { width: w, height: h, data, cacheKey: skinUrl };
+    skinPixelDataCache.set(skinUrl, entry);
+    return entry;
+  }
+
+  const image = texture.image as
+    | HTMLCanvasElement
+    | HTMLImageElement
+    | { width?: number; height?: number }
+    | undefined;
+  if (!image) return null;
+
+  if (typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement) {
+    const w = image.width;
+    const h = image.height;
+    if (w <= 0 || h <= 0) return null;
+    const ctx = image.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    const data = ctx.getImageData(0, 0, w, h).data;
+    const cacheKey = typeof texture.userData?.skinCacheKey === 'string' ? texture.userData.skinCacheKey : null;
+    return { width: w, height: h, data, cacheKey };
+  }
+
+  if (
+    typeof HTMLImageElement !== 'undefined' &&
+    image instanceof HTMLImageElement &&
+    image.complete &&
+    image.naturalWidth > 0
+  ) {
+    const w = image.naturalWidth;
+    const h = image.naturalHeight;
+    const data = readImagePixels(image, w, h);
+    if (!data) return null;
+    const cacheKey = image.src || null;
+    return { width: w, height: h, data, cacheKey };
+  }
+
+  return null;
+}
+
+/**
+ * Extrudes an outer skin layer into genuine 3D voxel geometry (Minecraft 3D Skin Layers style),
+ * using greedy-merged outer caps and pixel-center-sampled solid side walls from the real PNG.
+ */
+export function buildExtrudedLayerFromFaces(
+  faces: readonly ExtrudedLayerFaceSpec[],
+  pixels: SkinPixelData,
+  texW: number,
+  texH: number,
+  cacheKey?: string,
+): THREE.BufferGeometry {
+  if (cacheKey) {
+    const hit = layerArraysCache.get(cacheKey);
+    if (hit) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(hit.positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(hit.normals, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(hit.uvs, 2));
+      geo.computeBoundingSphere();
+      return geo;
+    }
+  }
+
+  const { width: imgW, height: imgH, data } = pixels;
+  const scaleX = imgW / texW;
+  const scaleY = imgH / texH;
+  const dInner = -0.02;
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+
+  const pushQuad = (
+    p0: Vec3Tuple,
+    p1: Vec3Tuple,
+    p2: Vec3Tuple,
+    p3: Vec3Tuple,
+    n: Vec3Tuple,
+    t0: [number, number],
+    t1: [number, number],
+    t2: [number, number],
+    t3: [number, number],
+  ) => {
+    const verts: Vec3Tuple[] = [p0, p1, p2, p0, p2, p3];
+    const tcs: [number, number][] = [t0, t1, t2, t0, t2, t3];
+    for (let i = 0; i < 6; i++) {
+      positions.push(verts[i][0], verts[i][1], verts[i][2]);
+      normals.push(n[0], n[1], n[2]);
+      uvs.push(tcs[i][0], tcs[i][1]);
+    }
+  };
+
+  for (const face of faces) {
+    const [pu, pv, pw, ph] = face.uv;
+    const fx = Math.round(pu * scaleX);
+    const fy = Math.round(pv * scaleY);
+    const fw = Math.max(1, Math.round(pw * scaleX));
+    const fh = Math.max(1, Math.round(ph * scaleY));
+
+    const opaque = new Uint8Array(fw * fh);
+    const rgba = new Uint32Array(fw * fh);
+    let anyOpaque = false;
+
+    for (let iy = 0; iy < fh; iy++) {
+      const ty = Math.min(imgH - 1, Math.max(0, fy + iy));
+      for (let ix = 0; ix < fw; ix++) {
+        const tx = Math.min(imgW - 1, Math.max(0, fx + ix));
+        const idx = (ty * imgW + tx) * 4;
+        const a = data[idx + 3];
+        const cell = iy * fw + ix;
+        if (a >= 128) {
+          opaque[cell] = 1;
+          rgba[cell] =
+            (data[idx] << 24) | (data[idx + 1] << 16) | (data[idx + 2] << 8) | a;
+          anyOpaque = true;
+        }
+      }
+    }
+
+    if (!anyOpaque) continue;
+
+    const pt = (iu: number, iv: number, d: number): Vec3Tuple => {
+      const su = (iu / fw) * face.spanU;
+      const sv = (iv / fh) * face.spanV;
+      return [
+        face.origin[0] + face.axisU[0] * su + face.axisV[0] * sv + face.normal[0] * d,
+        face.origin[1] + face.axisU[1] * su + face.axisV[1] * sv + face.normal[1] * d,
+        face.origin[2] + face.axisU[2] * su + face.axisV[2] * sv + face.normal[2] * d,
+      ];
+    };
+
+    const { dOuter } = face;
+
+    // 1. Greedy-merged outer cap quads at d = dOuter
+    const visited = new Uint8Array(fw * fh);
+    for (let iy = 0; iy < fh; iy++) {
+      for (let ix = 0; ix < fw; ix++) {
+        const cell = iy * fw + ix;
+        if (!opaque[cell] || visited[cell]) continue;
+
+        let rw = 1;
+        while (ix + rw < fw && opaque[iy * fw + ix + rw] && !visited[iy * fw + ix + rw]) {
+          rw++;
+        }
+
+        let rh = 1;
+        outerHeight: while (iy + rh < fh) {
+          for (let dx = 0; dx < rw; dx++) {
+            const c = (iy + rh) * fw + ix + dx;
+            if (!opaque[c] || visited[c]) break outerHeight;
+          }
+          rh++;
+        }
+
+        for (let dy = 0; dy < rh; dy++) {
+          for (let dx = 0; dx < rw; dx++) {
+            visited[(iy + dy) * fw + ix + dx] = 1;
+          }
+        }
+
+        const epsU = 0.06 / imgW;
+        const epsV = 0.06 / imgH;
+        const u0 = (fx + ix) / imgW + epsU;
+        const u1 = (fx + ix + rw) / imgW - epsU;
+        const vTop = 1 - (fy + iy) / imgH - epsV;
+        const vBot = 1 - (fy + iy + rh) / imgH + epsV;
+
+        pushQuad(
+          pt(ix, iy, dOuter),
+          pt(ix, iy + rh, dOuter),
+          pt(ix + rw, iy + rh, dOuter),
+          pt(ix + rw, iy, dOuter),
+          face.normal,
+          [u0, vTop],
+          [u0, vBot],
+          [u1, vBot],
+          [u1, vTop],
+        );
+      }
+    }
+
+    // 2. Greedy-merged pixel-accurate side walls (dInner -> dOuter)
+    const pixelCenterUV = (ix: number, iy: number): [number, number] => [
+      (fx + ix + 0.5) / imgW,
+      1 - (fy + iy + 0.5) / imgH,
+    ];
+
+    const nLeft: Vec3Tuple = [-face.axisU[0], -face.axisU[1], -face.axisU[2]];
+    const nRight: Vec3Tuple = [face.axisU[0], face.axisU[1], face.axisU[2]];
+    const nTop: Vec3Tuple = [-face.axisV[0], -face.axisV[1], -face.axisV[2]];
+    const nBottom: Vec3Tuple = [face.axisV[0], face.axisV[1], face.axisV[2]];
+
+    // Left (-axisU) & Right (+axisU) vertical walls merged along Y
+    for (let ix = 0; ix < fw; ix++) {
+      let iy = 0;
+      while (iy < fh) {
+        const cell = iy * fw + ix;
+        const exposed = opaque[cell] && (ix === 0 || !opaque[iy * fw + ix - 1]);
+        if (!exposed) {
+          iy++;
+          continue;
+        }
+        const col = rgba[cell];
+        let run = 1;
+        while (
+          iy + run < fh &&
+          opaque[(iy + run) * fw + ix] &&
+          (ix === 0 || !opaque[(iy + run) * fw + ix - 1]) &&
+          rgba[(iy + run) * fw + ix] === col
+        ) {
+          run++;
+        }
+        const uvC = pixelCenterUV(ix, iy);
+        pushQuad(
+          pt(ix, iy, dOuter),
+          pt(ix, iy, dInner),
+          pt(ix, iy + run, dInner),
+          pt(ix, iy + run, dOuter),
+          nLeft,
+          uvC,
+          uvC,
+          uvC,
+          uvC,
+        );
+        iy += run;
+      }
+
+      iy = 0;
+      while (iy < fh) {
+        const cell = iy * fw + ix;
+        const exposed = opaque[cell] && (ix === fw - 1 || !opaque[iy * fw + ix + 1]);
+        if (!exposed) {
+          iy++;
+          continue;
+        }
+        const col = rgba[cell];
+        let run = 1;
+        while (
+          iy + run < fh &&
+          opaque[(iy + run) * fw + ix] &&
+          (ix === fw - 1 || !opaque[(iy + run) * fw + ix + 1]) &&
+          rgba[(iy + run) * fw + ix] === col
+        ) {
+          run++;
+        }
+        const uvC = pixelCenterUV(ix, iy);
+        pushQuad(
+          pt(ix + 1, iy, dInner),
+          pt(ix + 1, iy, dOuter),
+          pt(ix + 1, iy + run, dOuter),
+          pt(ix + 1, iy + run, dInner),
+          nRight,
+          uvC,
+          uvC,
+          uvC,
+          uvC,
+        );
+        iy += run;
+      }
+    }
+
+    // Top (-axisV) & Bottom (+axisV) horizontal walls merged along X
+    for (let iy = 0; iy < fh; iy++) {
+      let ix = 0;
+      while (ix < fw) {
+        const cell = iy * fw + ix;
+        const exposed = opaque[cell] && (iy === 0 || !opaque[(iy - 1) * fw + ix]);
+        if (!exposed) {
+          ix++;
+          continue;
+        }
+        const col = rgba[cell];
+        let run = 1;
+        while (
+          ix + run < fw &&
+          opaque[iy * fw + ix + run] &&
+          (iy === 0 || !opaque[(iy - 1) * fw + ix + run]) &&
+          rgba[iy * fw + ix + run] === col
+        ) {
+          run++;
+        }
+        const uvC = pixelCenterUV(ix, iy);
+        pushQuad(
+          pt(ix, iy, dOuter),
+          pt(ix + run, iy, dOuter),
+          pt(ix + run, iy, dInner),
+          pt(ix, iy, dInner),
+          nTop,
+          uvC,
+          uvC,
+          uvC,
+          uvC,
+        );
+        ix += run;
+      }
+
+      ix = 0;
+      while (ix < fw) {
+        const cell = iy * fw + ix;
+        const exposed = opaque[cell] && (iy === fh - 1 || !opaque[(iy + 1) * fw + ix]);
+        if (!exposed) {
+          ix++;
+          continue;
+        }
+        const col = rgba[cell];
+        let run = 1;
+        while (
+          ix + run < fw &&
+          opaque[iy * fw + ix + run] &&
+          (iy === fh - 1 || !opaque[(iy + 1) * fw + ix + run]) &&
+          rgba[iy * fw + ix + run] === col
+        ) {
+          run++;
+        }
+        const uvC = pixelCenterUV(ix, iy);
+        pushQuad(
+          pt(ix, iy + 1, dInner),
+          pt(ix + run, iy + 1, dInner),
+          pt(ix + run, iy + 1, dOuter),
+          pt(ix, iy + 1, dOuter),
+          nBottom,
+          uvC,
+          uvC,
+          uvC,
+          uvC,
+        );
+        ix += run;
+      }
+    }
+  }
+
+  const posArr = new Float32Array(positions);
+  const normArr = new Float32Array(normals);
+  const uvArr = new Float32Array(uvs);
+
+  if (cacheKey) {
+    layerArraysCache.set(cacheKey, {
+      positions: posArr,
+      normals: normArr,
+      uvs: uvArr,
+    });
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function build3DHumanoidLayerGeometry(
+  cube: HumanoidCubeDef,
+  bonePivot: Vec3Tuple,
+  texW: number,
+  texH: number,
+  pixels: SkinPixelData,
+  boneName: string,
+): THREE.BufferGeometry {
+  const [ox, oy, oz] = cube.origin;
+  const [sx, sy, sz] = cube.size;
+  const inf = cube.inflate ?? 0.25;
+  const [u, v] = cube.uv;
+
+  const bx0 = -(ox + sx - bonePivot[0]);
+  const bx1 = -(ox - bonePivot[0]);
+  const by0 = oy - bonePivot[1];
+  const by1 = oy + sy - bonePivot[1];
+  const bz0 = oz - bonePivot[2];
+  const bz1 = oz + sz - bonePivot[2];
+
+  const infZ = inf;
+  const infX = Math.max(0.05, inf - 0.002);
+  const infY = Math.max(0.05, inf - 0.004);
+
+  const faces: ExtrudedLayerFaceSpec[] = [
+    // Front (-Z)
+    {
+      origin: [bx1 + infZ, by1 + infZ, bz0],
+      axisU: [-1, 0, 0],
+      axisV: [0, -1, 0],
+      normal: [0, 0, -1],
+      spanU: sx + 2 * infZ,
+      spanV: sy + 2 * infZ,
+      uv: [u + sz, v + sz, sx, sy],
+      dOuter: infZ,
+    },
+    // Back (+Z)
+    {
+      origin: [bx0 - infZ, by1 + infZ, bz1],
+      axisU: [1, 0, 0],
+      axisV: [0, -1, 0],
+      normal: [0, 0, 1],
+      spanU: sx + 2 * infZ,
+      spanV: sy + 2 * infZ,
+      uv: [u + 2 * sz + sx, v + sz, sx, sy],
+      dOuter: infZ,
+    },
+    // Right (+X)
+    {
+      origin: [bx1, by1 + infX, bz1 + infX],
+      axisU: [0, 0, -1],
+      axisV: [0, -1, 0],
+      normal: [1, 0, 0],
+      spanU: sz + 2 * infX,
+      spanV: sy + 2 * infX,
+      uv: [u, v + sz, sz, sy],
+      dOuter: infX,
+    },
+    // Left (-X)
+    {
+      origin: [bx0, by1 + infX, bz0 - infX],
+      axisU: [0, 0, 1],
+      axisV: [0, -1, 0],
+      normal: [-1, 0, 0],
+      spanU: sz + 2 * infX,
+      spanV: sy + 2 * infX,
+      uv: [u + sz + sx, v + sz, sz, sy],
+      dOuter: infX,
+    },
+    // Top (+Y)
+    {
+      origin: [bx1 + infY, by1, bz1 + infY],
+      axisU: [-1, 0, 0],
+      axisV: [0, 0, -1],
+      normal: [0, 1, 0],
+      spanU: sx + 2 * infY,
+      spanV: sz + 2 * infY,
+      uv: [u + sz, v, sx, sz],
+      dOuter: infY,
+    },
+    // Bottom (-Y): vTop is back (+Z), vBot is front (-Z)
+    {
+      origin: [bx1 + infY, by0, bz1 + infY],
+      axisU: [-1, 0, 0],
+      axisV: [0, 0, -1],
+      normal: [0, -1, 0],
+      spanU: sx + 2 * infY,
+      spanV: sz + 2 * infY,
+      uv: [u + sz + sx, v, sx, sz],
+      dOuter: infY,
+    },
+  ];
+
+  const key = pixels.cacheKey
+    ? `humanoid|${pixels.cacheKey}|${boneName}|${u},${v}|${inf}`
+    : undefined;
+  return buildExtrudedLayerFromFaces(faces, pixels, texW, texH, key);
 }
 
 function shadeHex(hex: string, factor: number): string {
@@ -429,12 +953,15 @@ export function createPlayerSkinTexture(skin: SkinSpec): THREE.CanvasTexture {
     const h = cached.naturalHeight || 128;
     const [canvas, ctx] = makeSkinCanvas(w, h);
     ctx.drawImage(cached, 0, 0, w, h);
-    return finalizeSkinTexture(canvas);
+    const tex = finalizeSkinTexture(canvas);
+    tex.userData.skinUrl = skin.textureUrl;
+    return tex;
   }
 
   // Initial 128x128 canvas while the local skin PNG decodes asynchronously
   const [canvas, ctx] = makeSkinCanvas(128, 128);
   const tex = finalizeSkinTexture(canvas);
+  tex.userData.skinUrl = skin.textureUrl;
 
   void ensureSkinImageLoaded(skin).then((img) => {
     if (!img) return;
@@ -448,6 +975,7 @@ export function createPlayerSkinTexture(skin: SkinSpec): THREE.CanvasTexture {
     ctx.clearRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
     tex.needsUpdate = true;
+    notifySkinListeners();
   });
 
   return tex;
@@ -580,14 +1108,22 @@ export function createMinecraftHumanoid(
     metalness: 0.06,
   });
 
-  const geometries: THREE.BufferGeometry[] = [];
+  const geometries = new Set<THREE.BufferGeometry>();
   const bodyMeshes: THREE.Mesh[] = [];
+  const overlayUpgrades: Array<{
+    mesh: THREE.Mesh;
+    cube: HumanoidCubeDef;
+    pivot: Vec3Tuple;
+    boneName: string;
+  }> = [];
   const boneGroups = new Map<string, THREE.Group>();
   const rawPivots = new Map<string, Vec3Tuple>();
 
   for (const b of geo.bones) {
     rawPivots.set(b.name, b.pivot);
   }
+
+  const initialPixels = extractSkinPixelData(skinTexture);
 
   for (const b of geo.bones) {
     const group = new THREE.Group();
@@ -601,17 +1137,51 @@ export function createMinecraftHumanoid(
 
     if (b.cubes) {
       for (const cube of b.cubes) {
-        const g = buildBoxUvCubeGeometry(cube, b.pivot, texW, texH);
-        geometries.push(g);
+        const isOverlay = (cube.inflate ?? 0) > 0;
+        const g =
+          isOverlay && initialPixels
+            ? build3DHumanoidLayerGeometry(cube, b.pivot, texW, texH, initialPixels, b.name)
+            : buildBoxUvCubeGeometry(cube, b.pivot, texW, texH);
+        geometries.add(g);
         const mesh = new THREE.Mesh(g, material);
-        mesh.castShadow = castShadow;
+        // Inner core already casts crisp shadow; skipping castShadow on thin extruded overlays prevents self-shadow acne dots
+        mesh.castShadow = isOverlay ? false : castShadow;
         mesh.receiveShadow = receiveShadow;
         group.add(mesh);
         bodyMeshes.push(mesh);
+        if (isOverlay && !initialPixels) {
+          overlayUpgrades.push({ mesh, cube, pivot: b.pivot, boneName: b.name });
+        }
       }
     }
 
     boneGroups.set(b.name, group);
+  }
+
+  let unsubSkin: (() => void) | null = null;
+  if (overlayUpgrades.length > 0) {
+    unsubSkin = subscribeSkinTextureUpdates(() => {
+      const pixels = extractSkinPixelData(skinTexture);
+      if (!pixels) return;
+      for (const entry of overlayUpgrades) {
+        const prevGeo = entry.mesh.geometry;
+        const nextGeo = build3DHumanoidLayerGeometry(
+          entry.cube,
+          entry.pivot,
+          texW,
+          texH,
+          pixels,
+          entry.boneName,
+        );
+        entry.mesh.geometry = nextGeo;
+        geometries.delete(prevGeo);
+        geometries.add(nextGeo);
+        prevGeo.dispose();
+      }
+      overlayUpgrades.length = 0;
+      unsubSkin?.();
+      unsubSkin = null;
+    });
   }
 
   for (const b of geo.bones) {
@@ -636,7 +1206,10 @@ export function createMinecraftHumanoid(
     leftLeg: boneGroups.get('leftLeg')!,
     bodyMeshes,
     dispose: () => {
+      unsubSkin?.();
+      unsubSkin = null;
       geometries.forEach((g) => g.dispose());
+      geometries.clear();
       material.dispose();
     },
   };

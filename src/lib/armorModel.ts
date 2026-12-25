@@ -781,14 +781,22 @@ async function loadGearAsset(
   const task = (async (): Promise<CachedGearAsset | null> => {
     try {
       const [geoRes, texture] = await Promise.all([
-        fetch(spec.geoUrl!).then((r) => {
+        fetch(spec.geoUrl!).then(async (r) => {
           if (!r.ok) throw new Error(`Failed to fetch gear geo: ${spec.geoUrl}`);
-          return r.json() as Promise<BedrockGeoFile>;
+          const ct = r.headers.get('content-type') || '';
+          if (ct.includes('text/html')) {
+            throw new Error(`Gear asset missing (HTML fallback): ${spec.geoUrl}`);
+          }
+          const text = await r.text();
+          if (!text.trim().startsWith('{')) {
+            throw new Error(`Invalid gear JSON: ${spec.geoUrl}`);
+          }
+          return JSON.parse(text) as BedrockGeoFile;
         }),
         loadCrispBedrockTexture(spec.texUrl!),
       ]);
 
-      const geoDef = geoRes['minecraft:geometry']?.[0];
+      const geoDef = geoRes?.['minecraft:geometry']?.[0];
       if (!geoDef) return null;
 
       const texW = geoDef.description.texture_width || 64;
@@ -942,10 +950,15 @@ export interface ArmorAttachHandle {
 export function attachArmorToHumanoid(
   humanoid: MinecraftHumanoidRig,
   gear: Partial<EquippedArmorGear>,
-  options: { castShadow?: boolean; receiveShadow?: boolean } = {},
+  options: {
+    castShadow?: boolean;
+    receiveShadow?: boolean;
+    onMounted?: (slot: 'armor' | 'helmet', id: string) => void;
+  } = {},
 ): ArmorAttachHandle {
-  const { castShadow = true, receiveShadow = true } = options;
+  const { castShadow = true, receiveShadow = true, onMounted } = options;
   let disposed = false;
+  let hidHat = false;
   const mounted: Array<{ parent: THREE.Object3D; mesh: THREE.Mesh }> = [];
 
   const mountAsset = (asset: CachedGearAsset | null) => {
@@ -957,6 +970,7 @@ export function attachArmorToHumanoid(
       leftArm: humanoid.leftArm,
     };
 
+    let mountedCount = 0;
     (Object.keys(asset.geometries) as AttachBoneKey[]).forEach((boneKey) => {
       const geo = asset.geometries[boneKey];
       if (!geo) return;
@@ -968,7 +982,16 @@ export function attachArmorToHumanoid(
       // Zero offset: vertices are already built directly in parent bone's exact pivot coordinates
       parent.add(mesh);
       mounted.push({ parent, mesh });
+      mountedCount++;
     });
+
+    if (mountedCount > 0) {
+      if (asset.slot === 'helmet') {
+        humanoid.hat.visible = false;
+        hidHat = true;
+      }
+      onMounted?.(asset.slot, asset.id);
+    }
   };
 
   const mountSlot = (slot: 'armor' | 'helmet', id: string | undefined) => {
@@ -987,6 +1010,10 @@ export function attachArmorToHumanoid(
   return {
     dispose: () => {
       disposed = true;
+      if (hidHat) {
+        humanoid.hat.visible = true;
+        hidHat = false;
+      }
       for (const item of mounted) {
         item.parent.remove(item.mesh);
       }

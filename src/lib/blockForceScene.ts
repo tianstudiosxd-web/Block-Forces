@@ -513,31 +513,32 @@ export function createOperatorCharacter(
   });
   root.add(humanoid.root);
 
-  const hasRealHelmet = Boolean(gear.helmet && gear.helmet !== 'none');
-  const hasRealArmor = Boolean(gear.armor && gear.armor !== 'none');
-  const armorBackOffsetZ = hasRealArmor ? (getArmorVestSpec(gear.armor!).backWeaponOffsetZ ?? 0) : 0;
-
-  // Hide outer hair bangs layer when wearing a real Bedrock tactical helmet so nothing clips through
-  humanoid.hat.visible = !hasRealHelmet;
-
-  // Attach exact Bedrock armor vest (plus arm shoulder pads) and tactical helmet with zero offset
-  const armorHandle = attachArmorToHumanoid(humanoid, gear, {
-    castShadow: true,
-    receiveShadow: true,
-  });
-
-  // Mount selected primary weapon diagonally slung across the player's back (resting flush on vest back plate)
+  // Mount selected primary weapon diagonally slung across the player's back (resting flush on vest back plate when mounted)
   const isAwp = weaponId === 'awp';
   const WEAPON_SCALE_MULTIPLIER = isAwp ? 5.8 : 6.8;
   const weaponMount = new THREE.Group();
   weaponMount.rotation.order = 'ZYX';
   const baseMountPos = isAwp
-    ? new THREE.Vector3(0.95, -5.70, 3.22 + armorBackOffsetZ)
-    : new THREE.Vector3(1.35, -5.85, 3.08 + armorBackOffsetZ);
+    ? new THREE.Vector3(0.95, -5.70, 3.22)
+    : new THREE.Vector3(1.35, -5.85, 3.08);
   const baseMountRot = new THREE.Vector3(0, -Math.PI / 2, isAwp ? 0.88 : 0.82);
   weaponMount.position.copy(baseMountPos);
   weaponMount.rotation.set(baseMountRot.x, baseMountRot.y, baseMountRot.z);
   humanoid.body.add(weaponMount);
+
+  // Attach exact Bedrock armor vest (plus arm shoulder pads) and tactical helmet with zero offset;
+  // only hide hat layer or push back-slung weapon out once real assets finish mounting.
+  const armorHandle = attachArmorToHumanoid(humanoid, gear, {
+    castShadow: true,
+    receiveShadow: true,
+    onMounted: (slot, id) => {
+      if (slot === 'armor') {
+        const vestOffset = getArmorVestSpec(id as EquippedArmorGear['armor']).backWeaponOffsetZ ?? 0;
+        baseMountPos.z = (isAwp ? 3.22 : 3.08) + vestOffset;
+        weaponMount.position.z = baseMountPos.z;
+      }
+    },
+  });
 
   let disposed = false;
   let loadedWeapon: Ak47Rig | null = null;
@@ -727,9 +728,6 @@ export function createEnemyBot(
     ...pickBotArmorPreset(variant, armorSeed),
     ...(gearOverride ?? {}),
   };
-  if (botGear.helmet && botGear.helmet !== 'none') {
-    humanoid.hat.visible = false;
-  }
   const armorHandle = attachArmorToHumanoid(humanoid, botGear, {
     castShadow: true,
     receiveShadow: true,
@@ -833,8 +831,6 @@ export function createDuelOpponentRig(
   humanoid.root.rotation.y = Math.PI;
   group.add(humanoid.root);
 
-  const hasRealHelmet = Boolean(gear.helmet && gear.helmet !== 'none');
-  humanoid.hat.visible = !hasRealHelmet;
   const armorHandle = attachArmorToHumanoid(humanoid, gear, {
     castShadow: true,
     receiveShadow: true,

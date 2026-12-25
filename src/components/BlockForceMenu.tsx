@@ -304,6 +304,8 @@ export function BlockForceMenu({
     keyLight.shadow.camera.bottom = -12;
     keyLight.shadow.camera.near = 1;
     keyLight.shadow.camera.far = 28;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.022;
     scene.add(keyLight);
 
     const frontFill = new THREE.DirectionalLight('#9ac7ff', 0.55);

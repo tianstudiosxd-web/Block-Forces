@@ -65,6 +65,8 @@ export function BlockForceLogin({
     sun.shadow.camera.right = 28;
     sun.shadow.camera.top = 28;
     sun.shadow.camera.bottom = -28;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.022;
     scene.add(sun);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();

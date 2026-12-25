@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import type { PrimaryWeaponId } from '../types/blockForce';
+import {
+  buildExtrudedLayerFromFaces,
+  extractSkinPixelData,
+  subscribeSkinTextureUpdates,
+  type ExtrudedLayerFaceSpec,
+  type SkinPixelData,
+} from './minecraftHumanoid';
 
 export const AK47_GEO_URL = '/assets/aistudio/ak47_geo_b9552318.json';
 export const AK47_ANIM_URL = '/assets/aistudio/ak47.animation_65e1fec4.json';
@@ -1198,10 +1205,15 @@ function buildSkinHandCubeGeometry(
   const normals: number[] = [];
   const uvs: number[] = [];
 
-  const uRect = (px: number, pw: number): [number, number] => [px / texW, (px + pw) / texW];
+  const epsU = 0.04 / 128;
+  const epsV = 0.04 / 128;
+  const uRect = (px: number, pw: number): [number, number] => [
+    px / texW + epsU,
+    (px + pw) / texW - epsU,
+  ];
   const vRect = (py: number, ph: number): [number, number] => [
-    1 - py / texH,
-    1 - (py + ph) / texH,
+    1 - py / texH - epsV,
+    1 - (py + ph) / texH + epsV,
   ];
 
   const addQuad = (
@@ -1268,6 +1280,104 @@ function buildSkinHandCubeGeometry(
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.computeBoundingSphere();
   return geometry;
+}
+
+function buildSkinHand3DCubeGeometry(
+  cube: BedrockCube,
+  bonePivot: Vec3Tuple,
+  uvOrigin: [number, number],
+  pixels: SkinPixelData,
+  boneName: string,
+): THREE.BufferGeometry {
+  const inf = cube.inflate ?? 0.25;
+  const [ox, oy, oz] = cube.origin;
+  const [sx, sy, sz] = cube.size;
+  const [u, v] = uvOrigin;
+
+  const bx0 = -(ox + sx - bonePivot[0]);
+  const bx1 = -(ox - bonePivot[0]);
+  const by0 = oy - bonePivot[1];
+  const by1 = oy + sy - bonePivot[1];
+  const bz0 = oz - bonePivot[2];
+  const bz1 = oz + sz - bonePivot[2];
+
+  const infZ = inf;
+  const infX = Math.max(0.05, inf - 0.002);
+  const infY = Math.max(0.05, inf - 0.004);
+
+  const faces: ExtrudedLayerFaceSpec[] = [
+    // North (-Z, thumb/top side)
+    {
+      origin: [bx0 - infZ, by0 - infZ, bz0],
+      axisU: [1, 0, 0],
+      axisV: [0, 1, 0],
+      normal: [0, 0, -1],
+      spanU: sx + 2 * infZ,
+      spanV: sy + 2 * infZ,
+      uv: [u + 4, v + 4, 4, 12],
+      dOuter: infZ,
+    },
+    // South (+Z, pinky/bottom side)
+    {
+      origin: [bx1 + infZ, by0 - infZ, bz1],
+      axisU: [-1, 0, 0],
+      axisV: [0, 1, 0],
+      normal: [0, 0, 1],
+      spanU: sx + 2 * infZ,
+      spanV: sy + 2 * infZ,
+      uv: [u + 12, v + 4, 4, 12],
+      dOuter: infZ,
+    },
+    // Right (+X)
+    {
+      origin: [bx1, by0 - infX, bz0 - infX],
+      axisU: [0, 0, 1],
+      axisV: [0, 1, 0],
+      normal: [1, 0, 0],
+      spanU: sz + 2 * infX,
+      spanV: sy + 2 * infX,
+      uv: [u + 8, v + 4, 4, 12],
+      dOuter: infX,
+    },
+    // Left (-X)
+    {
+      origin: [bx0, by0 - infX, bz1 + infX],
+      axisU: [0, 0, -1],
+      axisV: [0, 1, 0],
+      normal: [-1, 0, 0],
+      spanU: sz + 2 * infX,
+      spanV: sy + 2 * infX,
+      uv: [u, v + 4, 4, 12],
+      dOuter: infX,
+    },
+    // Up (+Y, fist/hand end cap)
+    {
+      origin: [bx0 - infY, by1, bz0 - infY],
+      axisU: [1, 0, 0],
+      axisV: [0, 0, 1],
+      normal: [0, 1, 0],
+      spanU: sx + 2 * infY,
+      spanV: sz + 2 * infY,
+      uv: [u + 8, v, 4, 4],
+      dOuter: infY,
+    },
+    // Down (-Y, shoulder end cap)
+    {
+      origin: [bx0 - infY, by0, bz1 + infY],
+      axisU: [1, 0, 0],
+      axisV: [0, 0, -1],
+      normal: [0, -1, 0],
+      spanU: sx + 2 * infY,
+      spanV: sz + 2 * infY,
+      uv: [u + 4, v, 4, 4],
+      dOuter: infY,
+    },
+  ];
+
+  const key = pixels.cacheKey
+    ? `fpshand|${pixels.cacheKey}|${boneName}|${u},${v}|${inf}`
+    : undefined;
+  return buildExtrudedLayerFromFaces(faces, pixels, 64, 64, key);
 }
 
 interface BoneNode {
@@ -1408,7 +1518,15 @@ export async function loadWeaponRig(
       })
     : null;
 
-  const geometries: THREE.BufferGeometry[] = [];
+  const geometries = new Set<THREE.BufferGeometry>();
+  const handOverlayUpgrades: Array<{
+    mesh: THREE.Mesh;
+    cube: BedrockCube;
+    pivot: Vec3Tuple;
+    uvOrigin: [number, number];
+    boneName: string;
+  }> = [];
+  const initialHandPixels = handTexture ? extractSkinPixelData(handTexture) : null;
   const root = new THREE.Group();
   root.name = `${weaponId}_root`;
 
@@ -1461,7 +1579,7 @@ export async function loadWeaponRig(
 
     if (bDef.poly_mesh) {
       const meshGeo = buildPolyMeshGeometry(bDef.poly_mesh, pivot, texW, texH, actualTexW, actualTexH);
-      geometries.push(meshGeo);
+      geometries.add(meshGeo);
       const isBulletBone = bDef.name === '762x2' || bDef.name === '762x4';
       const isAttachmentBone = bDef.name !== 'AK47' && !isBulletBone;
       const polyMat = isBulletBone ? bulletMaterial : isAttachmentBone ? attachmentMaterial : material;
@@ -1498,18 +1616,17 @@ export async function loadWeaponRig(
       const cubeMat = useSkinHand ? handMaterial! : isSightDot ? sightMaterial : material;
       for (const cube of bDef.cubes) {
         const isOuter = (cube.inflate ?? 0) > 0;
+        const uvOrigin: [number, number] = isRightHand
+          ? isOuter
+            ? [40, 32]
+            : [40, 16]
+          : isOuter
+            ? [48, 48]
+            : [32, 48];
         const cubeGeo = useSkinHand
-          ? buildSkinHandCubeGeometry(
-              cube,
-              pivot,
-              isRightHand
-                ? isOuter
-                  ? [40, 32]
-                  : [40, 16]
-                : isOuter
-                  ? [48, 48]
-                  : [32, 48],
-            )
+          ? isOuter && initialHandPixels
+            ? buildSkinHand3DCubeGeometry(cube, pivot, uvOrigin, initialHandPixels, bDef.name)
+            : buildSkinHandCubeGeometry(cube, pivot, uvOrigin)
           : buildCubeGeometry(
               cube,
               pivot,
@@ -1520,16 +1637,50 @@ export async function loadWeaponRig(
               bonePlacedFaces,
               spaceOffset,
             );
-        geometries.push(cubeGeo);
+        geometries.add(cubeGeo);
         // Use DoubleSide material so all partial-shell and hollow Bedrock cubes (169+ in AI AWP) remain 100% solid
         const mesh = new THREE.Mesh(cubeGeo, cubeMat);
         mesh.castShadow = castShadow;
         mesh.receiveShadow = receiveShadow;
         group.add(mesh);
+        if (useSkinHand && isOuter && !initialHandPixels) {
+          handOverlayUpgrades.push({
+            mesh,
+            cube,
+            pivot,
+            uvOrigin,
+            boneName: bDef.name,
+          });
+        }
       }
     }
 
     boneMap.set(bDef.name, { name: bDef.name, group, restLocalPos, restRotDeg });
+  }
+
+  let unsubHandSkin: (() => void) | null = null;
+  if (handTexture && handOverlayUpgrades.length > 0) {
+    unsubHandSkin = subscribeSkinTextureUpdates(() => {
+      const pixels = extractSkinPixelData(handTexture);
+      if (!pixels) return;
+      for (const entry of handOverlayUpgrades) {
+        const prevGeo = entry.mesh.geometry;
+        const nextGeo = buildSkinHand3DCubeGeometry(
+          entry.cube,
+          entry.pivot,
+          entry.uvOrigin,
+          pixels,
+          entry.boneName,
+        );
+        entry.mesh.geometry = nextGeo;
+        geometries.delete(prevGeo);
+        geometries.add(nextGeo);
+        prevGeo.dispose();
+      }
+      handOverlayUpgrades.length = 0;
+      unsubHandSkin?.();
+      unsubHandSkin = null;
+    });
   }
 
   // Second pass: parent bones cleanly
@@ -1962,7 +2113,7 @@ export async function loadWeaponRig(
     if (outNorm.length > 0) stripped.setAttribute('normal', new THREE.Float32BufferAttribute(outNorm, 3));
     if (outUv.length > 0) stripped.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2));
     stripped.computeBoundingSphere();
-    geometries.push(stripped);
+    geometries.add(stripped);
     return stripped;
   };
 
@@ -2074,7 +2225,10 @@ export async function loadWeaponRig(
   };
 
   const dispose = () => {
+    unsubHandSkin?.();
+    unsubHandSkin = null;
     geometries.forEach((g) => g.dispose());
+    geometries.clear();
     material.dispose();
     attachmentMaterial.dispose();
     bulletMaterial.dispose();
