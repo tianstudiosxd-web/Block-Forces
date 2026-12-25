@@ -3125,14 +3125,17 @@ export function BlockForceGame({
 
       for (let p = 0; p < w.pellets; p++) {
         _rayDir.copy(_aimDir);
-        if (dynamicSpread > 0) {
+        if (dynamicSpread > 0 || w.pellets > 1) {
           if (w.pellets > 1) {
-            // Authentic circular buckshot pattern perpendicular to aim ray
-            const angle = (p / w.pellets) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+            // Dynamic progressive shotgun spread: inner tight core pellets with outer cascading buckshot rings
+            const ringIndex = p < 4 ? 0 : p < 9 ? 1 : 2;
+            const ringMult = ringIndex === 0 ? 0.35 : ringIndex === 1 ? 0.75 : 1.25;
+            const heatProgression = 1.0 + sprayHeat * 1.8; // wider spread dynamically as you keep firing fast
+            const angle = (p / w.pellets) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
             const radius =
-              p === 0
-                ? Math.random() * dynamicSpread * 0.16
-                : dynamicSpread * (0.28 + Math.sqrt(Math.random()) * 0.72);
+              p === 0 && !isCleanFirstShot
+                ? Math.random() * dynamicSpread * 0.1
+                : Math.max(0.012, dynamicSpread * ringMult * heatProgression * (0.35 + Math.sqrt(Math.random()) * 0.65));
             const refUpX = Math.abs(_aimDir.y) > 0.9 ? 1 : 0;
             const refUpY = Math.abs(_aimDir.y) > 0.9 ? 0 : 1;
             const rx = -_aimDir.z * refUpY;
