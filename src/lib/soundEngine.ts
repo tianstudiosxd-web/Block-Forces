@@ -394,6 +394,47 @@ class BlockForceSoundEngine {
     osc.stop(now + (killed ? 0.15 : 0.07));
   }
 
+  playBodyThud(intensity = 0.85): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const amp = Math.max(0.15, Math.min(1, intensity)) * this.volume;
+
+    // Low chest/body floor thump
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(76, now);
+    osc.frequency.exponentialRampToValueAtTime(26, now + 0.16);
+    gain.gain.setValueAtTime(0.32 * amp, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+
+    // Subtle cloth/gear rustle burst
+    const dur = 0.11;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.34));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 520;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.22 * amp, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+  }
+
   playExplosion(intensity = 1): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

@@ -273,7 +273,7 @@ export function createDefaultLoadout(): LoadoutConfig {
     primary: 'ak47',
     tactical: 'cobblestone',
     armor: 'ala_spc',
-    helmet: 'ca_chops',
+    helmet: 'ocf_gpnvg18',
   };
 }
 
@@ -383,11 +383,16 @@ export function loadAccount(): PlayerAccount | null {
           ARMOR_VESTS.some((v) => v.id === parsed.loadout?.armor)
             ? parsed.loadout.armor
             : createDefaultLoadout().armor,
-        helmet:
-          parsed.loadout?.helmet &&
-          ARMOR_HELMETS.some((h) => h.id === parsed.loadout?.helmet)
-            ? parsed.loadout.helmet
-            : createDefaultLoadout().helmet,
+        helmet: (() => {
+          const rawHelmet = parsed.loadout?.helmet as string | undefined;
+          if (rawHelmet && ARMOR_HELMETS.some((h) => h.id === rawHelmet)) {
+            return rawHelmet as LoadoutConfig['helmet'];
+          }
+          if (rawHelmet === 'ca_chops') return 'cap_black';
+          if (rawHelmet === 'lshz_2dtm_v1') return 'ocf_gpnvg18';
+          if (rawHelmet === 'mch_fc') return 'maska1_killa';
+          return createDefaultLoadout().helmet;
+        })(),
       },
       wardrobe: {
         skin:

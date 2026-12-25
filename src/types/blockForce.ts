@@ -2,7 +2,7 @@ export type PrimaryWeaponId = 'ak47' | 'awp';
 export type TacticalKitId = 'oak_planks' | 'cobblestone' | 'obsidian' | 'tnt_charge';
 
 export type ArmorVestId = 'none' | 'ala_spc' | 'emr_6b45' | 'lbt_6094';
-export type ArmorHelmetId = 'none' | 'ca_chops' | 'lshz_2dtm_v1' | 'mch_fc';
+export type ArmorHelmetId = 'none' | 'cap_black' | 'ocf_gpnvg18' | 'maska1_killa';
 
 export type SkinId =
   | 'zack'

@@ -33,7 +33,7 @@ export const ARMOR_VESTS: ArmorItemSpec<ArmorVestId>[] = [
     slot: 'armor',
     geoUrl: '/assets/aistudio/atg_ala_spc_eb546327.json',
     texUrl: '/assets/aistudio/atg_ala_spc_c661c137.png',
-    backWeaponOffsetZ: 1.75,
+    backWeaponOffsetZ: 1.95,
   },
   {
     id: 'emr_6b45',
@@ -42,7 +42,7 @@ export const ARMOR_VESTS: ArmorItemSpec<ArmorVestId>[] = [
     slot: 'armor',
     geoUrl: '/assets/aistudio/atg_emr_6b45_237931f2.json',
     texUrl: '/assets/aistudio/atg_emr_6b45_68c3dcc6.png',
-    backWeaponOffsetZ: 1.75,
+    backWeaponOffsetZ: 2.05,
   },
   {
     id: 'lbt_6094',
@@ -51,7 +51,7 @@ export const ARMOR_VESTS: ArmorItemSpec<ArmorVestId>[] = [
     slot: 'armor',
     geoUrl: '/assets/aistudio/atg_lbt_6094_c62aa805.json',
     texUrl: '/assets/aistudio/atg_lbt_6094_7b9f94af.png',
-    backWeaponOffsetZ: 1.85,
+    backWeaponOffsetZ: 2.0,
   },
 ];
 
@@ -65,28 +65,28 @@ export const ARMOR_HELMETS: ArmorItemSpec<ArmorHelmetId>[] = [
     texUrl: null,
   },
   {
-    id: 'ca_chops',
-    name: 'CA Chops',
-    role: 'AirFrame + PVS-31',
+    id: 'cap_black',
+    name: 'Cap Black',
+    role: 'Tactical Cap + Comms',
     slot: 'helmet',
-    geoUrl: '/assets/aistudio/atg_ca_chops_4893c704.json',
-    texUrl: '/assets/aistudio/atg_ca_chops_3405b0fa.png',
+    geoUrl: '/assets/aistudio/atg_cap_black_f72a80da.json',
+    texUrl: '/assets/aistudio/atg_cap_black_4be8e64b.png',
   },
   {
-    id: 'lshz_2dtm_v1',
-    name: 'LShZ-2DTM v1',
-    role: 'Assault + Visor',
+    id: 'ocf_gpnvg18',
+    name: 'Ops-Core GPNVG-18',
+    role: 'Ballistic + Quad NVG',
     slot: 'helmet',
-    geoUrl: '/assets/aistudio/atg_lshz_2dtm_v1_8fc1d70c.json',
-    texUrl: '/assets/aistudio/atg_lshz_2dtm_v1_9ab24cb7.png',
+    geoUrl: '/assets/aistudio/atg_ocf_gpnvg18_13f4202c.json',
+    texUrl: '/assets/aistudio/atg_ocf_gpnvg18_3cbd28bb.png',
   },
   {
-    id: 'mch_fc',
-    name: 'MCH FC',
-    role: 'Full Face Shield',
+    id: 'maska1_killa',
+    name: 'Maska-1 Killa',
+    role: 'Heavy Assault Shield',
     slot: 'helmet',
-    geoUrl: '/assets/aistudio/atg_mch_fc_7e786f26.json',
-    texUrl: '/assets/aistudio/atg_mch_fc_69f2f07c.png',
+    geoUrl: '/assets/aistudio/atg_maska1_killa_53923a7e.json',
+    texUrl: '/assets/aistudio/atg_maska1_killa_abdd9478.png',
   },
 ];
 
@@ -103,13 +103,13 @@ export interface EquippedArmorGear {
   helmet: ArmorHelmetId;
 }
 
-const BOT_RAIDER_VESTS: ArmorVestId[] = ['ala_spc', 'lbt_6094', 'emr_6b45'];
-const BOT_RAIDER_HELMETS: ArmorHelmetId[] = ['ca_chops', 'mch_fc', 'lshz_2dtm_v1'];
-const BOT_HEAVY_VESTS: ArmorVestId[] = ['emr_6b45', 'lbt_6094'];
-const BOT_HEAVY_HELMETS: ArmorHelmetId[] = ['lshz_2dtm_v1', 'mch_fc', 'ca_chops'];
+const BOT_RAIDER_VESTS: ArmorVestId[] = ['ala_spc'];
+const BOT_RAIDER_HELMETS: ArmorHelmetId[] = ['cap_black'];
+const BOT_HEAVY_VESTS: ArmorVestId[] = ['emr_6b45'];
+const BOT_HEAVY_HELMETS: ArmorHelmetId[] = ['maska1_killa'];
 
 /**
- * Picks an authentic armor + helmet combination for enemy bots using the exact provided models.
+ * Equips raider bots with ALA SPC + Cap Black and heavy bots with EMR 6B45 + Maska-1 Killa.
  */
 export function pickBotArmorPreset(
   variant: 'raider' | 'heavy',
@@ -221,24 +221,123 @@ const _vert = new THREE.Vector3();
 const _norm = new THREE.Vector3();
 const _normalMat = new THREE.Matrix3();
 
+function bleedTransparentGutterRgb(ctx: CanvasRenderingContext2D, w: number, h: number, passes = 2): void {
+  const imgData = ctx.getImageData(0, 0, w, h);
+  let src = new Uint8ClampedArray(imgData.data);
+  let dst = new Uint8ClampedArray(imgData.data);
+
+  for (let pass = 0; pass < passes; pass++) {
+    let changed = false;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        if (src[idx + 3] >= 128) continue;
+
+        let rSum = 0;
+        let gSum = 0;
+        let bSum = 0;
+        let count = 0;
+
+        const cardinals = [
+          [x - 1, y],
+          [x + 1, y],
+          [x, y - 1],
+          [x, y + 1],
+        ];
+        for (let k = 0; k < 4; k++) {
+          const nx = cardinals[k][0];
+          const ny = cardinals[k][1];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const nIdx = (ny * w + nx) * 4;
+          if (src[nIdx + 3] >= 128) {
+            rSum += src[nIdx];
+            gSum += src[nIdx + 1];
+            bSum += src[nIdx + 2];
+            count++;
+          }
+        }
+
+        if (count === 0) {
+          const diagonals = [
+            [x - 1, y - 1],
+            [x + 1, y - 1],
+            [x - 1, y + 1],
+            [x + 1, y + 1],
+          ];
+          for (let k = 0; k < 4; k++) {
+            const nx = diagonals[k][0];
+            const ny = diagonals[k][1];
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            const nIdx = (ny * w + nx) * 4;
+            if (src[nIdx + 3] >= 128) {
+              rSum += src[nIdx];
+              gSum += src[nIdx + 1];
+              bSum += src[nIdx + 2];
+              count++;
+            }
+          }
+        }
+
+        if (count > 0) {
+          dst[idx] = Math.round(rSum / count);
+          dst[idx + 1] = Math.round(gSum / count);
+          dst[idx + 2] = Math.round(bSum / count);
+          // Preserve original alpha so intentional transparent cutouts remain crisp with alphaTest
+          changed = true;
+        }
+      }
+    }
+    if (!changed) break;
+    const swap = src;
+    src = dst;
+    dst = swap;
+    dst.set(src);
+  }
+
+  imgData.data.set(src);
+  ctx.putImageData(imgData, 0, 0);
+}
+
+function configureCrispTexture(tex: THREE.Texture): THREE.Texture {
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = true;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function loadCrispBedrockTexture(url: string): Promise<THREE.Texture> {
   return new Promise((resolve, reject) => {
-    textureLoader.load(
-      url,
-      (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.flipY = true;
-        tex.magFilter = THREE.NearestFilter;
-        tex.minFilter = THREE.NearestFilter;
-        tex.generateMipmaps = false;
-        tex.wrapS = THREE.ClampToEdgeWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.needsUpdate = true;
-        resolve(tex);
-      },
-      undefined,
-      reject,
-    );
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        ctx.drawImage(img, 0, 0);
+        bleedTransparentGutterRgb(ctx, w, h, 2);
+        resolve(configureCrispTexture(new THREE.CanvasTexture(canvas)));
+        return;
+      }
+      resolve(configureCrispTexture(new THREE.Texture(img)));
+    };
+    img.onerror = () => {
+      textureLoader.load(
+        url,
+        (tex) => resolve(configureCrispTexture(tex)),
+        undefined,
+        reject,
+      );
+    };
+    img.src = url;
   });
 }
 
@@ -379,13 +478,16 @@ function appendBedrockCubeToBucket(
   boneMirror = false,
 ): void {
   const inf = cube.inflate ?? 0;
-  const insetU = 0.12 / Math.max(64, actualTexW);
-  const insetV = 0.12 / Math.max(64, actualTexH);
+  const insetU = 0.14 / Math.max(64, actualTexW);
+  const insetV = 0.14 / Math.max(64, actualTexH);
 
   const [ox, oy, oz] = cube.origin;
   const [sx, sy, sz] = cube.size;
+  const zeroX = Math.abs(sx) < 1e-5;
+  const zeroY = Math.abs(sy) < 1e-5;
+  const zeroZ = Math.abs(sz) < 1e-5;
 
-  // Handle tiny negative sizes (e.g. LShZ-2DTM v1's -0.001 thin rail plane) cleanly without inverted extents
+  // Handle tiny negative sizes cleanly without inverted extents
   const minBx = Math.min(ox, ox + sx);
   const maxBx = Math.max(ox, ox + sx);
   const minBy = Math.min(oy, oy + sy);
@@ -430,7 +532,12 @@ function appendBedrockCubeToBucket(
 
   const getPerFaceUv = (face: FaceKey): [number, number, number, number] | null => {
     if (isBoxUv) return null;
-    const fd = (cube.uv as Partial<Record<FaceKey, BedrockFaceUv>>)?.[face];
+    const uvMap = cube.uv as Partial<Record<FaceKey, BedrockFaceUv>>;
+    // Avoid emitting duplicate opposite faces on 0-thickness per-face UV planes (prevents DoubleSide Z-fighting)
+    if (zeroZ && face === 'south' && uvMap.north) return null;
+    if (zeroX && face === 'west' && uvMap.east) return null;
+    if (zeroY && face === 'down' && uvMap.up) return null;
+    const fd = uvMap?.[face];
     if (!fd) return null;
     const [u, v] = fd.uv;
     const [du, dv] = fd.uv_size ?? [0, 0];
@@ -445,12 +552,12 @@ function appendBedrockCubeToBucket(
     const uHalf = Math.abs(u1 - u0) * 0.5;
     const vHalf = Math.abs(v1 - v0) * 0.5;
     if (uHalf > 1e-6) {
-      const su = Math.min(insetU, uHalf * 0.25);
+      const su = Math.min(insetU, uHalf * 0.28);
       u0 += u0 < uMid ? su : -su;
       u1 += u1 < uMid ? su : -su;
     }
     if (vHalf > 1e-6) {
-      const sv = Math.min(insetV, vHalf * 0.25);
+      const sv = Math.min(insetV, vHalf * 0.28);
       v0 += v0 < vMid ? sv : -sv;
       v1 += v1 < vMid ? sv : -sv;
     }
@@ -510,8 +617,22 @@ function appendBedrockCubeToBucket(
       u0 = u1;
       u1 = tmp;
     }
-    const v0 = 1 - pv / texH;
-    const v1 = 1 - (pv + ph) / texH;
+    let v0 = 1 - pv / texH;
+    let v1 = 1 - (pv + ph) / texH;
+    const uMid = (u0 + u1) * 0.5;
+    const vMid = (v0 + v1) * 0.5;
+    const uHalf = Math.abs(u1 - u0) * 0.5;
+    const vHalf = Math.abs(v1 - v0) * 0.5;
+    if (uHalf > 1e-6) {
+      const su = Math.min(insetU, uHalf * 0.25);
+      u0 += u0 < uMid ? su : -su;
+      u1 += u1 < uMid ? su : -su;
+    }
+    if (vHalf > 1e-6) {
+      const sv = Math.min(insetV, vHalf * 0.25);
+      v0 += v0 < vMid ? sv : -sv;
+      v1 += v1 < vMid ? sv : -sv;
+    }
     return [u0, v0, u1, v1];
   };
 
@@ -575,20 +696,20 @@ function appendBedrockCubeToBucket(
     cy *= 0.25;
     cz *= 0.25;
 
-    // Tiny separation for coplanar overlapping armor straps/plates to eliminate z-fighting
+    // Separate coplanar overlapping armor straps/plates along their outward normal (matches weapon loader Z-fighting guard)
     let nudge = 0;
     const placedFaces = bucket.placedFaces;
     const planeD = nx * cx + ny * cy + nz * cz;
-    const step = 0.004;
-    const minSep = 0.003;
+    const step = 0.01;
+    const minSep = 0.007;
     const matchingDs: number[] = [];
     for (let fi = 0; fi < placedFaces.length; fi++) {
       const pf = placedFaces[fi];
       const dot = nx * pf.nx + ny * pf.ny + nz * pf.nz;
       if (Math.abs(dot) < 0.995) continue;
       const refD = dot >= 0 ? pf.d : -pf.d;
-      if (Math.abs(planeD - refD) > 0.08) continue;
-      const eps = 0.01;
+      if (Math.abs(planeD - refD) > 0.16) continue;
+      const eps = 0.015;
       if (maxX < pf.minX - eps || pf.maxX < minX - eps) continue;
       if (maxY < pf.minY - eps || pf.maxY < minY - eps) continue;
       if (maxZ < pf.minZ - eps || pf.maxZ < minZ - eps) continue;
@@ -596,9 +717,9 @@ function appendBedrockCubeToBucket(
       const oyOverlap = Math.min(maxY, pf.maxY) - Math.max(minY, pf.minY);
       const ozOverlap = Math.min(maxZ, pf.maxZ) - Math.max(minZ, pf.minZ);
       const axes =
-        (oxOverlap > 0.004 ? 1 : 0) +
-        (oyOverlap > 0.004 ? 1 : 0) +
-        (ozOverlap > 0.004 ? 1 : 0);
+        (oxOverlap > 0.005 ? 1 : 0) +
+        (oyOverlap > 0.005 ? 1 : 0) +
+        (ozOverlap > 0.005 ? 1 : 0);
       if (axes >= 2) {
         matchingDs.push(refD);
       }
@@ -607,7 +728,7 @@ function appendBedrockCubeToBucket(
     if (matchingDs.length > 0) {
       let bestK = 0;
       let bestDist = -1;
-      for (let k = 0; k <= 10; k++) {
+      for (let k = 0; k <= 32; k++) {
         const candD = planeD + k * step;
         let closest = Infinity;
         for (let mi = 0; mi < matchingDs.length; mi++) {
@@ -627,22 +748,23 @@ function appendBedrockCubeToBucket(
       nudge = bestK * step;
     }
 
+    const offX = nx * nudge;
+    const offY = ny * nudge;
+    const offZ = nz * nudge;
+
     placedFaces.push({
       nx,
       ny,
       nz,
       d: planeD + nudge,
-      minX,
-      maxX,
-      minY,
-      maxY,
-      minZ,
-      maxZ,
+      minX: minX + offX,
+      maxX: maxX + offX,
+      minY: minY + offY,
+      maxY: maxY + offY,
+      minZ: minZ + offZ,
+      maxZ: maxZ + offZ,
     });
 
-    const offX = nx * nudge;
-    const offY = ny * nudge;
-    const offZ = nz * nudge;
     const qIndices = [0, 1, 2, 0, 2, 3];
     const tcs: [number, number][] = [t0, t1, t2, t0, t2, t3];
     for (let i = 0; i < 6; i++) {
@@ -860,6 +982,9 @@ async function loadGearAsset(
         side: THREE.DoubleSide,
         roughness: 0.78,
         metalness: 0.14,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       });
 
       const builtAsset: CachedGearAsset = {
@@ -956,7 +1081,7 @@ export function attachArmorToHumanoid(
     onMounted?: (slot: 'armor' | 'helmet', id: string) => void;
   } = {},
 ): ArmorAttachHandle {
-  const { castShadow = true, receiveShadow = true, onMounted } = options;
+  const { castShadow = true, receiveShadow = false, onMounted } = options;
   let disposed = false;
   let hidHat = false;
   const mounted: Array<{ parent: THREE.Object3D; mesh: THREE.Mesh }> = [];

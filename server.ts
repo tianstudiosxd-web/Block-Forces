@@ -239,14 +239,20 @@ function sanitizeWardrobe(raw: unknown): WardrobeConfig {
 }
 
 const VALID_ARMOR_VESTS = new Set(['none', 'ala_spc', 'emr_6b45', 'lbt_6094']);
-const VALID_ARMOR_HELMETS = new Set(['none', 'ca_chops', 'lshz_2dtm_v1', 'mch_fc']);
+const VALID_ARMOR_HELMETS = new Set(['none', 'cap_black', 'ocf_gpnvg18', 'maska1_killa']);
 
 function sanitizeArmor(raw: unknown, fallback = 'ala_spc'): string {
   return typeof raw === 'string' && VALID_ARMOR_VESTS.has(raw) ? raw : fallback;
 }
 
-function sanitizeHelmet(raw: unknown, fallback = 'ca_chops'): string {
-  return typeof raw === 'string' && VALID_ARMOR_HELMETS.has(raw) ? raw : fallback;
+function sanitizeHelmet(raw: unknown, fallback = 'ocf_gpnvg18'): string {
+  if (typeof raw === 'string') {
+    if (VALID_ARMOR_HELMETS.has(raw)) return raw;
+    if (raw === 'ca_chops') return 'cap_black';
+    if (raw === 'lshz_2dtm_v1') return 'ocf_gpnvg18';
+    if (raw === 'mch_fc') return 'maska1_killa';
+  }
+  return fallback;
 }
 
 function sanitizeLoadout(raw: unknown): StoredLoadout {
@@ -254,7 +260,7 @@ function sanitizeLoadout(raw: unknown): StoredLoadout {
   const primary: PrimaryWeaponId = l.primary === 'awp' ? 'awp' : 'ak47';
   const tactical = typeof l.tactical === 'string' ? l.tactical.slice(0, 32) : 'cobblestone';
   const armor = sanitizeArmor(l.armor, 'ala_spc');
-  const helmet = sanitizeHelmet(l.helmet, 'ca_chops');
+  const helmet = sanitizeHelmet(l.helmet, 'ocf_gpnvg18');
   return { primary, tactical, armor, helmet };
 }
 
@@ -465,7 +471,7 @@ function loadPersistedSocial() {
             wardrobe: sanitizeWardrobe(p.wardrobe),
             primaryWeapon: p.primaryWeapon === 'awp' ? 'awp' : 'ak47',
             armor: sanitizeArmor((p as { armor?: unknown }).armor, 'ala_spc'),
-            helmet: sanitizeHelmet((p as { helmet?: unknown }).helmet, 'ca_chops'),
+            helmet: sanitizeHelmet((p as { helmet?: unknown }).helmet, 'ocf_gpnvg18'),
             teamCode: p.teamCode || generateTeamCode(),
             inMatch: false,
             updatedAt: typeof p.updatedAt === 'number' ? p.updatedAt : Date.now(),
@@ -1152,7 +1158,7 @@ async function startServer() {
         wins: 0,
         matches: 0,
         bestRangeScore: 0,
-        loadout: { primary: 'ak47', tactical: 'cobblestone', armor: 'ala_spc', helmet: 'ca_chops' },
+        loadout: { primary: 'ak47', tactical: 'cobblestone', armor: 'ala_spc', helmet: 'ocf_gpnvg18' },
         wardrobe: {
           skin: 'zack',
           headgear: 'none',
@@ -1181,7 +1187,7 @@ async function startServer() {
         wardrobe: snapshot.wardrobe,
         primaryWeapon: snapshot.loadout.primary,
         armor: snapshot.loadout.armor ?? 'ala_spc',
-        helmet: snapshot.loadout.helmet ?? 'ca_chops',
+        helmet: snapshot.loadout.helmet ?? 'ocf_gpnvg18',
         teamCode: generateTeamCode(),
         inMatch: false,
         updatedAt: now,
@@ -1322,7 +1328,7 @@ async function startServer() {
       p.wardrobe = nextSnapshot.wardrobe;
       p.primaryWeapon = nextSnapshot.loadout.primary;
       p.armor = nextSnapshot.loadout.armor ?? 'ala_spc';
-      p.helmet = nextSnapshot.loadout.helmet ?? 'ca_chops';
+      p.helmet = nextSnapshot.loadout.helmet ?? 'ocf_gpnvg18';
       p.updatedAt = now;
       const team = teams.get(p.teamCode);
       if (team) broadcastTeam(team);
@@ -1422,7 +1428,7 @@ async function startServer() {
           wardrobe: sanitizeWardrobe(payload.wardrobe),
           primaryWeapon,
           armor: sanitizeArmor(payload.armor, existing?.armor ?? 'ala_spc'),
-          helmet: sanitizeHelmet(payload.helmet, existing?.helmet ?? 'ca_chops'),
+          helmet: sanitizeHelmet(payload.helmet, existing?.helmet ?? 'ocf_gpnvg18'),
           teamCode: existing?.teamCode || generateTeamCode(),
           inMatch: false,
           updatedAt: Date.now(),

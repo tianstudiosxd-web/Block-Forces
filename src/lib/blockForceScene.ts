@@ -10,6 +10,7 @@ import {
 } from './blockForceStore';
 import { type Ak47Rig, loadWeaponRig } from './bedrockModel';
 import {
+  type MinecraftHumanoidRig,
   createMinecraftHumanoid,
   createPlayerSkinTexture,
 } from './minecraftHumanoid';
@@ -530,7 +531,7 @@ export function createOperatorCharacter(
   // only hide hat layer or push back-slung weapon out once real assets finish mounting.
   const armorHandle = attachArmorToHumanoid(humanoid, gear, {
     castShadow: true,
-    receiveShadow: true,
+    receiveShadow: false,
     onMounted: (slot, id) => {
       if (slot === 'armor') {
         const vestOffset = getArmorVestSpec(id as EquippedArmorGear['armor']).backWeaponOffsetZ ?? 0;
@@ -703,6 +704,8 @@ export function createOperatorCharacter(
 
 export interface EnemyBotRig {
   group: THREE.Group;
+  humanoid: MinecraftHumanoidRig;
+  scaleMultiplier: number;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
   arm: THREE.Group;
@@ -716,11 +719,12 @@ export function createEnemyBot(
   armorSeed = 0,
 ): EnemyBotRig {
   const group = new THREE.Group();
+  const scaleMultiplier = variant === 'heavy' ? 1.12 : 1.0;
   const skinTex = createPlayerSkinTexture(getSkinSpec('terrorist'));
   const humanoid = createMinecraftHumanoid(skinTex, {
     castShadow: true,
     receiveShadow: true,
-    scaleMultiplier: variant === 'heavy' ? 1.12 : 1.0,
+    scaleMultiplier,
   });
 
   // Equip bots with the exact provided Bedrock armor & helmet models matched directly to their body/head/arms
@@ -729,8 +733,8 @@ export function createEnemyBot(
     ...(gearOverride ?? {}),
   };
   const armorHandle = attachArmorToHumanoid(humanoid, botGear, {
-    castShadow: true,
-    receiveShadow: true,
+    castShadow: false,
+    receiveShadow: false,
   });
 
   // Rotate humanoid so its -Z front faces +Z toward the player (matching game yaw atan2)
@@ -775,6 +779,8 @@ export function createEnemyBot(
 
   return {
     group,
+    humanoid,
+    scaleMultiplier,
     leftLeg: humanoid.leftLeg,
     rightLeg: humanoid.rightLeg,
     arm: humanoid.rightArm,
@@ -813,7 +819,7 @@ export interface DuelOpponentRig {
 export function createDuelOpponentRig(
   wardrobe: WardrobeConfig,
   weaponId: PrimaryWeaponId = 'ak47',
-  gear: Partial<EquippedArmorGear> = { armor: 'ala_spc', helmet: 'ca_chops' },
+  gear: Partial<EquippedArmorGear> = { armor: 'ala_spc', helmet: 'ocf_gpnvg18' },
 ): DuelOpponentRig {
   const group = new THREE.Group();
   const geos: THREE.BufferGeometry[] = [];
@@ -833,7 +839,7 @@ export function createDuelOpponentRig(
 
   const armorHandle = attachArmorToHumanoid(humanoid, gear, {
     castShadow: true,
-    receiveShadow: true,
+    receiveShadow: false,
   });
 
   const isAwp = weaponId === 'awp';
@@ -944,6 +950,112 @@ export function createDuelOpponentRig(
     setPose,
     triggerRecoil,
     dispose,
+  };
+}
+
+export interface RagdollVisualRig {
+  group: THREE.Group;
+  humanoid: MinecraftHumanoidRig;
+  scaleMultiplier: number;
+  dispose: () => void;
+}
+
+export function createDuelRagdollRig(
+  wardrobe: WardrobeConfig,
+  weaponId: PrimaryWeaponId = 'ak47',
+  gear: Partial<EquippedArmorGear> = { armor: 'ala_spc', helmet: 'ocf_gpnvg18' },
+  pose: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+    crouch: boolean;
+  },
+): RagdollVisualRig {
+  const group = new THREE.Group();
+  const scaleMultiplier = 1.0;
+  const skinTex = createPlayerSkinTexture(getSkinSpec(wardrobe.skin));
+  const humanoid = createMinecraftHumanoid(skinTex, {
+    castShadow: true,
+    receiveShadow: true,
+    scaleMultiplier,
+  });
+
+  humanoid.root.rotation.y = Math.PI;
+  group.add(humanoid.root);
+
+  const armorHandle = attachArmorToHumanoid(humanoid, gear, {
+    castShadow: true,
+    receiveShadow: false,
+  });
+
+  const crouchBlend = pose.crouch ? 1 : 0;
+  const clampedPitch = THREE.MathUtils.clamp(pose.pitch, -0.85, 0.85);
+  const baseRightArmX = Math.PI / 2 - 0.08;
+  const baseLeftArmX = Math.PI / 2 - 0.16;
+
+  humanoid.waist.position.y = 12 - crouchBlend * 3.4;
+  humanoid.waist.rotation.x = crouchBlend * 0.38;
+  humanoid.leftLeg.position.y = 12 - crouchBlend * 1.6;
+  humanoid.rightLeg.position.y = 12 - crouchBlend * 1.6;
+  humanoid.head.rotation.order = 'YXZ';
+  humanoid.head.rotation.x = -clampedPitch * 0.85;
+  humanoid.rightArm.rotation.order = 'YXZ';
+  humanoid.leftArm.rotation.order = 'YXZ';
+  humanoid.rightArm.rotation.set(baseRightArmX - clampedPitch * 0.75, 0.12, 0);
+  humanoid.leftArm.rotation.set(baseLeftArmX - clampedPitch * 0.75, -0.58, 0);
+
+  group.position.set(pose.x, pose.y, pose.z);
+  group.rotation.y = pose.yaw + Math.PI;
+
+  const isAwp = weaponId === 'awp';
+  const weaponSocket = new THREE.Group();
+  weaponSocket.rotation.order = 'XYZ';
+  weaponSocket.rotation.set(-baseRightArmX, -0.12, 0);
+  weaponSocket.position.set(isAwp ? -0.45 : -0.6, -1.0, isAwp ? -0.8 : -0.5);
+  humanoid.rightItem.add(weaponSocket);
+
+  let disposed = false;
+  let loadedWeapon: Ak47Rig | null = null;
+  void loadWeaponRig(weaponId, {
+    showHands: false,
+    scaleMultiplier: isAwp ? 7.6 : 8.2,
+    castShadow: true,
+    receiveShadow: false,
+  })
+    .then((rig) => {
+      if (disposed) {
+        rig.dispose();
+        return;
+      }
+      rig.root.position.set(
+        isAwp ? -1.45 : -1.54,
+        isAwp ? -10.8 : -11.3,
+        isAwp ? 4.4 : 3.3,
+      );
+      loadedWeapon = rig;
+      weaponSocket.add(rig.root);
+    })
+    .catch(() => {
+      // Ignore asset load failure gracefully
+    });
+
+  return {
+    group,
+    humanoid,
+    scaleMultiplier,
+    dispose: () => {
+      disposed = true;
+      armorHandle.dispose();
+      if (loadedWeapon) {
+        weaponSocket.remove(loadedWeapon.root);
+        loadedWeapon.dispose();
+        loadedWeapon = null;
+      }
+      humanoid.dispose();
+      skinTex.dispose();
+    },
   };
 }
 

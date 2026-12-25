@@ -253,7 +253,7 @@ export function BlockForceMenu({
   const teammateSignature = teammates
     .map(
       (m) =>
-        `${m.idNumber}:${m.name}:${m.level}:${m.isHost}:${m.wardrobe.skin}:${m.wardrobe.headgear}:${m.wardrobe.weaponFinish}:${m.primaryWeapon}:${m.armor ?? 'ala_spc'}:${m.helmet ?? 'ca_chops'}`,
+        `${m.idNumber}:${m.name}:${m.level}:${m.isHost}:${m.wardrobe.skin}:${m.wardrobe.headgear}:${m.wardrobe.weaponFinish}:${m.primaryWeapon}:${m.armor ?? 'ala_spc'}:${m.helmet ?? 'ocf_gpnvg18'}`,
     )
     .join('|');
   const teammateCountRef = useRef(teammates.length);
@@ -579,7 +579,7 @@ export function BlockForceMenu({
       const slot = slots[idx];
       const rig = createOperatorCharacter(member.wardrobe, member.primaryWeapon, {
         armor: member.armor ?? 'ala_spc',
-        helmet: member.helmet ?? 'ca_chops',
+        helmet: member.helmet ?? 'ocf_gpnvg18',
       });
       rig.root.position.set(slot.x, 0, slot.z);
       rig.root.rotation.y = slot.yaw;

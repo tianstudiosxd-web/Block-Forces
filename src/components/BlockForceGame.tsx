@@ -32,6 +32,7 @@ import {
   createBlockForceArena,
   createBulletHoleTexture,
   createDuelOpponentRig,
+  createDuelRagdollRig,
   createEnemyBot,
   createMinecraftLeafTexture,
   createPixelBlockTexture,
@@ -39,6 +40,14 @@ import {
   detectSoftwareWebGL,
   scheduleNextFrame,
 } from '../lib/blockForceScene';
+import {
+  type HumanoidRagdoll,
+  applyBlastToRagdoll,
+  applyPlayerPushToRagdoll,
+  createHumanoidRagdoll,
+  hitRagdollWithSegment,
+  stepRagdollPhysics,
+} from '../lib/ragdollPhysics';
 import { type WeaponRig, loadWeaponRig } from '../lib/bedrockModel';
 import {
   SKINS,
@@ -195,6 +204,11 @@ export function BlockForceGame({
   const bloodSplatterRef = useRef<HTMLDivElement | null>(null);
   const bloodMidRef = useRef<HTMLDivElement | null>(null);
   const bloodHeavyRef = useRef<HTMLDivElement | null>(null);
+  const deathEyeWrapRef = useRef<HTMLDivElement | null>(null);
+  const deathTunnelRef = useRef<HTMLDivElement | null>(null);
+  const topEyelidRef = useRef<HTMLDivElement | null>(null);
+  const bottomEyelidRef = useRef<HTMLDivElement | null>(null);
+  const deathBlackoutRef = useRef<HTMLDivElement | null>(null);
   const crosshairWrapRef = useRef<HTMLDivElement | null>(null);
   const crosshairInnerRef = useRef<HTMLDivElement | null>(null);
   const crosshairLeftRef = useRef<HTMLSpanElement | null>(null);
@@ -759,6 +773,8 @@ export function BlockForceGame({
     const colliders: ArenaCollider[] = [...arena.colliders];
     const placedMeshes: THREE.Mesh[] = [];
     const enemies: EnemyEntity[] = [];
+    const ragdolls: HumanoidRagdoll[] = [];
+    const MAX_RAGDOLLS = 12;
     const targets: TargetEntity[] = [];
     const projectiles: Projectile[] = [];
     const tntBombs: TntBomb[] = [];
@@ -908,6 +924,154 @@ export function BlockForceGame({
     let wave = 1;
     let timeLeft = RANGE_DURATION;
     let gameOver = false;
+    let playerDying = false;
+    let deathPendingFinish = false;
+    let deathTimer = 0;
+    const DEATH_ANIM_DURATION = 2.55;
+    const deathPos = new THREE.Vector3();
+    const deathVel = new THREE.Vector3();
+    const deathFallDir = new THREE.Vector3(0, 0, 1);
+    const lastDamageDir = new THREE.Vector3(0, 0, 1);
+    let deathYawStart = 0;
+    let deathPitchStart = 0;
+    let deathYawTarget = 0;
+    let deathPitchTarget = 0;
+    let deathRollTarget = 0;
+    let deathSideSign = 1;
+    let deathFloorHits = 0;
+    let deathImpactAt = -1;
+    let deathEyeClose = 0;
+    let duelOppRagdollSpawned = false;
+
+    const smooth01 = (a: number, b: number, x: number): number => {
+      const t = THREE.MathUtils.clamp((x - a) / Math.max(1e-4, b - a), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+
+    // Realistic heavy drooping -> struggling flutter -> brief half-blink -> full blackout eyelid curve
+    const evaluateEyelidClose = (t: number): number => {
+      if (t <= 0) return 0;
+      if (t < 0.3) return THREE.MathUtils.lerp(0.05, 0.28, smooth01(0, 0.3, t));
+      if (t < 0.85) return THREE.MathUtils.lerp(0.28, 0.68, smooth01(0.3, 0.85, t));
+      if (t < 1.12) return THREE.MathUtils.lerp(0.68, 0.42, smooth01(0.85, 1.12, t));
+      if (t < 1.44) return THREE.MathUtils.lerp(0.42, 0.82, smooth01(1.12, 1.44, t));
+      if (t < 1.66) return THREE.MathUtils.lerp(0.82, 0.64, smooth01(1.44, 1.66, t));
+      if (t < 2.26) return THREE.MathUtils.lerp(0.64, 1.0, smooth01(1.66, 2.26, t));
+      return 1.0;
+    };
+
+    const updateEyelidOverlayDom = (closeAmt: number) => {
+      const wrap = deathEyeWrapRef.current;
+      if (!wrap) return;
+      if (closeAmt <= 0.002) {
+        if (wrap.style.display !== 'none') {
+          wrap.style.display = 'none';
+        }
+        return;
+      }
+      if (wrap.style.display !== 'block') {
+        wrap.style.display = 'block';
+      }
+      const c = THREE.MathUtils.clamp(closeAmt, 0, 1);
+      if (topEyelidRef.current) {
+        const ty = -100 + c * 100;
+        topEyelidRef.current.style.transform = `translate3d(0, ${ty.toFixed(2)}%, 0)`;
+      }
+      if (bottomEyelidRef.current) {
+        const by = (1 - c) * 100;
+        bottomEyelidRef.current.style.transform = `translate3d(0, ${by.toFixed(2)}%, 0)`;
+      }
+      if (deathTunnelRef.current) {
+        const blurPx = (c * 3.8).toFixed(2);
+        const dimOpacity = THREE.MathUtils.clamp(c * 0.82, 0, 0.82).toFixed(3);
+        deathTunnelRef.current.style.opacity = dimOpacity;
+        deathTunnelRef.current.style.backdropFilter = `blur(${blurPx}px)`;
+      }
+      if (deathBlackoutRef.current) {
+        const seal = THREE.MathUtils.clamp((c - 0.86) / 0.14, 0, 1);
+        deathBlackoutRef.current.style.opacity = seal.toFixed(3);
+      }
+    };
+
+    const pushRagdoll = (ragdoll: HumanoidRagdoll) => {
+      while (ragdolls.length >= MAX_RAGDOLLS) {
+        const oldest = ragdolls.shift();
+        if (oldest) {
+          dynamicGroup.remove(oldest.visual.group);
+          oldest.dispose();
+        }
+      }
+      ragdolls.push(ragdoll);
+    };
+
+    const spawnEnemyRagdoll = (
+      e: EnemyEntity,
+      hitOrigin: THREE.Vector3,
+      hitDir: THREE.Vector3,
+      hitPower: number,
+      isExplosion: boolean,
+    ) => {
+      const ragdoll = createHumanoidRagdoll(e.rig, {
+        hitOrigin,
+        hitDir,
+        hitPower,
+        isExplosion,
+        maxLife: 24,
+      });
+      pushRagdoll(ragdoll);
+    };
+
+    const startPlayerDeath = (fallDirXZ: THREE.Vector3, pendingFinish: boolean) => {
+      if (gameOver) return;
+      if (playerDying) {
+        if (pendingFinish) deathPendingFinish = true;
+        return;
+      }
+      playerDying = true;
+      deathPendingFinish = pendingFinish;
+      deathTimer = 0;
+      deathFloorHits = 0;
+      deathImpactAt = -1;
+      deathEyeClose = 0.04;
+      soundEngine.stopAk47Foley();
+      resetActiveInputs();
+
+      deathFallDir.set(fallDirXZ.x, 0, fallDirXZ.z);
+      if (deathFallDir.lengthSq() < 1e-4) {
+        // Fallback: collapse backward relative to look direction
+        deathFallDir.set(Math.sin(yaw), 0, Math.cos(yaw));
+      } else {
+        deathFallDir.normalize();
+      }
+
+      deathPos.copy(camera.position);
+      deathVel.set(deathFallDir.x * 2.45, 0.95, deathFallDir.z * 2.45);
+
+      const fwdX = -Math.sin(yaw);
+      const fwdZ = -Math.cos(yaw);
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      const frontDot = deathFallDir.x * fwdX + deathFallDir.z * fwdZ;
+      const rightDot = deathFallDir.x * rightX + deathFallDir.z * rightZ;
+
+      deathYawStart = yaw;
+      deathPitchStart = pitch;
+      deathSideSign = Math.abs(rightDot) >= 0.22 ? Math.sign(rightDot) : Math.random() > 0.5 ? 1 : -1;
+      // Roll sharply toward the side the body is falling onto
+      deathRollTarget =
+        deathSideSign * (0.96 + Math.min(0.32, Math.abs(rightDot) * 0.34) + Math.random() * 0.14);
+      // Pitch along front/back fall vector: forward collapses nose-down, backward tips skyward
+      if (frontDot > 0.2) {
+        deathPitchTarget = -0.78 - frontDot * 0.32;
+      } else if (frontDot < -0.2) {
+        deathPitchTarget = 0.36 + Math.abs(frontDot) * 0.26;
+      } else {
+        deathPitchTarget = -0.28 + (Math.random() - 0.5) * 0.22;
+      }
+      deathYawTarget = yaw - deathSideSign * (0.28 + Math.abs(rightDot) * 0.35);
+      shakeTrauma = Math.max(shakeTrauma, 0.52);
+    };
+
     let hitTimer = 0;
     let killTimer = 0;
     let damageFlash = 0;
@@ -941,7 +1105,7 @@ export function BlockForceGame({
     let duelOppWardrobe: WardrobeConfig = initialDuelOpp?.wardrobe ?? createDefaultWardrobe();
     let duelOppWeaponId: PrimaryWeaponId = initialDuelOpp?.primaryWeapon ?? 'ak47';
     let duelOppArmorId: ArmorVestId = initialDuelOpp?.armor ?? 'ala_spc';
-    let duelOppHelmetId: ArmorHelmetId = initialDuelOpp?.helmet ?? 'ca_chops';
+    let duelOppHelmetId: ArmorHelmetId = initialDuelOpp?.helmet ?? 'ocf_gpnvg18';
     let duelPhase: 'countdown' | 'fighting' | 'round_end' | 'match_end' =
       duelRoom?.phase ?? 'countdown';
     let duelCountdown = duelRoom?.countdownSec ?? 3;
@@ -1520,6 +1684,11 @@ export function BlockForceGame({
         e.rig.dispose();
       });
       enemies.length = 0;
+      ragdolls.forEach((rg) => {
+        dynamicGroup.remove(rg.visual.group);
+        rg.dispose();
+      });
+      ragdolls.length = 0;
       targets.forEach((t) => dynamicGroup.remove(t.mesh));
       targets.length = 0;
       projectiles.forEach((p) => dynamicGroup.remove(p.mesh));
@@ -2069,7 +2238,21 @@ export function BlockForceGame({
       kitCharges = tacticalKit.charges;
       duelOppHp = 100;
       duelOppAlive = true;
+      duelOppRagdollSpawned = false;
       duelRound = roundNum;
+      playerDying = false;
+      deathPendingFinish = false;
+      deathTimer = 0;
+      deathEyeClose = 0;
+      vmPivot.visible = true;
+      camera.fov = account.settings.fov;
+      camera.updateProjectionMatrix();
+      updateEyelidOverlayDom(0);
+      ragdolls.forEach((rg) => {
+        dynamicGroup.remove(rg.visual.group);
+        rg.dispose();
+      });
+      ragdolls.length = 0;
 
       oppPos.set(0, 0, oppSpawnZ);
       oppTarget.x = 0;
@@ -2100,6 +2283,15 @@ export function BlockForceGame({
 
     const resetMatch = () => {
       clearDynamicEntities();
+      playerDying = false;
+      deathPendingFinish = false;
+      deathTimer = 0;
+      deathEyeClose = 0;
+      duelOppRagdollSpawned = false;
+      vmPivot.visible = true;
+      camera.fov = account.settings.fov;
+      camera.updateProjectionMatrix();
+      updateEyelidOverlayDom(0);
       playerPos.set(
         0,
         PLAYER_HEIGHT,
@@ -2265,13 +2457,14 @@ export function BlockForceGame({
               duelRound = snap.round;
 
               if (oppSnap) {
+                const wasOppAlive = duelOppAlive;
                 duelOppHp = oppSnap.hp;
                 duelOppAlive = oppSnap.alive;
                 duelOppWins = oppSnap.roundWins;
                 duelOppWardrobe = oppSnap.wardrobe;
                 duelOppWeaponId = oppSnap.primaryWeapon;
                 duelOppArmorId = oppSnap.armor ?? 'ala_spc';
-                duelOppHelmetId = oppSnap.helmet ?? 'ca_chops';
+                duelOppHelmetId = oppSnap.helmet ?? 'ocf_gpnvg18';
                 ensureDuelOpponentRig(
                   duelOppWardrobe,
                   duelOppWeaponId,
@@ -2281,14 +2474,49 @@ export function BlockForceGame({
                 if (oppRig) {
                   oppRig.group.visible = oppSnap.alive;
                 }
+                if (wasOppAlive && !oppSnap.alive && !duelOppRagdollSpawned && msgType !== 'duel:round_start') {
+                  duelOppRagdollSpawned = true;
+                  const corpseRig = createDuelRagdollRig(
+                    duelOppWardrobe,
+                    duelOppWeaponId,
+                    { armor: duelOppArmorId, helmet: duelOppHelmetId },
+                    {
+                      x: oppPos.x,
+                      y: oppPos.y,
+                      z: oppPos.z,
+                      yaw: oppTarget.yaw,
+                      pitch: oppTarget.pitch,
+                      crouch: oppTarget.crouch,
+                    },
+                  );
+                  volumetricFog.applyToObject(corpseRig.group);
+                  dynamicGroup.add(corpseRig.group);
+                  const pushAway = oppPos.clone().sub(playerPos);
+                  pushAway.y = 0;
+                  if (pushAway.lengthSq() < 1e-4) pushAway.set(0, 0, 1);
+                  else pushAway.normalize();
+                  pushRagdoll(
+                    createHumanoidRagdoll(corpseRig, {
+                      hitOrigin: oppPos.clone().add(new THREE.Vector3(0, 1.25, 0)),
+                      hitDir: pushAway,
+                      hitPower: 1.15,
+                      maxLife: 18,
+                    }),
+                  );
+                }
               }
               if (meSnap) {
                 duelMyWins = meSnap.roundWins;
                 const prevHp = hp;
                 hp = meSnap.hp;
                 if (msgType !== 'duel:round_start' && hp < prevHp) {
+                  lastDamageDir.subVectors(playerPos, oppPos).setY(0);
                   triggerBloodHit(Math.max(0, prevHp - hp));
                   soundEngine.playHit(false);
+                }
+                if (msgType !== 'duel:round_start' && !meSnap.alive && !playerDying && !gameOver) {
+                  lastDamageDir.subVectors(playerPos, oppPos).setY(0);
+                  startPlayerDeath(lastDamageDir, msgType === 'duel:match_end');
                 }
               }
 
@@ -2315,6 +2543,9 @@ export function BlockForceGame({
                     14,
                     6.5,
                   );
+                } else if (!playerDying && !gameOver) {
+                  lastDamageDir.subVectors(playerPos, oppPos).setY(0);
+                  startPlayerDeath(lastDamageDir, false);
                 }
                 banner = iWonRound ? 'Round Won!' : 'Round Lost!';
                 bannerTimer = 2.4;
@@ -2325,7 +2556,14 @@ export function BlockForceGame({
                   score += 250;
                   oppRig.group.visible = false;
                 }
-                finishGame(iWonMatch);
+                if (iWonMatch) {
+                  finishGame(true);
+                } else if (!playerDying) {
+                  lastDamageDir.subVectors(playerPos, oppPos).setY(0);
+                  startPlayerDeath(lastDamageDir, true);
+                } else {
+                  deathPendingFinish = true;
+                }
               }
               return;
             }
@@ -2934,7 +3172,7 @@ export function BlockForceGame({
       }
     };
     const onMouseMove = (e: MouseEvent) => {
-      if (document.pointerLockElement !== renderer.domElement || pausedRef.current || gameOver) return;
+      if (document.pointerLockElement !== renderer.domElement || pausedRef.current || gameOver || playerDying) return;
       if (pointerLockSkipFrames > 0) {
         pointerLockSkipFrames -= 1;
         return;
@@ -2952,7 +3190,7 @@ export function BlockForceGame({
       lookInertiaY = THREE.MathUtils.clamp(lookInertiaY + moveY * 0.0006 * ySign, -0.04, 0.04);
     };
     const onMouseDown = (e: MouseEvent) => {
-      if (e.target !== renderer.domElement || pausedRef.current || gameOver) return;
+      if (e.target !== renderer.domElement || pausedRef.current || gameOver || playerDying) return;
       soundEngine.unlock();
       if (e.button === 0 && window.matchMedia('(pointer: fine)').matches) {
         if (!document.pointerLockElement) {
@@ -2972,7 +3210,7 @@ export function BlockForceGame({
     };
 
     const onPointerDownLook = (e: PointerEvent) => {
-      if (pausedRef.current || gameOver) return;
+      if (pausedRef.current || gameOver || playerDying) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       soundEngine.unlock();
       if (e.pointerType === 'mouse' && document.pointerLockElement === renderer.domElement) return;
@@ -2994,7 +3232,7 @@ export function BlockForceGame({
       lookInertiaY = THREE.MathUtils.clamp(lookInertiaY + cdy * 0.0008 * ySign, -0.04, 0.04);
     };
     const onPointerMoveLook = (e: PointerEvent) => {
-      if (pausedRef.current || gameOver) return;
+      if (pausedRef.current || gameOver || playerDying) return;
       // Release stale mouse drag if primary button is no longer held (prevents phantom camera drift)
       if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
         if (e.pointerId === inputRef.current.lookId) inputRef.current.lookId = -1;
@@ -3054,7 +3292,7 @@ export function BlockForceGame({
           pointerLockActiveRef.current = false;
           lastPointerLockExitAtRef.current = performance.now();
         }
-        if (!gameOver && !pausedRef.current) {
+        if (!gameOver && !pausedRef.current && !playerDying) {
           pausedRef.current = true;
           resetActiveInputs();
           soundEngine.stopAk47Foley();
@@ -3120,102 +3358,201 @@ export function BlockForceGame({
       let isAdsReload = false;
       const duelFrozen = mode === 'duel' && duelPhase !== 'fighting';
       if ((!pausedRef.current || mode === 'duel') && !gameOver) {
-        const allowCombatInput = !pausedRef.current && !duelFrozen;
-        // Discrete action triggers
-        if (inputRef.current.wantReload) {
-          inputRef.current.wantReload = false;
-          if (allowCombatInput) triggerReload();
-        }
-        if (inputRef.current.wantKit) {
-          inputRef.current.wantKit = false;
-          if (allowCombatInput) useTacticalKit();
-        }
-        medkitCooldown = Math.max(0, medkitCooldown - dt);
-        if (inputRef.current.wantMedkit) {
-          inputRef.current.wantMedkit = false;
-          if (allowCombatInput && mode !== 'duel' && medkitCooldown <= 0) {
-            if (medkits <= 0) {
-              banner = 'No Medkits';
-              bannerTimer = 1.0;
-            } else if (hp >= 100) {
-              banner = 'HP Full';
-              bannerTimer = 1.0;
+        const allowCombatInput = !pausedRef.current && !duelFrozen && !playerDying;
+        let speedNorm = 0;
+        let wantCrouch = false;
+        let actualSpeed = 0;
+        let targetEyeHeight = PLAYER_HEIGHT;
+
+        if (playerDying) {
+          deathTimer += dt;
+          deathVel.y -= 19.2 * dt;
+          deathPos.addScaledVector(deathVel, dt);
+          const dragRate = deathFloorHits > 0 ? 7.8 : 1.35;
+          deathVel.x = THREE.MathUtils.damp(deathVel.x, 0, dragRate, dt);
+          deathVel.z = THREE.MathUtils.damp(deathVel.z, 0, dragRate, dt);
+          resolveHorizontal(deathPos, 0.34);
+
+          const floorCamY = 0.22;
+          if (deathPos.y <= floorCamY) {
+            deathPos.y = floorCamY;
+            if (deathVel.y < -1.0) {
+              deathFloorHits += 1;
+              if (deathFloorHits === 1) {
+                deathImpactAt = deathTimer;
+                soundEngine.playBodyThud(0.92);
+              }
+              deathVel.y = -deathVel.y * (deathFloorHits === 1 ? 0.26 : 0.12);
+              shakeTrauma = Math.max(shakeTrauma, deathFloorHits === 1 ? 0.44 : 0.16);
             } else {
-              medkits -= 1;
-              const prevHp = hp;
-              hp = Math.min(100, hp + MEDKIT_HEAL_AMOUNT);
-              const gained = hp - prevHp;
-              medkitCooldown = MEDKIT_COOLDOWN;
-              healFlash = 0.65;
-              soundEngine.playClaim();
-              banner = `HP +${gained}`;
-              bannerTimer = 1.3;
+              deathVel.y = 0;
             }
           }
-        }
-        if (inputRef.current.wantInspect) {
-          inputRef.current.wantInspect = false;
-          const activeAnim = ak47Rig?.getActiveAction() ?? null;
-          const isShootingActive =
-            inputRef.current.firing ||
-            fireCooldown > 0 ||
-            muzzleFlashTimer > 0 ||
-            isFireAction(activeAnim);
-          // Lock out inspect while firing or shooting, during reload, or while inspect/reload animation has not ended
-          if (
-            !pausedRef.current &&
-            !isShootingActive &&
-            !reloading &&
-            pendingEmptyReloadTimer < 0 &&
-            boltDelayTimer < 0 &&
-            activeAnim !== `animation.${weaponAnimPrefix}.bolt` &&
-            !isReloadAction(activeAnim) &&
-            !isInspectAction(activeAnim) &&
-            ak47Rig
-          ) {
-            ak47Rig.playAction(
-              ammo > 0
-                ? `animation.${weaponAnimPrefix}.inspect`
-                : `animation.${weaponAnimPrefix}.emptyinspect`,
-            );
+
+          playerPos.copy(deathPos);
+          playerHorizVel.set(0, 0, 0);
+
+          // Eased head collapse rotation aligned directly with the fall direction
+          const fallP = THREE.MathUtils.clamp(deathTimer / 1.02, 0, 1);
+          const fallEase = fallP < 0.5 ? 2.4 * fallP * fallP : 1 - Math.pow(-2 * fallP + 2, 2.2) / 2;
+          let impactWobble = 0;
+          if (deathImpactAt >= 0) {
+            const sinceImpact = Math.max(0, deathTimer - deathImpactAt);
+            impactWobble = Math.exp(-6.5 * sinceImpact) * Math.sin(sinceImpact * 21) * 0.16;
           }
-        }
 
-        // Camera rotation from keyboard arrows fallback
-        const keyTurn = 1.9 * account.settings.sensitivity * dt;
-        if (!pausedRef.current) {
-          if (inputRef.current.keys.has('ArrowLeft')) yaw += keyTurn;
-          if (inputRef.current.keys.has('ArrowRight')) yaw -= keyTurn;
-        }
+          const curPitch =
+            THREE.MathUtils.lerp(deathPitchStart, deathPitchTarget, fallEase) + impactWobble * 0.45;
+          const curYaw = THREE.MathUtils.lerp(deathYawStart, deathYawTarget, fallEase);
+          const curRoll = deathRollTarget * fallEase + deathSideSign * impactWobble;
 
-        // Movement input (WASD + virtual joystick)
-        let mx = pausedRef.current ? 0 : inputRef.current.moveX;
-        let mz = pausedRef.current ? 0 : inputRef.current.moveZ;
-        if (!pausedRef.current) {
-          if (inputRef.current.keys.has('KeyA')) mx -= 1;
-          if (inputRef.current.keys.has('KeyD')) mx += 1;
-          if (inputRef.current.keys.has('KeyW')) mz -= 1;
-          if (inputRef.current.keys.has('KeyS')) mz += 1;
-        }
+          camera.position.copy(deathPos);
+          const deathEuler = new THREE.Euler(curPitch, curYaw, curRoll, 'YXZ');
+          camera.quaternion.setFromEuler(deathEuler);
 
-        _fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-        _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
-        _moveVec.set(0, 0, 0).addScaledVector(_fwd, -mz).addScaledVector(_right, mx);
-        if (duelFrozen) {
-          _moveVec.set(0, 0, 0);
-        } else if (_moveVec.lengthSq() > 1) {
-          _moveVec.normalize();
-        }
+          const shakeAmt = shakeTrauma * shakeTrauma;
+          if (shakeTrauma > 0.002) {
+            const sx = Math.sin(elapsed * 53) * shakeAmt;
+            const sy = Math.cos(elapsed * 61) * shakeAmt;
+            camera.position.x += sx * 0.08;
+            camera.position.y += sy * 0.08;
+            _camAnimEuler.set(sy * 0.035, sx * 0.025, Math.sin(elapsed * 47) * 0.04 * shakeAmt, 'ZYX');
+            camera.quaternion.multiply(_projQuat.setFromEuler(_camAnimEuler));
+            shakeTrauma = Math.max(0, shakeTrauma - dt * 2.15);
+          }
 
-        const wantCrouch =
-          inputRef.current.crouching ||
-          inputRef.current.keys.has('ShiftLeft') ||
-          inputRef.current.keys.has('ShiftRight') ||
-          inputRef.current.keys.has('ControlLeft') ||
-          inputRef.current.keys.has('ControlRight') ||
-          inputRef.current.keys.has('KeyC');
+          camera.getWorldDirection(_aimDir);
+          wallClampDist = 65;
+          adsBlend = THREE.MathUtils.damp(adsBlend, 0, 14, dt);
+          muzzleFlashTimer = 0;
+          muzzleFlashMesh.visible = false;
+          muzzleFlashLight.intensity = 0;
+          if (blastLightIntensity > 0.05) {
+            blastLightIntensity = THREE.MathUtils.damp(blastLightIntensity, 0, 11, dt);
+            blastFlashLight.intensity = blastLightIntensity;
+          } else {
+            blastFlashLight.intensity = 0;
+          }
+
+          // Drop weapon viewmodel out of hand as player collapses
+          const dropT = THREE.MathUtils.clamp(deathTimer / 0.52, 0, 1);
+          vmPivot.position.set(
+            vmBasePos.x + deathSideSign * dropT * 0.14,
+            vmBasePos.y - dropT * 0.42,
+            vmBasePos.z + dropT * 0.12,
+          );
+          vmPivot.rotation.set(-dropT * 0.65, deathSideSign * dropT * 0.4, deathSideSign * dropT * 0.85);
+          vmPivot.visible = dropT < 0.95;
+
+          deathEyeClose = evaluateEyelidClose(deathTimer);
+          const targetDeathFov = account.settings.fov - deathEyeClose * 8;
+          if (Math.abs(camera.fov - targetDeathFov) > 0.05) {
+            camera.fov = THREE.MathUtils.damp(camera.fov, targetDeathFov, 10, dt);
+            camera.updateProjectionMatrix();
+          }
+
+          camera.updateMatrixWorld();
+
+          if (deathPendingFinish && deathTimer >= DEATH_ANIM_DURATION) {
+            deathPendingFinish = false;
+            finishGame(false);
+          }
+        } else {
+          // Discrete action triggers
+          if (inputRef.current.wantReload) {
+            inputRef.current.wantReload = false;
+            if (allowCombatInput) triggerReload();
+          }
+          if (inputRef.current.wantKit) {
+            inputRef.current.wantKit = false;
+            if (allowCombatInput) useTacticalKit();
+          }
+          medkitCooldown = Math.max(0, medkitCooldown - dt);
+          if (inputRef.current.wantMedkit) {
+            inputRef.current.wantMedkit = false;
+            if (allowCombatInput && mode !== 'duel' && medkitCooldown <= 0) {
+              if (medkits <= 0) {
+                banner = 'No Medkits';
+                bannerTimer = 1.0;
+              } else if (hp >= 100) {
+                banner = 'HP Full';
+                bannerTimer = 1.0;
+              } else {
+                medkits -= 1;
+                const prevHp = hp;
+                hp = Math.min(100, hp + MEDKIT_HEAL_AMOUNT);
+                const gained = hp - prevHp;
+                medkitCooldown = MEDKIT_COOLDOWN;
+                healFlash = 0.65;
+                soundEngine.playClaim();
+                banner = `HP +${gained}`;
+                bannerTimer = 1.3;
+              }
+            }
+          }
+          if (inputRef.current.wantInspect) {
+            inputRef.current.wantInspect = false;
+            const activeAnim = ak47Rig?.getActiveAction() ?? null;
+            const isShootingActive =
+              inputRef.current.firing ||
+              fireCooldown > 0 ||
+              muzzleFlashTimer > 0 ||
+              isFireAction(activeAnim);
+            // Lock out inspect while firing or shooting, during reload, or while inspect/reload animation has not ended
+            if (
+              !pausedRef.current &&
+              !isShootingActive &&
+              !reloading &&
+              pendingEmptyReloadTimer < 0 &&
+              boltDelayTimer < 0 &&
+              activeAnim !== `animation.${weaponAnimPrefix}.bolt` &&
+              !isReloadAction(activeAnim) &&
+              !isInspectAction(activeAnim) &&
+              ak47Rig
+            ) {
+              ak47Rig.playAction(
+                ammo > 0
+                  ? `animation.${weaponAnimPrefix}.inspect`
+                  : `animation.${weaponAnimPrefix}.emptyinspect`,
+              );
+            }
+          }
+
+          // Camera rotation from keyboard arrows fallback
+          const keyTurn = 1.9 * account.settings.sensitivity * dt;
+          if (!pausedRef.current) {
+            if (inputRef.current.keys.has('ArrowLeft')) yaw += keyTurn;
+            if (inputRef.current.keys.has('ArrowRight')) yaw -= keyTurn;
+          }
+
+          // Movement input (WASD + virtual joystick)
+          let mx = pausedRef.current ? 0 : inputRef.current.moveX;
+          let mz = pausedRef.current ? 0 : inputRef.current.moveZ;
+          if (!pausedRef.current) {
+            if (inputRef.current.keys.has('KeyA')) mx -= 1;
+            if (inputRef.current.keys.has('KeyD')) mx += 1;
+            if (inputRef.current.keys.has('KeyW')) mz -= 1;
+            if (inputRef.current.keys.has('KeyS')) mz += 1;
+          }
+
+          _fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+          _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
+          _moveVec.set(0, 0, 0).addScaledVector(_fwd, -mz).addScaledVector(_right, mx);
+          if (duelFrozen) {
+            _moveVec.set(0, 0, 0);
+          } else if (_moveVec.lengthSq() > 1) {
+            _moveVec.normalize();
+          }
+
+          wantCrouch =
+            inputRef.current.crouching ||
+            inputRef.current.keys.has('ShiftLeft') ||
+            inputRef.current.keys.has('ShiftRight') ||
+            inputRef.current.keys.has('ControlLeft') ||
+            inputRef.current.keys.has('ControlRight') ||
+            inputRef.current.keys.has('KeyC');
         crouchBlend = THREE.MathUtils.damp(crouchBlend, wantCrouch ? 1 : 0, 11.5, dt);
-        const targetEyeHeight = THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend);
+        targetEyeHeight = THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend);
 
         const prevPosX = playerPos.x;
         const prevPosZ = playerPos.z;
@@ -3272,8 +3609,8 @@ export function BlockForceGame({
         // Actual horizontal displacement speed (stops head bob when pushing against a wall & feeds shell inheritance)
         const dispX = playerPos.x - prevPosX;
         const dispZ = playerPos.z - prevPosZ;
-        const actualSpeed = dt > 1e-4 ? Math.hypot(dispX, dispZ) / dt : 0;
-        const speedNorm = THREE.MathUtils.clamp(actualSpeed / speed, 0, 1);
+        actualSpeed = dt > 1e-4 ? Math.hypot(dispX, dispZ) / dt : 0;
+        speedNorm = THREE.MathUtils.clamp(actualSpeed / speed, 0, 1);
         if (dt > 1e-4) {
           playerHorizVel.set(
             THREE.MathUtils.clamp(dispX / dt, -12, 12),
@@ -3663,6 +4000,7 @@ export function BlockForceGame({
         } else {
           muzzleFlashLight.intensity = 0;
         }
+        } // end if (!playerDying)
 
         // Update primed TNT charges (with authentic Minecraft white flash & rising fuse smoke)
         for (let i = tntBombs.length - 1; i >= 0; i--) {
@@ -3723,6 +4061,9 @@ export function BlockForceGame({
 
           if (b.fuse <= 0) {
             spawnExplosion(b.pos);
+            for (let rIdx = 0; rIdx < ragdolls.length; rIdx++) {
+              applyBlastToRagdoll(ragdolls[rIdx], b.pos, 7.6, 1.18);
+            }
             if (mode === 'duel' && duelOppAlive && duelPhase === 'fighting' && duelRoomId) {
               const distOpp = oppPos.distanceTo(b.pos);
               if (distOpp < 6.4) {
@@ -3741,16 +4082,18 @@ export function BlockForceGame({
                 away.y = 0;
                 if (away.lengthSq() > 0.001) {
                   away.normalize();
-                  e.pos.addScaledVector(away, (1 - d / 7.2) * 2.2);
+                  e.pos.addScaledVector(away, (1 - d / 7.2) * 1.1);
                   resolveHorizontal(e.pos, 0.55);
+                } else {
+                  away.set(0, 0, 1);
                 }
                 if (e.hp <= 0) {
                   kills += 1;
                   score += e.variant === 'heavy' ? 180 : 120;
                   killTimer = 0.25;
                   spawnParticles(e.pos.clone().add(new THREE.Vector3(0, 1, 0)), '#ff4b3a', 12, 6);
-                  dynamicGroup.remove(e.rig.group);
-                  e.rig.dispose();
+                  const blastPower = 0.95 + (1 - d / 7.2) * 0.7;
+                  spawnEnemyRagdoll(e, b.pos, away, blastPower, true);
                   enemies.splice(eIdx, 1);
                 }
               }
@@ -3779,7 +4122,7 @@ export function BlockForceGame({
             });
           }
           duelMoveSyncTimer += dt;
-          if (duelRoomId && duelMoveSyncTimer >= 0.04) {
+          if (duelRoomId && !playerDying && duelMoveSyncTimer >= 0.04) {
             duelMoveSyncTimer = 0;
             multiplayerClient.sendDuelMove({
               roomId: duelRoomId,
@@ -4071,8 +4414,8 @@ export function BlockForceGame({
                   killTimer = 0.25;
                   soundEngine.playHit(true);
                   spawnParticles(_tmpV2, '#ff453a', 10, 6);
-                  dynamicGroup.remove(e.rig.group);
-                  e.rig.dispose();
+                  const killPower = p.damage >= 80 ? 1.55 : 1.05;
+                  spawnEnemyRagdoll(e, _tmpV2, _tmpSegDir, killPower, false);
                   enemies.splice(bestEnemyIdx, 1);
                 } else {
                   soundEngine.playHit(false);
@@ -4106,17 +4449,36 @@ export function BlockForceGame({
                 solidHit = null;
               }
             }
-          } else if (!p.fromPlayer && p.damage > 0 && segLen > 1e-4) {
+          } else if (!p.fromPlayer && p.damage > 0 && segLen > 1e-4 && !playerDying) {
             _tmpV2.copy(playerPos).sub(_tmpPrevPos);
             const proj = THREE.MathUtils.clamp(_tmpV2.dot(_tmpSegDir), 0, solidDist);
             _tmpV3.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, proj);
             if (_tmpV3.distanceToSquared(playerPos) < 0.92 * 0.92) {
               hp = Math.max(0, hp - p.damage);
+              lastDamageDir.set(p.vel.x, 0, p.vel.z);
+              if (lastDamageDir.lengthSq() < 1e-4) {
+                lastDamageDir.subVectors(playerPos, _tmpPrevPos).setY(0);
+              }
               triggerBloodHit(p.damage);
               remove = true;
               solidHit = null;
               if (hp <= 0) {
-                finishGame(false);
+                startPlayerDeath(lastDamageDir, true);
+              }
+            }
+          }
+
+          // Allow bullets from any side to physically kick settled/falling ragdolls
+          if (!remove && segLen > 1e-4 && ragdolls.length > 0) {
+            const pEnd = _tmpV4.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, solidDist);
+            const powerScale = p.damage >= 80 ? 1.55 : 1.0;
+            for (let ri = 0; ri < ragdolls.length; ri++) {
+              const hitRg = hitRagdollWithSegment(ragdolls[ri], _tmpPrevPos, pEnd, powerScale);
+              if (hitRg) {
+                spawnParticles(hitRg.point, '#a31c1c', 4, 3.0);
+                remove = true;
+                solidHit = null;
+                break;
               }
             }
           }
@@ -4239,6 +4601,32 @@ export function BlockForceGame({
           }
           const remain = 1 - bh.life / bh.maxLife;
           bh.mesh.scale.setScalar(remain < 0.12 ? Math.max(0.01, remain / 0.12) : 1);
+        }
+
+        // Step articulated ragdoll physics, floor/collider collisions, and realistic player push interaction
+        const playerFootY = Math.max(0, playerPos.y - THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend));
+        for (let ri = ragdolls.length - 1; ri >= 0; ri--) {
+          const rg = ragdolls[ri];
+          if (!playerDying && !gameOver) {
+            const pushStrength = applyPlayerPushToRagdoll(
+              rg,
+              playerPos,
+              playerFootY,
+              playerHorizVel,
+              PLAYER_RADIUS,
+              dt,
+            );
+            if (pushStrength > 0.28 && elapsed - rg.lastPushSoundAt > 0.34) {
+              rg.lastPushSoundAt = elapsed;
+              soundEngine.playBodyThud(0.24 + pushStrength * 0.22);
+              shakeTrauma = Math.max(shakeTrauma, pushStrength * 0.028);
+            }
+          }
+          if (!stepRagdollPhysics(rg, dt, colliders)) {
+            dynamicGroup.remove(rg.visual.group);
+            rg.dispose();
+            ragdolls.splice(ri, 1);
+          }
         }
 
         // True 8-corner oriented-box rigid-body physics for ejected spent casings & dropped magazines
@@ -5271,12 +5659,13 @@ export function BlockForceGame({
       camera.updateProjectionMatrix();
       camera.layers.set(0);
 
-      // Update crosshair & damage vignette directly via DOM refs every frame (silky 60fps, ZERO React lag)
-      const isAimingNow = adsBlend > 0.25;
+      // Update crosshair, eyelids & damage vignette directly via DOM refs every frame (silky 60fps, ZERO React lag)
+      const isAimingNow = !playerDying && adsBlend > 0.25;
       const cw = crosshairWrapRef.current;
       if (cw) {
-        cw.style.display = pausedRef.current || gameOver || isAimingNow ? 'none' : 'flex';
+        cw.style.display = pausedRef.current || gameOver || playerDying || isAimingNow ? 'none' : 'flex';
       }
+      updateEyelidOverlayDom(playerDying ? deathEyeClose : 0);
       const ci = crosshairInnerRef.current;
       if (ci) {
         ci.style.transform = killTimer > 0 ? 'scale(1.25)' : hitTimer > 0 ? 'scale(1.1)' : 'scale(1)';
@@ -5307,7 +5696,7 @@ export function BlockForceGame({
         crosshairBottomRef.current.style.transform = `translate(-50%, ${gap}px)`;
       }
       if (scopeVignetteRef.current) {
-        if (adsBlend > 0.01 && !gameOver) {
+        if (adsBlend > 0.01 && !gameOver && !playerDying) {
           const isSniper = primaryWeapon.id === 'awp';
           const edgeAlpha = adsBlend * (isSniper ? 0.9 : 0.64);
           const midAlpha = adsBlend * (isSniper ? 0.38 : 0.22);
@@ -5808,6 +6197,53 @@ export function BlockForceGame({
           <rect x="19" y="2" width="1" height="4" fill="#780808" />
           <rect x="19" y="7" width="1" height="1" fill="#9e1010" />
         </svg>
+      </div>
+
+      {/* Realistic Death Eyelid Closing Overlay (soft feathered upper & lower eyelids + blackout tunnel blur) */}
+      <div
+        ref={deathEyeWrapRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-[15] overflow-hidden"
+        style={{ display: 'none' }}
+      >
+        <div
+          ref={deathTunnelRef}
+          className="absolute inset-0"
+          style={{
+            opacity: 0,
+            background:
+              'radial-gradient(ellipse at center, rgba(10,0,0,0.12) 22%, rgba(6,0,0,0.62) 64%, rgba(0,0,0,0.96) 100%)',
+          }}
+        />
+        <div
+          ref={topEyelidRef}
+          className="absolute top-0 left-[-6%] w-[112%]"
+          style={{
+            height: '68vh',
+            transform: 'translate3d(0, -100%, 0)',
+            borderBottomLeftRadius: '50% 44px',
+            borderBottomRightRadius: '50% 44px',
+            background:
+              'linear-gradient(to bottom, #010102 0%, #020203 72%, rgba(8,2,2,0.94) 86%, rgba(16,3,3,0.48) 94%, rgba(0,0,0,0) 100%)',
+          }}
+        />
+        <div
+          ref={bottomEyelidRef}
+          className="absolute bottom-0 left-[-6%] w-[112%]"
+          style={{
+            height: '48vh',
+            transform: 'translate3d(0, 100%, 0)',
+            borderTopLeftRadius: '50% 34px',
+            borderTopRightRadius: '50% 34px',
+            background:
+              'linear-gradient(to top, #010102 0%, #020203 70%, rgba(8,2,2,0.94) 85%, rgba(16,3,3,0.48) 93%, rgba(0,0,0,0) 100%)',
+          }}
+        />
+        <div
+          ref={deathBlackoutRef}
+          className="absolute inset-0 bg-black"
+          style={{ opacity: 0 }}
+        />
       </div>
 
       {/* Center Crosshair (hidden while scoping ADS; no center dot; turns red when aimed at an enemy; updated via refs for silky 60fps) */}
