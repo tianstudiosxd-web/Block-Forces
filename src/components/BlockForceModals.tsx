@@ -1049,24 +1049,26 @@ export function SettingsModal({
               {settings.showFps ? 'On' : 'Off'}
             </button>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-mc-ten text-xs text-white sm:text-sm">Keybind Guide</span>
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playClick();
-                onChange({
-                  ...settings,
-                  showKeybindGuide: settings.showKeybindGuide === false ? true : false,
-                });
-              }}
-              className={`font-mc-ten min-h-[38px] cursor-pointer px-4 py-1.5 text-xs uppercase ${
-                settings.showKeybindGuide !== false ? 'ore-btn-green' : 'ore-btn-stone'
-              }`}
-            >
-              {settings.showKeybindGuide !== false ? 'On' : 'Off'}
-            </button>
-          </div>
+          {!isTouchHudDevice && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mc-ten text-xs text-white sm:text-sm">Keybind Guide</span>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChange({
+                    ...settings,
+                    showKeybindGuide: settings.showKeybindGuide === false ? true : false,
+                  });
+                }}
+                className={`font-mc-ten min-h-[38px] cursor-pointer px-4 py-1.5 text-xs uppercase ${
+                  settings.showKeybindGuide !== false ? 'ore-btn-green' : 'ore-btn-stone'
+                }`}
+              >
+                {settings.showKeybindGuide !== false ? 'On' : 'Off'}
+              </button>
+            </div>
+          )}
         </section>
 
         {/* System actions */}

@@ -202,6 +202,7 @@ export function BlockForceGame({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const scopeVignetteRef = useRef<HTMLDivElement | null>(null);
   const damageVignetteRef = useRef<HTMLDivElement | null>(null);
+  const healVignetteRef = useRef<HTMLDivElement | null>(null);
   const bloodSplatterRef = useRef<HTMLDivElement | null>(null);
   const bloodMidRef = useRef<HTMLDivElement | null>(null);
   const bloodHeavyRef = useRef<HTMLDivElement | null>(null);
@@ -3376,13 +3377,17 @@ export function BlockForceGame({
     let lastCrossColor = '';
     let lastCrossGap = -1;
     let lastScopeOpacity = '';
-    let lastScopeBg = '';
-    let lastScopeShadow = '';
-    let lastDmgBg = '';
-    let lastDmgShadow = '';
+    let lastScopeVis = '';
+    let lastDmgOpacity = '';
+    let lastDmgVis = '';
+    let lastHealOpacity = '';
+    let lastHealVis = '';
     let lastBlood1 = '';
+    let lastBlood1Vis = '';
     let lastBlood2 = '';
+    let lastBlood2Vis = '';
     let lastBlood3 = '';
+    let lastBlood3Vis = '';
     const baseDpr = renderer.getPixelRatio();
     let currentDpr = baseDpr;
     let dprAdjustAccum = 0;
@@ -5768,40 +5773,18 @@ export function BlockForceGame({
         if (crosshairTopRef.current) crosshairTopRef.current.style.transform = `translate(-50%, -${gap + 6}px)`;
         if (crosshairBottomRef.current) crosshairBottomRef.current.style.transform = `translate(-50%, ${gap}px)`;
       }
+      // Helper: GPU-only quantized opacity + visibility toggle (zero layout/paint cost)
       if (scopeVignetteRef.current) {
-        if (adsBlend > 0.01 && !gameOver && !playerDying) {
-          const isSniper = primaryWeapon.id === 'awp';
-          const edgeAlpha = (adsBlend * (isSniper ? 0.9 : 0.64)).toFixed(3);
-          const midAlpha = (adsBlend * (isSniper ? 0.38 : 0.22)).toFixed(3);
-          const innerStop = isSniper ? '32%' : '42%';
-          const midStop = isSniper ? '64%' : '72%';
-          const nextBg = `radial-gradient(ellipse at center, rgba(0,0,0,0) ${innerStop}, rgba(0,0,0,${midAlpha}) ${midStop}, rgba(0,0,0,${edgeAlpha}) 100%)`;
-          const nextShadow = `inset 0 0 clamp(48px, 14vmin, 180px) rgba(0, 0, 0, ${(adsBlend * (isSniper ? 0.78 : 0.48)).toFixed(3)})`;
-          if (lastScopeOpacity !== '1') {
-            lastScopeOpacity = '1';
-            scopeVignetteRef.current.style.opacity = '1';
-          }
-          if (nextBg !== lastScopeBg) {
-            lastScopeBg = nextBg;
-            scopeVignetteRef.current.style.background = nextBg;
-          }
-          if (nextShadow !== lastScopeShadow) {
-            lastScopeShadow = nextShadow;
-            scopeVignetteRef.current.style.boxShadow = nextShadow;
-          }
-        } else {
-          if (lastScopeOpacity !== '0') {
-            lastScopeOpacity = '0';
-            scopeVignetteRef.current.style.opacity = '0';
-          }
-          if (lastScopeBg !== 'none') {
-            lastScopeBg = 'none';
-            scopeVignetteRef.current.style.background = 'none';
-          }
-          if (lastScopeShadow !== 'none') {
-            lastScopeShadow = 'none';
-            scopeVignetteRef.current.style.boxShadow = 'none';
-          }
+        const showScope = adsBlend > 0.01 && !gameOver && !playerDying;
+        const nextVis = showScope ? 'visible' : 'hidden';
+        const nextOp = showScope ? (Math.round(THREE.MathUtils.clamp(adsBlend, 0, 1) * 100) / 100).toFixed(2) : '0';
+        if (nextVis !== lastScopeVis) {
+          lastScopeVis = nextVis;
+          scopeVignetteRef.current.style.visibility = nextVis;
+        }
+        if (nextOp !== lastScopeOpacity) {
+          lastScopeOpacity = nextOp;
+          scopeVignetteRef.current.style.opacity = nextOp;
         }
       }
       const missingHpRatio = THREE.MathUtils.clamp((100 - hp) / 100, 0, 1);
@@ -5821,44 +5804,69 @@ export function BlockForceGame({
         1,
       );
       if (damageVignetteRef.current) {
-        const nextDmgBg =
-          bloodIntensity > 0.008
-            ? `radial-gradient(ellipse at center, rgba(110, 4, 4, 0) 40%, rgba(110, 6, 6, ${(bloodIntensity * 0.24).toFixed(3)}) 74%, rgba(70, 2, 2, ${(bloodIntensity * 0.62).toFixed(3)}) 100%)`
-            : 'none';
-        if (nextDmgBg !== lastDmgBg) {
-          lastDmgBg = nextDmgBg;
-          damageVignetteRef.current.style.background = nextDmgBg;
+        const showDmg = bloodIntensity > 0.01;
+        const nextVis = showDmg ? 'visible' : 'hidden';
+        const nextOp = showDmg ? (Math.round(bloodIntensity * 100) / 100).toFixed(2) : '0';
+        if (nextVis !== lastDmgVis) {
+          lastDmgVis = nextVis;
+          damageVignetteRef.current.style.visibility = nextVis;
         }
-        const nextDmgShadow =
-          healFlash > 0.01
-            ? `inset 0 0 clamp(48px, 13vmin, 150px) rgba(99, 194, 65, ${(healFlash * 0.62).toFixed(3)})`
-            : bloodIntensity > 0.008
-              ? `inset 0 0 clamp(32px, 10vmin, 120px) rgba(140, 10, 10, ${(bloodIntensity * 0.68).toFixed(3)})`
-              : 'none';
-        if (nextDmgShadow !== lastDmgShadow) {
-          lastDmgShadow = nextDmgShadow;
-          damageVignetteRef.current.style.boxShadow = nextDmgShadow;
+        if (nextOp !== lastDmgOpacity) {
+          lastDmgOpacity = nextOp;
+          damageVignetteRef.current.style.opacity = nextOp;
+        }
+      }
+      if (healVignetteRef.current) {
+        const showHeal = healFlash > 0.01;
+        const nextVis = showHeal ? 'visible' : 'hidden';
+        const nextOp = showHeal ? (Math.round(THREE.MathUtils.clamp(healFlash, 0, 1) * 100) / 100).toFixed(2) : '0';
+        if (nextVis !== lastHealVis) {
+          lastHealVis = nextVis;
+          healVignetteRef.current.style.visibility = nextVis;
+        }
+        if (nextOp !== lastHealOpacity) {
+          lastHealOpacity = nextOp;
+          healVignetteRef.current.style.opacity = nextOp;
         }
       }
       if (bloodSplatterRef.current) {
-        const nextB1 =
-          bloodIntensity > 0.008
-            ? THREE.MathUtils.clamp(Math.pow(bloodIntensity, 0.65) * 0.96, 0, 1).toFixed(3)
-            : '0';
+        const showB1 = bloodIntensity > 0.01;
+        const nextVis = showB1 ? 'visible' : 'hidden';
+        const nextB1 = showB1
+          ? (Math.round(THREE.MathUtils.clamp(Math.pow(bloodIntensity, 0.65) * 0.96, 0, 1) * 100) / 100).toFixed(2)
+          : '0';
+        if (nextVis !== lastBlood1Vis) {
+          lastBlood1Vis = nextVis;
+          bloodSplatterRef.current.style.visibility = nextVis;
+        }
         if (nextB1 !== lastBlood1) {
           lastBlood1 = nextB1;
           bloodSplatterRef.current.style.opacity = nextB1;
         }
       }
       if (bloodMidRef.current) {
-        const nextB2 = (THREE.MathUtils.clamp((bloodIntensity - 0.16) / 0.44, 0, 1) * 0.96).toFixed(3);
+        const rawB2 = THREE.MathUtils.clamp((bloodIntensity - 0.16) / 0.44, 0, 1) * 0.96;
+        const showB2 = rawB2 > 0.01;
+        const nextVis = showB2 ? 'visible' : 'hidden';
+        const nextB2 = showB2 ? (Math.round(rawB2 * 100) / 100).toFixed(2) : '0';
+        if (nextVis !== lastBlood2Vis) {
+          lastBlood2Vis = nextVis;
+          bloodMidRef.current.style.visibility = nextVis;
+        }
         if (nextB2 !== lastBlood2) {
           lastBlood2 = nextB2;
           bloodMidRef.current.style.opacity = nextB2;
         }
       }
       if (bloodHeavyRef.current) {
-        const nextB3 = (THREE.MathUtils.clamp((bloodIntensity - 0.44) / 0.4, 0, 1) * 0.96).toFixed(3);
+        const rawB3 = THREE.MathUtils.clamp((bloodIntensity - 0.44) / 0.4, 0, 1) * 0.96;
+        const showB3 = rawB3 > 0.01;
+        const nextVis = showB3 ? 'visible' : 'hidden';
+        const nextB3 = showB3 ? (Math.round(rawB3 * 100) / 100).toFixed(2) : '0';
+        if (nextVis !== lastBlood3Vis) {
+          lastBlood3Vis = nextVis;
+          bloodHeavyRef.current.style.visibility = nextVis;
+        }
         if (nextB3 !== lastBlood3) {
           lastBlood3 = nextB3;
           bloodHeavyRef.current.style.opacity = nextB3;
@@ -6077,27 +6085,68 @@ export function BlockForceGame({
       {/* Live 3D First-Person Arena */}
       <div ref={mountRef} className="absolute inset-0 h-full w-full" />
 
-      {/* Scope / ADS focus vignette (responsive across all devices, updated via ref) */}
+      {/* Scope / ADS focus vignette — static GPU-composited gradient, opacity-only animation (zero repaints) */}
       <div
         ref={scopeVignetteRef}
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-[5]"
-        style={{ opacity: 0 }}
+        style={{
+          opacity: 0,
+          visibility: 'hidden',
+          willChange: 'opacity',
+          transform: 'translateZ(0)',
+          contain: 'strict',
+          background:
+            activeWeapon.id === 'awp'
+              ? 'radial-gradient(ellipse at center, rgba(0,0,0,0) 28%, rgba(0,0,0,0.40) 60%, rgba(0,0,0,0.88) 88%, rgba(0,0,0,0.96) 100%)'
+              : 'radial-gradient(ellipse at center, rgba(0,0,0,0) 40%, rgba(0,0,0,0.24) 68%, rgba(0,0,0,0.60) 90%, rgba(0,0,0,0.74) 100%)',
+        }}
       />
 
-      {/* Damage red vignette & heal glow (updated via ref for zero-re-render performance) */}
+      {/* Damage red vignette — static GPU-composited gradient, opacity-only animation (zero box-shadow blur) */}
       <div
         ref={damageVignetteRef}
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-[6]"
+        style={{
+          opacity: 0,
+          visibility: 'hidden',
+          willChange: 'opacity',
+          transform: 'translateZ(0)',
+          contain: 'strict',
+          background:
+            'radial-gradient(ellipse at center, rgba(110,4,4,0) 38%, rgba(110,6,6,0.22) 68%, rgba(120,8,8,0.50) 88%, rgba(70,2,2,0.78) 100%)',
+        }}
       />
 
-      {/* Blocky Minecraft-style blood overlay — Tier 1 (persists whenever HP < 100, clears gradually on heal) */}
+      {/* Heal green vignette — static GPU-composited gradient, opacity-only animation */}
+      <div
+        ref={healVignetteRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-[6]"
+        style={{
+          opacity: 0,
+          visibility: 'hidden',
+          willChange: 'opacity',
+          transform: 'translateZ(0)',
+          contain: 'strict',
+          background:
+            'radial-gradient(ellipse at center, rgba(99,194,65,0) 44%, rgba(99,194,65,0.16) 76%, rgba(99,194,65,0.55) 100%)',
+        }}
+      />
+
+      {/* Blocky Minecraft-style blood overlay — Tier 1 (GPU layer, hidden when idle) */}
       <div
         ref={bloodSplatterRef}
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-[7]"
-        style={{ opacity: 0, imageRendering: 'pixelated' }}
+        style={{
+          opacity: 0,
+          visibility: 'hidden',
+          willChange: 'opacity',
+          transform: 'translateZ(0)',
+          contain: 'strict',
+        }}
       >
         {/* Top-left crisp square pixels */}
         <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute top-0 left-0 h-[44vmin] w-[44vmin] max-h-[48vh] max-w-[46vw]">
@@ -6149,12 +6198,18 @@ export function BlockForceGame({
         </svg>
       </div>
 
-      {/* Blocky Minecraft-style blood overlay — Tier 2 (moderate damage / sustained hurt) */}
+      {/* Blocky Minecraft-style blood overlay — Tier 2 (GPU layer, hidden when idle) */}
       <div
         ref={bloodMidRef}
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-[7]"
-        style={{ opacity: 0, imageRendering: 'pixelated' }}
+        style={{
+          opacity: 0,
+          visibility: 'hidden',
+          willChange: 'opacity',
+          transform: 'translateZ(0)',
+          contain: 'strict',
+        }}
       >
         <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute top-0 left-0 h-[44vmin] w-[44vmin] max-h-[48vh] max-w-[46vw]">
           <rect x="0" y="0" width="6" height="2" fill="#360202" />
@@ -6221,12 +6276,18 @@ export function BlockForceGame({
         </svg>
       </div>
 
-      {/* Blocky Minecraft-style blood overlay — Tier 3 (heavy hit / low HP pools & pixel drips) */}
+      {/* Blocky Minecraft-style blood overlay — Tier 3 (GPU layer, hidden when idle) */}
       <div
         ref={bloodHeavyRef}
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-[7]"
-        style={{ opacity: 0, imageRendering: 'pixelated' }}
+        style={{
+          opacity: 0,
+          visibility: 'hidden',
+          willChange: 'opacity',
+          transform: 'translateZ(0)',
+          contain: 'strict',
+        }}
       >
         <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="absolute top-0 left-0 h-[46vmin] w-[46vmin] max-h-[50vh] max-w-[48vw]">
           <rect x="0" y="0" width="8" height="3" fill="#360202" />
