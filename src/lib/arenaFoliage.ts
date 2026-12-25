@@ -403,11 +403,15 @@ export function createArenaNatureLayer(options: {
     [0, 1],
   ];
 
+  // Shared trunk geometry & batch positions so all oak logs render in a single draw call
+  const trunkBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+  geos.push(trunkBoxGeo);
+  const trunkMatrices: THREE.Matrix4[] = [];
+  const trunkDummy = new THREE.Object3D();
+
   // Standard Minecraft Oak Tree builder (1 block = 1 unit)
   const createMinecraftTree = (baseX: number, baseZ: number) => {
     const trunkHeight = 5;
-    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    geos.push(boxGeo);
 
     const keyOf = (x: number, y: number, z: number) => `${x},${y},${z}`;
     const trunkSet = new Set<string>();
@@ -415,11 +419,11 @@ export function createArenaNatureLayer(options: {
     // Trunk (5 blocks high with side bark and top ring textures)
     for (let y = 0; y < trunkHeight; y++) {
       trunkSet.add(keyOf(0, y, 0));
-      const mesh = new THREE.Mesh(boxGeo, logMats);
-      mesh.position.set(baseX, y + 0.5, baseZ);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      group.add(mesh);
+      trunkDummy.position.set(baseX, y + 0.5, baseZ);
+      trunkDummy.rotation.set(0, 0, 0);
+      trunkDummy.scale.set(1, 1, 1);
+      trunkDummy.updateMatrix();
+      trunkMatrices.push(trunkDummy.matrix.clone());
     }
 
     // Collect non-overlapping leaf voxel coordinates (classic Minecraft oak canopy)
@@ -482,11 +486,14 @@ export function createArenaNatureLayer(options: {
     leavesGeo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
     leavesGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     leavesGeo.setIndex(idx);
+    leavesGeo.computeBoundingSphere();
     geos.push(leavesGeo);
 
     const leavesMesh = new THREE.Mesh(leavesGeo, leavesMat);
     leavesMesh.castShadow = true;
     leavesMesh.receiveShadow = true;
+    leavesMesh.updateMatrix();
+    leavesMesh.matrixAutoUpdate = false;
     group.add(leavesMesh);
 
     // Add colliders for trunk and leaves
@@ -525,6 +532,20 @@ export function createArenaNatureLayer(options: {
 
   for (const tp of treePositions) {
     createMinecraftTree(tp.x, tp.z);
+  }
+
+  if (trunkMatrices.length > 0) {
+    const trunkInst = new THREE.InstancedMesh(trunkBoxGeo, logMats, trunkMatrices.length);
+    for (let i = 0; i < trunkMatrices.length; i++) {
+      trunkInst.setMatrixAt(i, trunkMatrices[i]);
+    }
+    trunkInst.instanceMatrix.needsUpdate = true;
+    trunkInst.computeBoundingSphere();
+    trunkInst.castShadow = true;
+    trunkInst.receiveShadow = true;
+    trunkInst.updateMatrix();
+    trunkInst.matrixAutoUpdate = false;
+    group.add(trunkInst);
   }
 
   // Instanced Meadow Grass — naturally sparse regional patches with bare clearings

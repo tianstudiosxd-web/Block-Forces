@@ -514,14 +514,15 @@ export function createOperatorCharacter(
   });
   root.add(humanoid.root);
 
-  // Mount selected primary weapon diagonally slung across the player's back (resting flush on vest back plate when mounted)
+  // Mount selected primary weapon diagonally slung across the player's back (proportional to held weapon size relative to torso)
   const isAwp = weaponId === 'awp';
-  const WEAPON_SCALE_MULTIPLIER = isAwp ? 5.8 : 6.8;
+  const WEAPON_SCALE_MULTIPLIER = isAwp ? 7.8 : 9.2;
+  const baseMountZ = isAwp ? 3.43 : 3.30;
   const weaponMount = new THREE.Group();
   weaponMount.rotation.order = 'ZYX';
   const baseMountPos = isAwp
-    ? new THREE.Vector3(0.95, -5.70, 3.22)
-    : new THREE.Vector3(1.35, -5.85, 3.08);
+    ? new THREE.Vector3(0.95, -5.70, baseMountZ)
+    : new THREE.Vector3(1.35, -5.85, baseMountZ);
   const baseMountRot = new THREE.Vector3(0, -Math.PI / 2, isAwp ? 0.88 : 0.82);
   weaponMount.position.copy(baseMountPos);
   weaponMount.rotation.set(baseMountRot.x, baseMountRot.y, baseMountRot.z);
@@ -535,7 +536,7 @@ export function createOperatorCharacter(
     onMounted: (slot, id) => {
       if (slot === 'armor') {
         const vestOffset = getArmorVestSpec(id as EquippedArmorGear['armor']).backWeaponOffsetZ ?? 0;
-        baseMountPos.z = (isAwp ? 3.22 : 3.08) + vestOffset;
+        baseMountPos.z = baseMountZ + vestOffset;
         weaponMount.position.z = baseMountPos.z;
       }
     },
@@ -556,9 +557,9 @@ export function createOperatorCharacter(
       }
       // Center Bedrock rig bounding box onto the back-sling pivot so it rests flush on the torso back
       rig.root.position.set(
-        isAwp ? -1.40 : -1.47,
-        isAwp ? -8.17 : -8.68,
-        isAwp ? 7.51 : 5.47,
+        isAwp ? -1.88 : -1.99,
+        isAwp ? -10.99 : -11.74,
+        isAwp ? 10.10 : 7.40,
       );
       loadedWeapon = rig;
       weaponMount.add(rig.root);
@@ -1459,6 +1460,8 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     mesh.position.set(x, y + h / 2, z);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
+    mesh.updateMatrix();
+    mesh.matrixAutoUpdate = false;
     group.add(mesh);
 
     if (collide) {

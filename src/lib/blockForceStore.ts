@@ -263,6 +263,7 @@ export function createDefaultSettings(): GameSettings {
     invertY: false,
     graphics: 'balanced',
     showFps: false,
+    showKeybindGuide: true,
     fov: 74,
     touchHud: cloneDefaultTouchHudLayout(),
   };

@@ -69,6 +69,7 @@ import {
 } from '../lib/touchHud';
 import { BlockKitIcon3D } from './BlockKitIcon3D';
 import { MedkitIcon3D } from './MedkitIcon3D';
+import { WeaponSilhouetteIcon } from './WeaponSilhouetteIcon';
 
 interface BlockForceGameProps {
   mode: GameModeId;
@@ -749,6 +750,13 @@ export function BlockForceGame({
     volumetricFog.applyToMaterial(sharedBulletHoleMat);
     gunSmokeMats.forEach((m) => volumetricFog.applyToMaterial(m));
     volumetricFog.applyToMaterial(impactDustMat);
+    const fuseSmokeMat = new THREE.MeshBasicMaterial({
+      color: '#dcd9d0',
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    volumetricFog.applyToMaterial(fuseSmokeMat);
     const particleGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
     const leafFlakeGeo = new THREE.PlaneGeometry(0.28, 0.28);
     const smokeCubeGeo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
@@ -960,36 +968,59 @@ export function BlockForceGame({
       return 1.0;
     };
 
+    let lastEyeDisplay = '';
+    let lastEyeTop = '';
+    let lastEyeBottom = '';
+    let lastEyeTunnelOpacity = '';
+    let lastEyeTunnelBlur = '';
+    let lastEyeBlackout = '';
     const updateEyelidOverlayDom = (closeAmt: number) => {
       const wrap = deathEyeWrapRef.current;
       if (!wrap) return;
       if (closeAmt <= 0.002) {
-        if (wrap.style.display !== 'none') {
+        if (lastEyeDisplay !== 'none') {
+          lastEyeDisplay = 'none';
           wrap.style.display = 'none';
         }
         return;
       }
-      if (wrap.style.display !== 'block') {
+      if (lastEyeDisplay !== 'block') {
+        lastEyeDisplay = 'block';
         wrap.style.display = 'block';
       }
       const c = THREE.MathUtils.clamp(closeAmt, 0, 1);
       if (topEyelidRef.current) {
-        const ty = -100 + c * 100;
-        topEyelidRef.current.style.transform = `translate3d(0, ${ty.toFixed(2)}%, 0)`;
+        const ty = `translate3d(0, ${(-100 + c * 100).toFixed(2)}%, 0)`;
+        if (ty !== lastEyeTop) {
+          lastEyeTop = ty;
+          topEyelidRef.current.style.transform = ty;
+        }
       }
       if (bottomEyelidRef.current) {
-        const by = (1 - c) * 100;
-        bottomEyelidRef.current.style.transform = `translate3d(0, ${by.toFixed(2)}%, 0)`;
+        const by = `translate3d(0, ${((1 - c) * 100).toFixed(2)}%, 0)`;
+        if (by !== lastEyeBottom) {
+          lastEyeBottom = by;
+          bottomEyelidRef.current.style.transform = by;
+        }
       }
       if (deathTunnelRef.current) {
-        const blurPx = (c * 3.8).toFixed(2);
         const dimOpacity = THREE.MathUtils.clamp(c * 0.82, 0, 0.82).toFixed(3);
-        deathTunnelRef.current.style.opacity = dimOpacity;
-        deathTunnelRef.current.style.backdropFilter = `blur(${blurPx}px)`;
+        const blurStyle = `blur(${(c * 3.8).toFixed(2)}px)`;
+        if (dimOpacity !== lastEyeTunnelOpacity) {
+          lastEyeTunnelOpacity = dimOpacity;
+          deathTunnelRef.current.style.opacity = dimOpacity;
+        }
+        if (blurStyle !== lastEyeTunnelBlur) {
+          lastEyeTunnelBlur = blurStyle;
+          deathTunnelRef.current.style.backdropFilter = blurStyle;
+        }
       }
       if (deathBlackoutRef.current) {
-        const seal = THREE.MathUtils.clamp((c - 0.86) / 0.14, 0, 1);
-        deathBlackoutRef.current.style.opacity = seal.toFixed(3);
+        const seal = THREE.MathUtils.clamp((c - 0.86) / 0.14, 0, 1).toFixed(3);
+        if (seal !== lastEyeBlackout) {
+          lastEyeBlackout = seal;
+          deathBlackoutRef.current.style.opacity = seal;
+        }
       }
     };
 
@@ -2392,6 +2423,7 @@ export function BlockForceGame({
     const _projTarget = new THREE.Vector3();
     const _camAnimRot = new THREE.Vector3();
     const _camAnimEuler = new THREE.Euler(0, 0, 0, 'ZYX');
+    const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
     const _tmpV1 = new THREE.Vector3();
     const _tmpV2 = new THREE.Vector3();
     const _tmpV3 = new THREE.Vector3();
@@ -3339,6 +3371,23 @@ export function BlockForceGame({
     let enemyAimedNow = false;
     let crosshairSpreadNow = 6;
     let lastHudKey = '';
+    let lastCrossDisplay = '';
+    let lastCrossScale = '';
+    let lastCrossColor = '';
+    let lastCrossGap = -1;
+    let lastScopeOpacity = '';
+    let lastScopeBg = '';
+    let lastScopeShadow = '';
+    let lastDmgBg = '';
+    let lastDmgShadow = '';
+    let lastBlood1 = '';
+    let lastBlood2 = '';
+    let lastBlood3 = '';
+    const baseDpr = renderer.getPixelRatio();
+    let currentDpr = baseDpr;
+    let dprAdjustAccum = 0;
+    let dprAdjustFrames = 0;
+    let dprCooldown = 2.0;
     let disposed = false;
     let timerId = 0;
     let isTimeout = false;
@@ -3353,6 +3402,29 @@ export function BlockForceGame({
         fpsDisplay = Math.round(fpsFrames / fpsAccum);
         fpsAccum = 0;
         fpsFrames = 0;
+      }
+
+      // Gentle adaptive DPR scaling preserves all textures, shadows, foliage, and fog while preventing GPU frame drops
+      if (!isSoftwareGl && !pausedRef.current && !gameOver && baseDpr > 1.02) {
+        dprCooldown = Math.max(0, dprCooldown - dt);
+        dprAdjustAccum += dt;
+        dprAdjustFrames += 1;
+        if (dprAdjustAccum >= 1.25 && dprCooldown <= 0) {
+          const avgMs = (dprAdjustAccum / Math.max(1, dprAdjustFrames)) * 1000;
+          dprAdjustAccum = 0;
+          dprAdjustFrames = 0;
+          let nextDpr = currentDpr;
+          if (avgMs > 24.5 && currentDpr > 1.0) {
+            nextDpr = Math.max(1.0, Math.round((currentDpr - 0.12) * 100) / 100);
+          } else if (avgMs < 15.8 && currentDpr < baseDpr) {
+            nextDpr = Math.min(baseDpr, Math.round((currentDpr + 0.08) * 100) / 100);
+          }
+          if (Math.abs(nextDpr - currentDpr) >= 0.05) {
+            currentDpr = nextDpr;
+            renderer.setPixelRatio(currentDpr);
+            dprCooldown = 1.6;
+          }
+        }
       }
 
       let isAdsReload = false;
@@ -3407,8 +3479,8 @@ export function BlockForceGame({
           const curRoll = deathRollTarget * fallEase + deathSideSign * impactWobble;
 
           camera.position.copy(deathPos);
-          const deathEuler = new THREE.Euler(curPitch, curYaw, curRoll, 'YXZ');
-          camera.quaternion.setFromEuler(deathEuler);
+          _camEuler.set(curPitch, curYaw, curRoll, 'YXZ');
+          camera.quaternion.setFromEuler(_camEuler);
 
           const shakeAmt = shakeTrauma * shakeTrauma;
           if (shakeTrauma > 0.002) {
@@ -3625,8 +3697,8 @@ export function BlockForceGame({
         const effPitch = THREE.MathUtils.clamp(pitch + recoilCamPitch, -1.15, 1.15);
         const effYaw = yaw + recoilCamYaw;
         camera.position.copy(playerPos);
-        const euler = new THREE.Euler(effPitch, effYaw, 0, 'YXZ');
-        camera.quaternion.setFromEuler(euler);
+        _camEuler.set(effPitch, effYaw, 0, 'YXZ');
+        camera.quaternion.setFromEuler(_camEuler);
         camera.getWorldDirection(_aimDir);
 
         // Wall distance probe for muzzle flash positioning against nearby cover
@@ -4028,16 +4100,11 @@ export function BlockForceGame({
           }
           b.mesh.scale.setScalar(1 + (b.fuse < 0.45 ? (flashOn ? 0.14 : 0.04) : 0));
 
-          // Sizzling fuse smoke trail
+          // Sizzling fuse smoke trail (shared material for zero allocation churn)
           b.smokeAccum += dt;
           if (b.smokeAccum >= 0.075) {
             b.smokeAccum = 0;
-            const fuseMat = new THREE.MeshBasicMaterial({
-              color: '#dcd9d0',
-              transparent: true,
-              opacity: 0.75,
-            });
-            const fuseSmoke = new THREE.Mesh(particleGeo, fuseMat);
+            const fuseSmoke = new THREE.Mesh(particleGeo, fuseSmokeMat);
             fuseSmoke.position.set(b.pos.x, b.pos.y + 0.42, b.pos.z);
             dynamicGroup.add(fuseSmoke);
             particles.push({
@@ -4055,7 +4122,6 @@ export function BlockForceGame({
               bounce: 0,
               baseScale: 1.05,
               kind: 'smoke',
-              ownedMat: fuseMat,
             });
           }
 
@@ -4091,7 +4157,8 @@ export function BlockForceGame({
                   kills += 1;
                   score += e.variant === 'heavy' ? 180 : 120;
                   killTimer = 0.25;
-                  spawnParticles(e.pos.clone().add(new THREE.Vector3(0, 1, 0)), '#ff4b3a', 12, 6);
+                  _tmpV1.set(e.pos.x, e.pos.y + 1, e.pos.z);
+                  spawnParticles(_tmpV1, '#ff4b3a', 12, 6);
                   const blastPower = 0.95 + (1 - d / 7.2) * 0.7;
                   spawnEnemyRagdoll(e, b.pos, away, blastPower, true);
                   enemies.splice(eIdx, 1);
@@ -5659,16 +5726,24 @@ export function BlockForceGame({
       camera.updateProjectionMatrix();
       camera.layers.set(0);
 
-      // Update crosshair, eyelids & damage vignette directly via DOM refs every frame (silky 60fps, ZERO React lag)
+      // Update crosshair, eyelids & damage vignette via dirty-checked DOM refs (silky smooth, zero redundant repaints)
       const isAimingNow = !playerDying && adsBlend > 0.25;
       const cw = crosshairWrapRef.current;
       if (cw) {
-        cw.style.display = pausedRef.current || gameOver || playerDying || isAimingNow ? 'none' : 'flex';
+        const nextDisplay = pausedRef.current || gameOver || playerDying || isAimingNow ? 'none' : 'flex';
+        if (nextDisplay !== lastCrossDisplay) {
+          lastCrossDisplay = nextDisplay;
+          cw.style.display = nextDisplay;
+        }
       }
       updateEyelidOverlayDom(playerDying ? deathEyeClose : 0);
       const ci = crosshairInnerRef.current;
       if (ci) {
-        ci.style.transform = killTimer > 0 ? 'scale(1.25)' : hitTimer > 0 ? 'scale(1.1)' : 'scale(1)';
+        const nextScale = killTimer > 0 ? 'scale(1.25)' : hitTimer > 0 ? 'scale(1.1)' : 'scale(1)';
+        if (nextScale !== lastCrossScale) {
+          lastCrossScale = nextScale;
+          ci.style.transform = nextScale;
+        }
       }
       const tickColor =
         killTimer > 0
@@ -5678,37 +5753,55 @@ export function BlockForceGame({
             : enemyAimedNow
               ? '#ff3b30'
               : '#ffffff';
-      const gap = crosshairSpreadNow;
-      if (crosshairLeftRef.current) {
-        crosshairLeftRef.current.style.backgroundColor = tickColor;
-        crosshairLeftRef.current.style.transform = `translate(-${gap + 6}px, -50%)`;
+      const gap = Math.round(crosshairSpreadNow * 10) / 10;
+      if (tickColor !== lastCrossColor) {
+        lastCrossColor = tickColor;
+        if (crosshairLeftRef.current) crosshairLeftRef.current.style.backgroundColor = tickColor;
+        if (crosshairRightRef.current) crosshairRightRef.current.style.backgroundColor = tickColor;
+        if (crosshairTopRef.current) crosshairTopRef.current.style.backgroundColor = tickColor;
+        if (crosshairBottomRef.current) crosshairBottomRef.current.style.backgroundColor = tickColor;
       }
-      if (crosshairRightRef.current) {
-        crosshairRightRef.current.style.backgroundColor = tickColor;
-        crosshairRightRef.current.style.transform = `translate(${gap}px, -50%)`;
-      }
-      if (crosshairTopRef.current) {
-        crosshairTopRef.current.style.backgroundColor = tickColor;
-        crosshairTopRef.current.style.transform = `translate(-50%, -${gap + 6}px)`;
-      }
-      if (crosshairBottomRef.current) {
-        crosshairBottomRef.current.style.backgroundColor = tickColor;
-        crosshairBottomRef.current.style.transform = `translate(-50%, ${gap}px)`;
+      if (gap !== lastCrossGap) {
+        lastCrossGap = gap;
+        if (crosshairLeftRef.current) crosshairLeftRef.current.style.transform = `translate(-${gap + 6}px, -50%)`;
+        if (crosshairRightRef.current) crosshairRightRef.current.style.transform = `translate(${gap}px, -50%)`;
+        if (crosshairTopRef.current) crosshairTopRef.current.style.transform = `translate(-50%, -${gap + 6}px)`;
+        if (crosshairBottomRef.current) crosshairBottomRef.current.style.transform = `translate(-50%, ${gap}px)`;
       }
       if (scopeVignetteRef.current) {
         if (adsBlend > 0.01 && !gameOver && !playerDying) {
           const isSniper = primaryWeapon.id === 'awp';
-          const edgeAlpha = adsBlend * (isSniper ? 0.9 : 0.64);
-          const midAlpha = adsBlend * (isSniper ? 0.38 : 0.22);
+          const edgeAlpha = (adsBlend * (isSniper ? 0.9 : 0.64)).toFixed(3);
+          const midAlpha = (adsBlend * (isSniper ? 0.38 : 0.22)).toFixed(3);
           const innerStop = isSniper ? '32%' : '42%';
           const midStop = isSniper ? '64%' : '72%';
-          scopeVignetteRef.current.style.opacity = '1';
-          scopeVignetteRef.current.style.background = `radial-gradient(ellipse at center, rgba(0,0,0,0) ${innerStop}, rgba(0,0,0,${midAlpha.toFixed(3)}) ${midStop}, rgba(0,0,0,${edgeAlpha.toFixed(3)}) 100%)`;
-          scopeVignetteRef.current.style.boxShadow = `inset 0 0 clamp(48px, 14vmin, 180px) rgba(0, 0, 0, ${(adsBlend * (isSniper ? 0.78 : 0.48)).toFixed(3)})`;
+          const nextBg = `radial-gradient(ellipse at center, rgba(0,0,0,0) ${innerStop}, rgba(0,0,0,${midAlpha}) ${midStop}, rgba(0,0,0,${edgeAlpha}) 100%)`;
+          const nextShadow = `inset 0 0 clamp(48px, 14vmin, 180px) rgba(0, 0, 0, ${(adsBlend * (isSniper ? 0.78 : 0.48)).toFixed(3)})`;
+          if (lastScopeOpacity !== '1') {
+            lastScopeOpacity = '1';
+            scopeVignetteRef.current.style.opacity = '1';
+          }
+          if (nextBg !== lastScopeBg) {
+            lastScopeBg = nextBg;
+            scopeVignetteRef.current.style.background = nextBg;
+          }
+          if (nextShadow !== lastScopeShadow) {
+            lastScopeShadow = nextShadow;
+            scopeVignetteRef.current.style.boxShadow = nextShadow;
+          }
         } else {
-          scopeVignetteRef.current.style.opacity = '0';
-          scopeVignetteRef.current.style.background = 'none';
-          scopeVignetteRef.current.style.boxShadow = 'none';
+          if (lastScopeOpacity !== '0') {
+            lastScopeOpacity = '0';
+            scopeVignetteRef.current.style.opacity = '0';
+          }
+          if (lastScopeBg !== 'none') {
+            lastScopeBg = 'none';
+            scopeVignetteRef.current.style.background = 'none';
+          }
+          if (lastScopeShadow !== 'none') {
+            lastScopeShadow = 'none';
+            scopeVignetteRef.current.style.boxShadow = 'none';
+          }
         }
       }
       const missingHpRatio = THREE.MathUtils.clamp((100 - hp) / 100, 0, 1);
@@ -5728,36 +5821,48 @@ export function BlockForceGame({
         1,
       );
       if (damageVignetteRef.current) {
-        if (bloodIntensity > 0.008) {
-          const edgeRed = bloodIntensity * 0.62;
-          const midRed = bloodIntensity * 0.24;
-          damageVignetteRef.current.style.background = `radial-gradient(ellipse at center, rgba(110, 4, 4, 0) 40%, rgba(110, 6, 6, ${midRed.toFixed(3)}) 74%, rgba(70, 2, 2, ${edgeRed.toFixed(3)}) 100%)`;
-        } else {
-          damageVignetteRef.current.style.background = 'none';
+        const nextDmgBg =
+          bloodIntensity > 0.008
+            ? `radial-gradient(ellipse at center, rgba(110, 4, 4, 0) 40%, rgba(110, 6, 6, ${(bloodIntensity * 0.24).toFixed(3)}) 74%, rgba(70, 2, 2, ${(bloodIntensity * 0.62).toFixed(3)}) 100%)`
+            : 'none';
+        if (nextDmgBg !== lastDmgBg) {
+          lastDmgBg = nextDmgBg;
+          damageVignetteRef.current.style.background = nextDmgBg;
         }
-        if (healFlash > 0.01) {
-          damageVignetteRef.current.style.boxShadow = `inset 0 0 clamp(48px, 13vmin, 150px) rgba(99, 194, 65, ${(healFlash * 0.62).toFixed(3)})`;
-        } else if (bloodIntensity > 0.008) {
-          damageVignetteRef.current.style.boxShadow = `inset 0 0 clamp(32px, 10vmin, 120px) rgba(140, 10, 10, ${(bloodIntensity * 0.68).toFixed(3)})`;
-        } else {
-          damageVignetteRef.current.style.boxShadow = 'none';
+        const nextDmgShadow =
+          healFlash > 0.01
+            ? `inset 0 0 clamp(48px, 13vmin, 150px) rgba(99, 194, 65, ${(healFlash * 0.62).toFixed(3)})`
+            : bloodIntensity > 0.008
+              ? `inset 0 0 clamp(32px, 10vmin, 120px) rgba(140, 10, 10, ${(bloodIntensity * 0.68).toFixed(3)})`
+              : 'none';
+        if (nextDmgShadow !== lastDmgShadow) {
+          lastDmgShadow = nextDmgShadow;
+          damageVignetteRef.current.style.boxShadow = nextDmgShadow;
         }
       }
       if (bloodSplatterRef.current) {
-        if (bloodIntensity > 0.008) {
-          const tier1Opacity = THREE.MathUtils.clamp(Math.pow(bloodIntensity, 0.65) * 0.96, 0, 1);
-          bloodSplatterRef.current.style.opacity = tier1Opacity.toFixed(3);
-        } else {
-          bloodSplatterRef.current.style.opacity = '0';
+        const nextB1 =
+          bloodIntensity > 0.008
+            ? THREE.MathUtils.clamp(Math.pow(bloodIntensity, 0.65) * 0.96, 0, 1).toFixed(3)
+            : '0';
+        if (nextB1 !== lastBlood1) {
+          lastBlood1 = nextB1;
+          bloodSplatterRef.current.style.opacity = nextB1;
         }
       }
       if (bloodMidRef.current) {
-        const tier2Opacity = THREE.MathUtils.clamp((bloodIntensity - 0.16) / 0.44, 0, 1) * 0.96;
-        bloodMidRef.current.style.opacity = tier2Opacity.toFixed(3);
+        const nextB2 = (THREE.MathUtils.clamp((bloodIntensity - 0.16) / 0.44, 0, 1) * 0.96).toFixed(3);
+        if (nextB2 !== lastBlood2) {
+          lastBlood2 = nextB2;
+          bloodMidRef.current.style.opacity = nextB2;
+        }
       }
       if (bloodHeavyRef.current) {
-        const tier3Opacity = THREE.MathUtils.clamp((bloodIntensity - 0.44) / 0.4, 0, 1) * 0.96;
-        bloodHeavyRef.current.style.opacity = tier3Opacity.toFixed(3);
+        const nextB3 = (THREE.MathUtils.clamp((bloodIntensity - 0.44) / 0.4, 0, 1) * 0.96).toFixed(3);
+        if (nextB3 !== lastBlood3) {
+          lastBlood3 = nextB3;
+          bloodHeavyRef.current.style.opacity = nextB3;
+        }
       }
 
       // Only push React HUD updates when numeric/text HUD values actually change (~10Hz max)
@@ -5877,6 +5982,7 @@ export function BlockForceGame({
       sharedBulletHoleMat.dispose();
       gunSmokeMats.forEach((m) => m.dispose());
       impactDustMat.dispose();
+      fuseSmokeMat.dispose();
       particleGeo.dispose();
       leafFlakeGeo.dispose();
       smokeCubeGeo.dispose();
@@ -6298,38 +6404,55 @@ export function BlockForceGame({
           </span>
         </button>
 
-        <div className="ore-dock-panel ore-skew-left -ml-[3px] flex min-h-[44px] items-center border-t-0 px-4 sm:min-h-[48px] sm:px-5">
-          <div className="ore-unskew-left flex items-center gap-3 text-xs sm:text-sm">
-            {mode === 'duel' ? (
-              <>
-                <span className="font-mc-ten text-[#ffd24d] uppercase">
-                  Duel R{hud.duelRound}/{hud.duelMaxRounds}
-                </span>
-                <span className="font-mc-ten text-[#8fe06a] tabular-nums">
-                  {hud.duelMyWins} - {hud.duelOppWins}
-                </span>
-                <span className="font-mc-ten hidden text-[#cfd4dc] sm:inline">
-                  vs {hud.duelOppName}
-                </span>
-              </>
-            ) : mode === 'skirmish' ? (
-              <>
-                <span className="font-mc-ten text-[#ffd24d]">W{hud.wave}/{MAX_WAVES}</span>
-                <span className="font-mc-ten text-white tabular-nums">LEFT: {hud.enemiesLeft}</span>
-                <span className="font-mc-ten text-[#8fe06a] tabular-nums">PTS: {hud.score}</span>
-              </>
-            ) : (
-              <>
-                <span className="font-mc-ten text-[#ffd24d] uppercase">Training</span>
-                <span className="font-mc-ten text-[#8fe06a] tabular-nums">HITS: {hud.kills}</span>
-              </>
-            )}
-            {account.settings.showFps && (
-              <span className="font-mc-ten text-[#cfd4dc] tabular-nums">{hud.fps} FPS</span>
-            )}
+        {(mode !== 'target_range' || account.settings.showFps) && (
+          <div className="ore-dock-panel ore-skew-left -ml-[3px] flex min-h-[44px] items-center border-t-0 px-4 sm:min-h-[48px] sm:px-5">
+            <div className="ore-unskew-left flex items-center gap-3 text-xs sm:text-sm">
+              {mode === 'duel' ? (
+                <>
+                  <span className="font-mc-ten text-[#ffd24d] uppercase">
+                    Duel R{hud.duelRound}/{hud.duelMaxRounds}
+                  </span>
+                  <span className="font-mc-ten text-[#8fe06a] tabular-nums">
+                    {hud.duelMyWins} - {hud.duelOppWins}
+                  </span>
+                  <span className="font-mc-ten hidden text-[#cfd4dc] sm:inline">
+                    vs {hud.duelOppName}
+                  </span>
+                </>
+              ) : mode === 'skirmish' ? (
+                <>
+                  <span className="font-mc-ten text-[#ffd24d]">W{hud.wave}/{MAX_WAVES}</span>
+                  <span className="font-mc-ten text-white tabular-nums">LEFT: {hud.enemiesLeft}</span>
+                  <span className="font-mc-ten text-[#8fe06a] tabular-nums">PTS: {hud.score}</span>
+                </>
+              ) : null}
+              {account.settings.showFps && (
+                <span className="font-mc-ten text-[#cfd4dc] tabular-nums">{hud.fps} FPS</span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Training Hits Badge (top-center, flush to top edge with smooth rounded bottom corners on all devices) */}
+      {mode === 'target_range' && !result && (
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex justify-center px-2">
+          <div
+            className={`flex items-center gap-1 whitespace-nowrap rounded-b-lg border-2 border-t-0 border-[#1e1e1f] bg-[#2a2c30]/94 shadow-[0_2px_0_rgba(0,0,0,0.45)] sm:rounded-b-xl ${
+              isTouchHud
+                ? 'px-2.5 py-1 text-[9px]'
+                : 'px-3 py-1 text-[10px] sm:gap-1.5 sm:px-3.5 sm:py-1.5 sm:text-xs'
+            }`}
+          >
+            <span className="font-mc-ten tracking-wide text-[#ffd24d] uppercase">
+              Training Hits:
+            </span>
+            <span className="font-mc-ten leading-none text-[#8fe06a] tabular-nums">
+              {hud.kills}
+            </span>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Duel 1v1 Live Round Scoreboard (top-center) */}
       {mode === 'duel' && !result && (
@@ -6419,54 +6542,92 @@ export function BlockForceGame({
         </div>
       </div>
 
-      {/* Bottom-right Ammo Counter (compact on Android/tablet so it never overlaps controls) */}
+      {/* Bottom-right Utility Icons (transparent, left of ammo panel) + Compact Ammo Counter */}
       {!hud.paused && !result && (
-        <div className="pointer-events-none fixed right-0 bottom-0 z-20">
+        <div
+          className={`pointer-events-none fixed right-0 bottom-0 z-20 flex items-end ${
+            isTouchHud ? 'gap-2' : 'gap-2.5 sm:gap-3'
+          }`}
+        >
+          {/* Floating Block Kit & Medkit icons — zero background, positioned left of ammo counter */}
+          <div
+            className={`flex items-center ${
+              isTouchHud ? 'mb-1.5 gap-2' : 'mb-2.5 gap-2.5 sm:mb-2.5 sm:gap-3'
+            }`}
+          >
+            <div
+              className={`flex items-center text-[#ffd24d] ${
+                isTouchHud ? 'gap-1 text-[11px]' : 'gap-1 text-xs sm:text-sm'
+              }`}
+            >
+              <BlockKitIcon3D
+                kitId={tacticalKit.id}
+                alt={tacticalKit.name}
+                className={`shrink-0 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] ${
+                  isTouchHud ? 'h-5 w-5' : 'h-6 w-6 sm:h-7 sm:w-7'
+                }`}
+              />
+              <span className="font-mc-ten tabular-nums [text-shadow:0_2px_0_#141516,0_2px_6px_rgba(0,0,0,0.85)]">
+                {hud.kitCharges}
+              </span>
+              {!isTouchHud && (
+                <span className="font-mc-ten text-[9px] text-[#e0e4ea] [text-shadow:0_1px_0_#141516]">
+                  [B]
+                </span>
+              )}
+            </div>
+            <div
+              className={`flex items-center text-[#8fe06a] ${
+                isTouchHud ? 'gap-1 text-[11px]' : 'gap-1 text-xs sm:text-sm'
+              }`}
+            >
+              <MedkitIcon3D
+                alt="Medkit"
+                className={`shrink-0 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)] ${
+                  isTouchHud ? 'h-5 w-5' : 'h-6 w-6 sm:h-7 sm:w-7'
+                }`}
+              />
+              <span className="font-mc-ten tabular-nums [text-shadow:0_2px_0_#141516,0_2px_6px_rgba(0,0,0,0.85)]">
+                {hud.medkits}
+              </span>
+              {!isTouchHud && (
+                <span className="font-mc-ten text-[9px] text-[#e0e4ea] [text-shadow:0_1px_0_#141516]">
+                  [H]
+                </span>
+              )}
+            </div>
+          </div>
+
           <div
             className={`ore-dock-panel ore-skew-right flex items-center border-r-0 border-b-0 ${
               isTouchHud
-                ? '-mr-4 min-h-[36px] py-1 pl-3.5 pr-6'
-                : '-mr-5 min-h-[54px] pl-5 pr-8 sm:min-h-[62px]'
+                ? '-mr-4 py-1 pl-2.5 pr-5.5'
+                : '-mr-5 py-1.5 pl-3 pr-7 sm:py-1.5 sm:pl-3.5 sm:pr-7.5'
             }`}
           >
-            <div className="ore-unskew-right flex flex-col items-end">
-              <div className={`flex items-center ${isTouchHud ? 'gap-2' : 'gap-3'}`}>
-                <div
-                  className={`flex items-center text-[#8fe06a] ${
-                    isTouchHud ? 'gap-1 text-[10px]' : 'gap-1.5 text-[11px]'
+            <div
+              className={`ore-unskew-right flex flex-col items-stretch ${
+                isTouchHud ? 'w-[96px] gap-0.5' : 'w-[120px] gap-0.5 sm:w-[132px]'
+              }`}
+            >
+              <WeaponSilhouetteIcon
+                weaponId={activeWeapon.id}
+                label={activeWeapon.name}
+                className={`w-full text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${
+                  isTouchHud ? 'h-6' : 'h-7 sm:h-8'
+                }`}
+              />
+              <div className="flex items-baseline justify-between gap-1.5 leading-none">
+                <span
+                  className={`font-mc-ten shrink-0 leading-none text-[#8fe06a] uppercase ${
+                    isTouchHud ? 'text-[8px]' : 'text-[9px] sm:text-[10px]'
                   }`}
                 >
-                  <MedkitIcon3D
-                    alt="Medkit"
-                    className={`shrink-0 object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.75)] ${
-                      isTouchHud ? 'h-4 w-4' : 'h-5 w-5 sm:h-6 sm:w-6'
-                    }`}
-                  />
-                  <span className="font-mc-ten tabular-nums">{hud.medkits}</span>
-                  {!isTouchHud && (
-                    <span className="font-mc-ten text-[9px] text-[#9ea4ab]">[H]</span>
-                  )}
-                </div>
-                <div
-                  className={`flex items-center text-[#ffd24d] ${
-                    isTouchHud ? 'gap-1 text-[10px]' : 'gap-1.5 text-[11px]'
-                  }`}
-                >
-                  <BlockKitIcon3D
-                    kitId={tacticalKit.id}
-                    alt={tacticalKit.name}
-                    className={`shrink-0 object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)] ${
-                      isTouchHud ? 'h-4 w-4' : 'h-6 w-6 sm:h-7 sm:w-7'
-                    }`}
-                  />
-                  <span className="font-mc-ten tabular-nums">{hud.kitCharges}</span>
-                  {!isTouchHud && (
-                    <span className="font-mc-ten text-[9px] text-[#9ea4ab]">[B]</span>
-                  )}
-                </div>
+                  {activeWeapon.name}
+                </span>
                 <div
                   className={`font-mc-ten leading-none tabular-nums ${
-                    isTouchHud ? 'text-sm' : 'text-xl sm:text-2xl'
+                    isTouchHud ? 'text-xs' : 'text-sm sm:text-base'
                   } ${
                     hud.reloading
                       ? 'text-[#ffd24d]'
@@ -6482,7 +6643,7 @@ export function BlockForceGame({
                       {hud.ammo}
                       <span
                         className={`text-[#9ea4ab] ${
-                          isTouchHud ? 'text-[10px]' : 'text-xs sm:text-sm'
+                          isTouchHud ? 'text-[8px]' : 'text-[10px]'
                         }`}
                       >
                         /{hud.magSize}
@@ -6492,33 +6653,20 @@ export function BlockForceGame({
                 </div>
               </div>
               <div
-                className={`flex items-center ${
-                  isTouchHud ? 'mt-0.5 w-24 gap-1.5' : 'mt-1.5 w-36 gap-2 sm:w-44'
+                className={`mt-0.5 w-full border border-[#1e1e1f] bg-[#1a1b1d] ${
+                  isTouchHud ? 'h-1' : 'h-1.5'
                 }`}
               >
-                <span
-                  className={`font-mc-ten shrink-0 leading-none text-[#8fe06a] uppercase ${
-                    isTouchHud ? 'text-[8px]' : 'text-[10px]'
-                  }`}
-                >
-                  {activeWeapon.name}
-                </span>
                 <div
-                  className={`flex-1 border border-[#1e1e1f] bg-[#1a1b1d] ${
-                    isTouchHud ? 'h-1' : 'h-1.5'
+                  className={`h-full transition-all duration-75 ${
+                    hud.reloading
+                      ? 'bg-[#ffd24d]'
+                      : lowAmmo
+                        ? 'bg-[#ff453a]'
+                        : 'bg-[#8fe06a]'
                   }`}
-                >
-                  <div
-                    className={`h-full transition-all duration-75 ${
-                      hud.reloading
-                        ? 'bg-[#ffd24d]'
-                        : lowAmmo
-                          ? 'bg-[#ff453a]'
-                          : 'bg-[#8fe06a]'
-                    }`}
-                    style={{ width: `${hud.reloading ? 100 : ammoPct}%` }}
-                  />
-                </div>
+                  style={{ width: `${hud.reloading ? 100 : ammoPct}%` }}
+                />
               </div>
             </div>
           </div>
@@ -6536,8 +6684,8 @@ export function BlockForceGame({
         </div>
       )}
 
-      {/* Windows / Desktop Action Keybind HUD strip (mirrors all touch action controls cleanly on desktop) */}
-      {!isTouchHud && !hud.paused && !result && (
+      {/* Windows / Desktop Action Keybind HUD strip (toggled via Settings) */}
+      {!isTouchHud && account.settings.showKeybindGuide !== false && !hud.paused && !result && (
         <div className="pointer-events-none fixed bottom-0 left-0 z-20">
           <div className="ore-dock-panel ore-skew-left -ml-5 flex min-h-[42px] items-center border-b-0 border-l-0 pl-8 pr-5">
             <div className="ore-unskew-left flex flex-wrap items-center gap-2.5 text-[10px] text-[#cfd4dc] sm:gap-3 sm:text-[11px]">

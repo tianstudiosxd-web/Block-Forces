@@ -159,17 +159,20 @@ const VOL_FOG_FRAG_MIX = /* glsl */ `
     }
     heightInt = clamp(heightInt, 0.0, 2.2);
 
-    // Multi-depth drifting 3D volumetric mist density modulation
-    vec3 midPt = cameraPosition + toFrag * 0.45;
-    vec3 nearPt = cameraPosition + toFrag * 0.22;
-    vec2 wind = vec2(uFogTime * 0.015, uFogTime * 0.008);
-    float mistA = texture2D(uFogNoiseTex, midPt.xz * 0.015 + wind + vec2(midPt.y * 0.022, 0.0)).r;
-    float mistB = texture2D(uFogNoiseTex, nearPt.xz * 0.026 - wind * 1.35).g;
-    float mistMod = mix(0.74, 1.38, mistA * 0.62 + mistB * 0.38);
-
     // Preserve close-quarters combat sharpness while enveloping mid/far distances in dense luminous mist
     float nearRamp = smoothstep(3.8, 22.0, rayDist);
-    float groundOptical = uFogGroundDensity * rayDist * heightInt * mistMod * nearRamp;
+    float groundOptical = 0.0;
+    float mistMod = 1.0;
+    if (nearRamp > 0.0) {
+      // Multi-depth drifting 3D volumetric mist density modulation
+      vec3 midPt = cameraPosition + toFrag * 0.45;
+      vec3 nearPt = cameraPosition + toFrag * 0.22;
+      vec2 wind = vec2(uFogTime * 0.015, uFogTime * 0.008);
+      float mistA = texture2D(uFogNoiseTex, midPt.xz * 0.015 + wind + vec2(midPt.y * 0.022, 0.0)).r;
+      float mistB = texture2D(uFogNoiseTex, nearPt.xz * 0.026 - wind * 1.35).g;
+      mistMod = mix(0.74, 1.38, mistA * 0.62 + mistB * 0.38);
+      groundOptical = uFogGroundDensity * rayDist * heightInt * mistMod * nearRamp;
+    }
     float aerialOptical = uFogGlobalDensity * rayDist * smoothstep(10.0, 46.0, rayDist);
     float opticalDepth = groundOptical + aerialOptical;
     float fogAmount = clamp(1.0 - exp(-opticalDepth), 0.0, 0.96);
@@ -221,21 +224,29 @@ const MIST_LAYER_FRAGMENT = /* glsl */ `
     vec3 V = toFrag / max(dist, 0.0001);
     vec3 L = normalize(uFogSunDir);
 
-    // Soft grazing-angle fade prevents any sharp horizontal sheet edges when looking level
-    float viewGrazing = pow(clamp(abs(dot(normalize(vWorldNormal), V)), 0.0, 1.0), 0.78);
     // Keep immediate 10m combat sightline clean; swell smoothly into misty mid-ground and horizon
     float innerFade = smoothstep(8.5, 28.0, dist);
     float outerFade = 1.0 - smoothstep(105.0, 210.0, dist);
+    if (innerFade * outerFade < 0.004) discard;
+
+    // Soft grazing-angle fade prevents any sharp horizontal sheet edges when looking level
+    float viewGrazing = pow(clamp(abs(dot(normalize(vWorldNormal), V)), 0.0, 1.0), 0.78);
+    float baseMask = uLayerOpacity * viewGrazing * innerFade * outerFade;
+    if (baseMask < 0.003) discard;
 
     // Soft hollow over the immediate center citadel so mist swirls around cover, towers, trees & water
     float arenaDist = length(vWorldPos.xz);
     float basinMask = smoothstep(6.0, 23.0, arenaDist);
+    float preAlpha = baseMask * (0.28 + 0.72 * basinMask);
+    if (preAlpha < 0.003) discard;
 
     vec2 uv1 = vWorldPos.xz * uNoiseScale + vec2(uFogTime * 0.014, uFogTime * 0.007) + uSeedOffset;
     vec2 uv2 = vWorldPos.xz * (uNoiseScale * 1.95) - vec2(uFogTime * 0.011, -uFogTime * 0.013) - uSeedOffset * 0.5;
     float n1 = texture2D(uFogNoiseTex, uv1).r;
     float n2 = texture2D(uFogNoiseTex, uv2).g;
     float wisp = smoothstep(0.32, 0.78, n1 * 0.62 + n2 * 0.38);
+    float alpha = preAlpha * wisp;
+    if (alpha < 0.003) discard;
 
     float cosTheta = dot(V, L);
     float hgForward = 0.55 / pow(max(1.36 - 1.2 * cosTheta, 0.06), 1.5);
@@ -243,9 +254,6 @@ const MIST_LAYER_FRAGMENT = /* glsl */ `
 
     vec3 mistCol = mix(uFogBaseColor * 1.06, uFogSunColor, clamp(sunReflect * 0.68, 0.0, 0.85));
     mistCol += uFogSunRimColor * pow(max(cosTheta, 0.0), 6.0) * 0.42;
-
-    float alpha = uLayerOpacity * wisp * viewGrazing * innerFade * outerFade * (0.28 + 0.72 * basinMask);
-    if (alpha < 0.003) discard;
 
     gl_FragColor = vec4(mistCol, clamp(alpha, 0.0, 0.42));
     #include <tonemapping_fragment>
@@ -286,16 +294,18 @@ const SUNBEAM_FRAGMENT = /* glsl */ `
     vec3 V = toFrag / max(dist, 0.0001);
     vec3 L = normalize(uFogSunDir);
 
-    // Smooth radial cross-section falloff (0 hard edges!) + gentle vertical top/bottom fade
-    float edgeX = pow(max(1.0 - abs(vUv.x * 2.0 - 1.0), 0.0), 2.35);
-    float fadeTop = smoothstep(1.0, 0.56, vUv.y);
-    float fadeBottom = smoothstep(0.0, 0.24, vUv.y);
-
-    // Softly fade planes viewed nearly edge-on so crossed volumetric sheets look seamless from any angle
-    float normalFade = pow(clamp(abs(dot(normalize(vWorldNormal), V)), 0.0, 1.0), 1.35);
     // Avoid blinding overlay if camera walks straight through a beam
     float camClear = smoothstep(3.0, 11.0, dist);
     float farFade = 1.0 - smoothstep(75.0, 145.0, dist);
+    float fadeTop = smoothstep(1.0, 0.56, vUv.y);
+    float fadeBottom = smoothstep(0.0, 0.24, vUv.y);
+    if (camClear * farFade * fadeTop * fadeBottom < 0.002) discard;
+
+    // Smooth radial cross-section falloff (0 hard edges!) + soft grazing fade
+    float edgeX = pow(max(1.0 - abs(vUv.x * 2.0 - 1.0), 0.0), 2.35);
+    float normalFade = pow(clamp(abs(dot(normalize(vWorldNormal), V)), 0.0, 1.0), 1.35);
+    float preAlpha = uBeamStrength * edgeX * fadeTop * fadeBottom * normalFade * camClear * farFade;
+    if (preAlpha * 2.5 < 0.002) discard;
 
     // Swirling sunlit fog wisps moving inside the crepuscular light shaft
     vec2 beamUv = vec2(vUv.x * 1.4 + uBeamSeed, vUv.y * 0.65 - uFogTime * 0.025);
@@ -307,9 +317,10 @@ const SUNBEAM_FRAGMENT = /* glsl */ `
     float cosTheta = dot(V, L);
     float phaseBoost = 0.42 + 0.88 * smoothstep(-0.35, 0.92, cosTheta) + pow(max(cosTheta, 0.0), 5.0) * 0.75;
 
-    vec3 rayCol = mix(uFogSunRimColor, uFogSunColor * 1.28, 0.65 + 0.35 * vUv.y);
-    float alpha = uBeamStrength * edgeX * fadeTop * fadeBottom * normalFade * camClear * farFade * mistDensity * phaseBoost;
+    float alpha = preAlpha * mistDensity * phaseBoost;
     if (alpha < 0.002) discard;
+
+    vec3 rayCol = mix(uFogSunRimColor, uFogSunColor * 1.28, 0.65 + 0.35 * vUv.y);
 
     gl_FragColor = vec4(rayCol * alpha, alpha);
     #include <tonemapping_fragment>

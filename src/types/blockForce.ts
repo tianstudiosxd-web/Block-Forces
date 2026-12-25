@@ -86,6 +86,7 @@ export interface GameSettings {
   invertY: boolean;
   graphics: GraphicsQuality;
   showFps: boolean;
+  showKeybindGuide: boolean;
   fov: number; // 65..95
   touchHud: TouchHudLayout;
 }
