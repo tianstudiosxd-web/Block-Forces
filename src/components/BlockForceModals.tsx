@@ -342,7 +342,7 @@ export function LoadoutModal({
           </div>
           <div className="min-w-0">
             <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
-              Armor
+              Armor · {activeArmor.stats.defense > 0 ? `${activeArmor.stats.defense} DEF` : 'None'}
             </div>
             <div className="font-mc-ten truncate text-xs leading-tight text-white">
               {activeArmor.name}
@@ -360,7 +360,7 @@ export function LoadoutModal({
           </div>
           <div className="min-w-0">
             <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
-              Helmet
+              Helmet · {activeHelmet.stats.headProtection > 0 ? `${activeHelmet.stats.headProtection} HEAD` : 'None'}
             </div>
             <div className="font-mc-ten truncate text-xs leading-tight text-white">
               {activeHelmet.name}
@@ -465,7 +465,7 @@ export function LoadoutModal({
       )}
 
       {tab === 'armor' && (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {ARMOR_VESTS.map((v) => {
             const equipped = loadout.armor === v.id;
             return (
@@ -480,7 +480,31 @@ export function LoadoutModal({
                   equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
                 }`}
               >
-                <div className="ore-inset relative flex h-28 w-full items-center justify-center overflow-hidden p-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="font-mc-ten truncate text-base leading-tight text-white sm:text-lg">
+                      {v.name}
+                    </h3>
+                    <p
+                      className={`mt-0.5 truncate font-sans text-[11px] font-medium leading-tight ${
+                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
+                      }`}
+                    >
+                      {v.role}
+                    </p>
+                  </div>
+                  <span
+                    className={`font-mc-ten flex shrink-0 items-center gap-1 whitespace-nowrap pt-0.5 text-[11px] tracking-wide uppercase ${
+                      equipped ? 'text-white' : 'text-[#aeb5bf]'
+                    }`}
+                  >
+                    {equipped && <Check className="h-3.5 w-3.5" />}
+                    {equipped ? 'Equipped' : 'Equip'}
+                  </span>
+                </div>
+
+                {/* 3D Rendered Armor Preview */}
+                <div className="ore-inset relative flex h-24 w-full items-center justify-center overflow-hidden px-3 py-1.5 sm:h-25">
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
@@ -492,22 +516,29 @@ export function LoadoutModal({
                     className="relative z-10 h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(0,0,0,0.72)]"
                   />
                 </div>
-                <div className="flex items-start justify-between gap-1.5">
-                  <div className="min-w-0">
-                    <h3 className="font-mc-ten truncate text-xs leading-tight text-white sm:text-sm">
-                      {v.name}
-                    </h3>
-                    <p
-                      className={`mt-0.5 truncate font-sans text-[10px] font-medium leading-tight ${
-                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
-                      }`}
-                    >
-                      {v.role}
-                    </p>
-                  </div>
-                  <span className="shrink-0 pt-0.5 text-white">
-                    {equipped ? <Check className="h-4 w-4" /> : null}
-                  </span>
+
+                {/* Compact slim stat bars */}
+                <div className="space-y-1.5 pt-0.5">
+                  {renderStatBar('Defense', v.stats.defense, 100, `${v.stats.defense}`, equipped)}
+                  {renderStatBar(
+                    'Damage Red.',
+                    Math.round(v.stats.damageReduction * 100),
+                    50,
+                    v.stats.damageReduction > 0 ? `-${Math.round(v.stats.damageReduction * 100)}%` : '0%',
+                    equipped,
+                  )}
+                  {renderStatBar('Mobility', v.stats.mobility, 100, `${v.stats.mobility}%`, equipped)}
+                  {renderStatBar('Blast Resist', v.stats.blastResist, 100, `${v.stats.blastResist}%`, equipped)}
+                </div>
+
+                {/* Tactical perk note */}
+                <div
+                  className={`border-t border-[#1e1e1f] pt-1.5 text-[10.5px] font-medium leading-tight ${
+                    equipped ? 'text-[#e5f5e0]' : 'text-[#a0a6b0]'
+                  }`}
+                >
+                  <span className="font-mc-ten text-[10px] text-[#ffd24d] uppercase mr-1.5">Trait:</span>
+                  {v.stats.special}
                 </div>
               </button>
             );
@@ -516,7 +547,7 @@ export function LoadoutModal({
       )}
 
       {tab === 'helmet' && (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {ARMOR_HELMETS.map((h) => {
             const equipped = loadout.helmet === h.id;
             return (
@@ -531,7 +562,31 @@ export function LoadoutModal({
                   equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
                 }`}
               >
-                <div className="ore-inset relative flex h-28 w-full items-center justify-center overflow-hidden p-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="font-mc-ten truncate text-base leading-tight text-white sm:text-lg">
+                      {h.name}
+                    </h3>
+                    <p
+                      className={`mt-0.5 truncate font-sans text-[11px] font-medium leading-tight ${
+                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
+                      }`}
+                    >
+                      {h.role}
+                    </p>
+                  </div>
+                  <span
+                    className={`font-mc-ten flex shrink-0 items-center gap-1 whitespace-nowrap pt-0.5 text-[11px] tracking-wide uppercase ${
+                      equipped ? 'text-white' : 'text-[#aeb5bf]'
+                    }`}
+                  >
+                    {equipped && <Check className="h-3.5 w-3.5" />}
+                    {equipped ? 'Equipped' : 'Equip'}
+                  </span>
+                </div>
+
+                {/* 3D Rendered Helmet Preview */}
+                <div className="ore-inset relative flex h-24 w-full items-center justify-center overflow-hidden px-3 py-1.5 sm:h-25">
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
@@ -543,22 +598,29 @@ export function LoadoutModal({
                     className="relative z-10 h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(0,0,0,0.72)]"
                   />
                 </div>
-                <div className="flex items-start justify-between gap-1.5">
-                  <div className="min-w-0">
-                    <h3 className="font-mc-ten truncate text-xs leading-tight text-white sm:text-sm">
-                      {h.name}
-                    </h3>
-                    <p
-                      className={`mt-0.5 truncate font-sans text-[10px] font-medium leading-tight ${
-                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
-                      }`}
-                    >
-                      {h.role}
-                    </p>
-                  </div>
-                  <span className="shrink-0 pt-0.5 text-white">
-                    {equipped ? <Check className="h-4 w-4" /> : null}
-                  </span>
+
+                {/* Compact slim stat bars */}
+                <div className="space-y-1.5 pt-0.5">
+                  {renderStatBar('Head Armor', h.stats.headProtection, 100, `${h.stats.headProtection}`, equipped)}
+                  {renderStatBar(
+                    'Headshot Red.',
+                    Math.round(h.stats.headReduction * 100),
+                    75,
+                    h.stats.headReduction > 0 ? `-${Math.round(h.stats.headReduction * 100)}%` : '0%',
+                    equipped,
+                  )}
+                  {renderStatBar('Ricochet', h.stats.ricochet, 50, `${h.stats.ricochet}%`, equipped)}
+                  {renderStatBar('Mobility', h.stats.mobility, 100, `${h.stats.mobility}%`, equipped)}
+                </div>
+
+                {/* Helmet feature note */}
+                <div
+                  className={`border-t border-[#1e1e1f] pt-1.5 text-[10.5px] font-medium leading-tight ${
+                    equipped ? 'text-[#e5f5e0]' : 'text-[#a0a6b0]'
+                  }`}
+                >
+                  <span className="font-mc-ten text-[10px] text-[#ffd24d] uppercase mr-1.5">Trait:</span>
+                  {h.stats.special}
                 </div>
               </button>
             );

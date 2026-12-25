@@ -2,6 +2,10 @@
 const MC_TEX_BASE = 'https://assets.mcasset.cloud/26.3/assets/minecraft/textures/block/';
 
 const REAL_TEX_MAP: Record<string, string> = {
+  andesite: 'andesite',
+  birch_leaves: 'birch_leaves',
+  birch_log: 'birch_log',
+  birch_log_top: 'birch_log_top',
   cobblestone: 'cobblestone',
   deepslate_tiles: 'deepslate_tiles',
   dirt: 'dirt',
@@ -13,14 +17,18 @@ const REAL_TEX_MAP: Record<string, string> = {
   hay_block_side: 'hay_block_side',
   hay_block_top: 'hay_block_top',
   iron_block: 'iron_block',
+  moss_block: 'moss_block',
   mossy_stone_bricks: 'mossy_stone_bricks',
   oak_leaves: 'oak_leaves',
   oak_log: 'oak_log',
   oak_log_top: 'oak_log_top',
   oak_planks: 'oak_planks',
   obsidian: 'obsidian',
+  spruce_leaves: 'spruce_leaves',
   spruce_log_side: 'spruce_log',
   spruce_log_top: 'spruce_log_top',
+  spruce_planks: 'spruce_planks',
+  stone: 'stone',
   stone_bricks: 'stone_bricks',
   target: 'target_side',
   tnt_bottom: 'tnt_bottom',
@@ -33,6 +41,8 @@ const BIOME_TINTS: Record<string, string> = {
   grass_block_top: '#91bd59',
   grass_block_side_overlay: '#91bd59',
   oak_leaves: '#77ab2f',
+  birch_leaves: '#80a755',
+  spruce_leaves: '#619961',
 };
 
 const loadedImages = new Map<string, HTMLImageElement>();
@@ -175,7 +185,7 @@ function tryDrawNamedRealTex(
     BIOME_TINTS[texName],
     true,
     targetSize,
-    texName === 'oak_leaves',
+    texName === 'oak_leaves' || texName === 'birch_leaves' || texName === 'spruce_leaves',
   );
   return true;
 }

@@ -259,6 +259,20 @@ function sanitizeHelmet(raw: unknown, fallback = 'ocf_gpnvg18'): string {
   return fallback;
 }
 
+function getArmorTorsoReduction(armor: unknown): number {
+  if (armor === 'emr_6b45') return 0.40;
+  if (armor === 'lbt_6094') return 0.30;
+  if (armor === 'ala_spc') return 0.20;
+  return 0.0;
+}
+
+function getHelmetHeadReduction(helmet: unknown): number {
+  if (helmet === 'maska1_killa') return 0.60;
+  if (helmet === 'ocf_gpnvg18') return 0.35;
+  if (helmet === 'cap_black') return 0.10;
+  return 0.0;
+}
+
 function sanitizeLoadout(raw: unknown): StoredLoadout {
   const l = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const primary: PrimaryWeaponId = sanitizePrimaryWeapon(l.primary);
@@ -1939,7 +1953,7 @@ async function startServer() {
         shooter.lastHitAt = now;
 
         const headshot = Boolean(payload.headshot);
-        const dmg =
+        const baseDmg =
           weaponId === 'awp'
             ? headshot
               ? 160
@@ -1951,6 +1965,11 @@ async function startServer() {
               : headshot
                 ? 64
                 : 34;
+
+        const reduction = headshot
+          ? getHelmetHeadReduction(target.helmet)
+          : getArmorTorsoReduction(target.armor);
+        const dmg = Math.max(1, Math.round(baseDmg * (1 - reduction)));
 
         target.hp = Math.max(0, target.hp - dmg);
         if (target.hp <= 0) {

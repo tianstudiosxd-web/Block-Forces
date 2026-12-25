@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { type BlockTexKind, createPixelBlockTexture } from './blockForceScene';
+import { HollowBoxBatchBuilder } from './voxelMeshBuilder';
 
 export interface BunkerWarehouseLobbyBuild {
   group: THREE.Group;
@@ -100,6 +101,10 @@ export function createBunkerWarehouseLobby(
   });
   mats.push(beaconMat);
 
+  // Collect all bunker blocks into a hollow face-culled batch builder so unseen ground/outer/touching
+  // faces are skipped and remaining faces merge per material into minimal draw calls.
+  const boxBatch = new HollowBoxBatchBuilder({ cullFloorY: 0 });
+
   const placeBlock = (
     x: number,
     y: number,
@@ -111,45 +116,29 @@ export function createBunkerWarehouseLobby(
     uvMode: 'tile' | 'single' = 'tile',
     castShadow = allowShadows,
     receiveShadow = true,
+    skipFaces?: readonly [boolean, boolean, boolean, boolean, boolean, boolean],
   ) => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    if (uvMode === 'tile') {
-      // Align UVs in world-space block units so adjacent same-kind blocks merge seamlessly
-      const pos = g.attributes.position;
-      const uv = g.attributes.uv;
-      const cy = y + h / 2;
-      for (let i = 0; i < uv.count; i++) {
-        const faceIdx = Math.floor(i / 4);
-        const wx = x + pos.getX(i);
-        const wy = cy + pos.getY(i);
-        const wz = z + pos.getZ(i);
-        if (faceIdx === 0) {
-          uv.setXY(i, -wz, wy);
-        } else if (faceIdx === 1) {
-          uv.setXY(i, wz, wy);
-        } else if (faceIdx === 2) {
-          uv.setXY(i, wx, -wz);
-        } else if (faceIdx === 3) {
-          uv.setXY(i, wx, wz);
-        } else if (faceIdx === 4) {
-          uv.setXY(i, wx, wy);
-        } else {
-          uv.setXY(i, -wx, wy);
-        }
-      }
-    }
-    geos.push(g);
-    const mesh = new THREE.Mesh(g, mat);
-    mesh.position.set(x, y + h / 2, z);
-    mesh.castShadow = castShadow;
-    mesh.receiveShadow = receiveShadow;
-    group.add(mesh);
-    return mesh;
+    boxBatch.addBox({
+      x,
+      y,
+      z,
+      w,
+      h,
+      d,
+      mat,
+      uvMode: uvMode === 'tile' ? 'world' : 'single',
+      castShadow,
+      receiveShadow,
+      occluder: true,
+      skipFaces,
+    });
   };
 
   // ────────── 1. SEALED BUNKER FLOOR, WALLS & CEILING (FLAT FLOOR AT Y = 0, ZERO PODIUM) ──────────
-  // Main flat warehouse deepslate floor slab: X[-14..14], Y[-1..0], Z[-14..12]
-  placeBlock(0, -1, -1, 28, 1, 26, deepslateMat, 'tile', false, true);
+  // Main flat warehouse deepslate floor slab: X[-14..14], Y[-1..0], Z[-14..12] (only +Y top face is visible inside)
+  placeBlock(0, -1, -1, 28, 1, 26, deepslateMat, 'tile', false, true, [
+    true, true, false, true, true, true,
+  ]);
 
   // Steel drainage grates continuously flanking central bay: X[-5..-4] and X[4..5], Z[-11..10.3]
   placeBlock(-4.5, 0, -0.35, 1, 0.03, 21.3, grateMat, 'tile', false, true);
@@ -161,11 +150,19 @@ export function createBunkerWarehouseLobby(
   placeBlock(0, 0, -10.5, 4, 0.02, 1, hazardMat, 'tile', false, true);
   placeBlock(0, 0, 9.8, 4, 0.02, 1, hazardMat, 'tile', false, true);
 
-  // Outer bunker enclosure walls: Y[0..9.5]
-  placeBlock(0, 0, -13.5, 28, 9.5, 1, deepslateMat, 'tile', false, true);
-  placeBlock(0, 0, 11.5, 28, 9.5, 1, deepslateMat, 'tile', false, true);
-  placeBlock(-13.5, 0, -1, 1, 9.5, 24, stoneMat, 'tile', false, true);
-  placeBlock(13.5, 0, -1, 1, 9.5, 24, stoneMat, 'tile', false, true);
+  // Outer bunker enclosure walls: Y[0..9.5] (skip unseen exterior, top, and bottom faces)
+  placeBlock(0, 0, -13.5, 28, 9.5, 1, deepslateMat, 'tile', false, true, [
+    true, true, true, true, false, true,
+  ]);
+  placeBlock(0, 0, 11.5, 28, 9.5, 1, deepslateMat, 'tile', false, true, [
+    true, true, true, true, true, false,
+  ]);
+  placeBlock(-13.5, 0, -1, 1, 9.5, 24, stoneMat, 'tile', false, true, [
+    false, true, true, true, true, true,
+  ]);
+  placeBlock(13.5, 0, -1, 1, 9.5, 24, stoneMat, 'tile', false, true, [
+    true, false, true, true, true, true,
+  ]);
 
   // Back-wall reinforced stone & concrete cladding strictly flanking the blast door
   placeBlock(-9.25, 0, -12.8, 7.5, 3, 0.4, stoneMat, 'tile', false, true);
@@ -173,8 +170,10 @@ export function createBunkerWarehouseLobby(
   placeBlock(9.25, 0, -12.8, 7.5, 3, 0.4, stoneMat, 'tile', false, true);
   placeBlock(9.25, 3, -12.8, 7.5, 5, 0.4, deepslateMat, 'tile', false, true);
 
-  // Ceiling slab: Y[9.5..10.5], X[-14..14], Z[-14..12]
-  placeBlock(0, 9.5, -1, 28, 1, 26, deepslateMat, 'tile', false, true);
+  // Ceiling slab: Y[9.5..10.5], X[-14..14], Z[-14..12] (only -Y underside is visible inside)
+  placeBlock(0, 9.5, -1, 28, 1, 26, deepslateMat, 'tile', false, true, [
+    true, true, true, false, true, true,
+  ]);
 
   // Transverse ceiling concrete beams (Y[8.3..9.5]) + iron bottom flanges (Y[8.0..8.3]) spanning X[-13..13]
   for (const bz of [-10, -5, 0, 5, 9.5]) {
@@ -337,6 +336,9 @@ export function createBunkerWarehouseLobby(
     placeBlock(lx, ly, lz, 1.7, 0.42, 0.85, ironMat, 'single', false, false);
     placeBlock(lx, ly - 0.22, lz, 1.4, 0.22, 0.62, warmLampMat, 'single', false, false);
   }
+
+  // Finalize all bunker blocks into hollow face-culled merged meshes
+  boxBatch.build(group, geos);
 
   // ────────── 6. SUBTLE FLOATING BUNKER DUST MOTES ──────────
   const dustCount = isMobile ? 70 : 140;

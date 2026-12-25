@@ -22,6 +22,7 @@ import {
 } from './armorModel';
 import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
 import { createArenaNatureLayer } from './arenaFoliage';
+import { HollowBoxBatchBuilder, HollowVoxelGridBuilder } from './voxelMeshBuilder';
 
 export function detectSoftwareWebGL(): boolean {
   try {
@@ -148,13 +149,22 @@ export type BlockTexKind =
   | 'blast_door'
   | 'bunker_steel'
   | 'hay_block_side'
-  | 'hay_block_top';
+  | 'hay_block_top'
+  | 'stone'
+  | 'moss_block'
+  | 'andesite'
+  | 'spruce_planks'
+  | 'birch_log'
+  | 'birch_log_top'
+  | 'birch_leaves'
+  | 'spruce_leaves';
 
 const REAL_BLOCK_TEX_KEY: Partial<Record<BlockTexKind, string>> = {
   stone_bricks: 'stone_bricks',
   mossy_bricks: 'mossy_stone_bricks',
   cobblestone: 'cobblestone',
   oak_planks: 'oak_planks',
+  spruce_planks: 'spruce_planks',
   spruce_log: 'spruce_log_side',
   spruce_log_top: 'spruce_log_top',
   obsidian: 'obsidian',
@@ -171,6 +181,13 @@ const REAL_BLOCK_TEX_KEY: Partial<Record<BlockTexKind, string>> = {
   oak_leaves: 'oak_leaves',
   hay_block_side: 'hay_block_side',
   hay_block_top: 'hay_block_top',
+  stone: 'stone',
+  moss_block: 'moss_block',
+  andesite: 'andesite',
+  birch_log: 'birch_log',
+  birch_log_top: 'birch_log_top',
+  birch_leaves: 'birch_leaves',
+  spruce_leaves: 'spruce_leaves',
 };
 
 export function createPixelBlockTexture(
@@ -375,6 +392,45 @@ export function createPixelBlockTexture(
           put(x, y, h > 0.5 ? '#96761c' : '#856717');
         } else {
           put(x, y, h > 0.55 ? '#ccaa39' : '#b59227');
+        }
+      } else if (kind === 'stone') {
+        const band = hash2(Math.floor(x / 3), Math.floor(y / 2), 43);
+        const v = Math.round(112 + band * 24 + h * 16);
+        put(x, y, `rgb(${v},${v},${v + 2})`);
+      } else if (kind === 'andesite') {
+        const fleck = hash2(x, y, 109);
+        const v = fleck > 0.8 ? Math.round(166 + h * 16) : fleck < 0.22 ? Math.round(98 + h * 14) : Math.round(130 + h * 18);
+        put(x, y, `rgb(${v},${v},${v + 2})`);
+      } else if (kind === 'moss_block') {
+        const tuft = hash2(Math.floor(x / 2), Math.floor(y / 2), 151);
+        put(x, y, tuft > 0.72 || h > 0.82 ? '#6d9132' : tuft < 0.24 ? '#425e22' : h > 0.45 ? '#597a2c' : '#4d6c26');
+      } else if (kind === 'spruce_planks') {
+        const seam = y % 4 === 0;
+        const joint = (x + Math.floor(y / 4) * 6) % 12 === 0;
+        const tone = seam || joint ? 0.65 : 0.9 + h * 0.16;
+        put(x, y, `rgb(${Math.round(118 * tone)},${Math.round(86 * tone)},${Math.round(52 * tone)})`);
+      } else if (kind === 'birch_log') {
+        const spot = hash2(Math.floor(x / 3), y, 193);
+        const wideSpot = hash2(Math.floor(x / 4), Math.floor(y / 2), 211);
+        if ((spot > 0.86 && x > 0 && x < 15) || (wideSpot > 0.92 && y % 3 === 0)) {
+          put(x, y, '#3f3d38');
+        } else if (spot < 0.14) {
+          put(x, y, '#c2beb2');
+        } else {
+          put(x, y, h > 0.5 ? '#e8e4da' : '#dcd7cc');
+        }
+      } else if (kind === 'birch_log_top') {
+        const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+        if (d > 6.5) put(x, y, h > 0.6 ? '#5e5b52' : '#d6d1c6');
+        else if (d > 4.5) put(x, y, h > 0.5 ? '#d9c49c' : '#c9b48d');
+        else put(x, y, h > 0.5 ? '#e3d0ab' : '#ceb992');
+      } else if (kind === 'birch_leaves') {
+        if (h > 0.22) {
+          put(x, y, h > 0.72 ? '#7ea84c' : h > 0.45 ? '#6b943c' : '#577c2d');
+        }
+      } else if (kind === 'spruce_leaves') {
+        if (h > 0.18) {
+          put(x, y, h > 0.72 ? '#4d7c47' : h > 0.42 ? '#3d6838' : '#2e512b');
         }
       } else {
         // grass_trim
@@ -1377,6 +1433,8 @@ export function createMinecraftLeafTexture(variant = 0): THREE.CanvasTexture {
   return tex;
 }
 
+export const ARENA_HALF = 40;
+
 export interface ArenaBuild {
   group: THREE.Group;
   colliders: ArenaCollider[];
@@ -1402,7 +1460,11 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
   const stoneMat = loadMat('stone_bricks', 0.88, 0.04);
   const mossyMat = loadMat('mossy_bricks', 0.9, 0.04);
   const cobbleMat = loadMat('cobblestone', 0.92, 0.04);
+  const rawStoneMat = loadMat('stone', 0.92, 0.03);
+  const andesiteMat = loadMat('andesite', 0.9, 0.04);
+  const mossBlockMat = loadMat('moss_block', 0.96, 0.01);
   const oakMat = loadMat('oak_planks', 0.84, 0.02);
+  const sprucePlanksMat = loadMat('spruce_planks', 0.86, 0.02);
   const spruceSideMat = loadMat('spruce_log', 0.92, 0.02);
   const spruceTopMat = loadMat('spruce_log_top', 0.9, 0.02);
   const spruceMats: THREE.Material[] = [
@@ -1423,9 +1485,94 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     crateSideMat,
     crateSideMat,
   ];
+  const haySideMat = loadMat('hay_block_side', 0.94, 0.01);
+  const hayTopMat = loadMat('hay_block_top', 0.94, 0.01);
+  const hayMats: THREE.Material[] = [
+    haySideMat,
+    haySideMat,
+    hayTopMat,
+    hayTopMat,
+    haySideMat,
+    haySideMat,
+  ];
   const deepslateMat = loadMat('deepslate_tiles', 0.72, 0.14);
 
-  const placeBlock = (
+  // Build static arena architecture as hollow Minecraft-style shells (only exposed exterior faces
+  // are generated; interior shared faces, overlapping corner faces, and floor-resting bottom faces
+  // are completely culled and merged per material into minimal draw calls).
+  const voxelGrid = new HollowVoxelGridBuilder({ cullFloorY: 0 });
+  const boxBatch = new HollowBoxBatchBuilder({ cullFloorY: 0 });
+  const foliageExcludeZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+
+  const registerCollider = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    surface: BlockSurfaceKind = 'stone',
+    walkSolid = true,
+  ) => {
+    colliders.push({
+      minX: x - w / 2,
+      maxX: x + w / 2,
+      minY: Math.max(0, y),
+      maxY: y + h,
+      minZ: z - d / 2,
+      maxZ: z + d / 2,
+      surface,
+      walkSolid,
+    });
+  };
+
+  const addRegionCollider = (
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+    surface: BlockSurfaceKind = 'stone',
+    walkSolid = true,
+  ) => {
+    if (maxX <= minX || maxY <= minY || maxZ <= minZ) return;
+    colliders.push({
+      minX,
+      maxX,
+      minY: Math.max(0, minY),
+      maxY,
+      minZ,
+      maxZ,
+      surface,
+      walkSolid,
+    });
+  };
+
+  const placeVoxelRegion = (
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+    mat: THREE.Material | THREE.Material[],
+    surface: BlockSurfaceKind = 'stone',
+    castShadow = true,
+    addCollider = true,
+  ) => {
+    if (maxX <= minX || maxY <= minY || maxZ <= minZ) return;
+    voxelGrid.fillBox(minX, minY, minZ, maxX, maxY, maxZ, mat, {
+      opaque: true,
+      castShadow,
+      receiveShadow: true,
+    });
+    if (addCollider) {
+      addRegionCollider(minX, minY, minZ, maxX, maxY, maxZ, surface, true);
+    }
+  };
+
+  const placeVoxelBox = (
     x: number,
     y: number,
     z: number,
@@ -1433,105 +1580,391 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     h: number,
     d: number,
     mat: THREE.Material | THREE.Material[],
-    collide = true,
-    uvMode: 'tile' | 'single' = 'tile',
     surface: BlockSurfaceKind = 'stone',
-    walkSolid = true,
     castShadow = true,
   ) => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    // Use exact integer tiling counts so real Minecraft bricks/planks/tiles never slice mid-texture,
-    // or crisp [0..1] single block mapping on framed blocks (emerald, barrel crates).
-    if (uvMode === 'tile') {
-      const rw = Math.max(1, Math.round(w));
-      const rh = Math.max(1, Math.round(h));
-      const rd = Math.max(1, Math.round(d));
-      const uv = g.attributes.uv;
-      for (let i = 0; i < uv.count; i++) {
-        const faceIdx = Math.floor(i / 4);
-        const u = uv.getX(i);
-        const v = uv.getY(i);
-        if (faceIdx === 0 || faceIdx === 1) {
-          uv.setXY(i, u * rd, v * rh);
-        } else if (faceIdx === 2 || faceIdx === 3) {
-          uv.setXY(i, u * rw, v * rd);
-        } else {
-          uv.setXY(i, u * rw, v * rh);
+    placeVoxelRegion(
+      x - w / 2,
+      y,
+      z - d / 2,
+      x + w / 2,
+      y + h,
+      z + d / 2,
+      mat,
+      surface,
+      castShadow,
+      true,
+    );
+  };
+
+  const placeHollowBox = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material | THREE.Material[],
+    uvMode: 'tile' | 'single' = 'tile',
+    surface: BlockSurfaceKind = 'stone',
+    castShadow = true,
+    skipFaces?: readonly [boolean, boolean, boolean, boolean, boolean, boolean],
+  ) => {
+    boxBatch.addBox({
+      x,
+      y,
+      z,
+      w,
+      h,
+      d,
+      mat,
+      uvMode,
+      castShadow,
+      receiveShadow: true,
+      skipFaces,
+    });
+    registerCollider(x, y, z, w, h, d, surface, true);
+  };
+
+  // Helper to build a single straight wall with crisp doorway/window cutouts (real colliders match holes)
+  const buildWallWithOpenings = (
+    axis: 'x' | 'z',
+    fixedCoord: number,
+    start: number,
+    end: number,
+    height: number,
+    baseMat: THREE.Material | THREE.Material[],
+    wallMat: THREE.Material | THREE.Material[],
+    surface: BlockSurfaceKind,
+    openings: Array<{ from: number; to: number; minY: number; maxY: number }>,
+  ) => {
+    const placeCell = (u: number, y: number, m: THREE.Material | THREE.Material[]) => {
+      if (axis === 'x') {
+        voxelGrid.setVoxel(u, y, fixedCoord, m, { opaque: true, castShadow: true, receiveShadow: true });
+      } else {
+        voxelGrid.setVoxel(fixedCoord, y, u, m, { opaque: true, castShadow: true, receiveShadow: true });
+      }
+    };
+
+    const isOpen = (u: number, y: number) =>
+      openings.some((o) => u >= o.from && u < o.to && y >= o.minY && y < o.maxY);
+
+    for (let u = start; u < end; u++) {
+      let runStart = -1;
+      for (let y = 0; y <= height; y++) {
+        const solid = y < height && !isOpen(u, y);
+        if (solid) {
+          placeCell(u, y, y === 0 ? baseMat : wallMat);
+          if (runStart === -1) runStart = y;
+        } else if (runStart !== -1) {
+          // Merge contiguous vertical run into one tight collider
+          if (axis === 'x') {
+            addRegionCollider(u, runStart, fixedCoord, u + 1, y, fixedCoord + 1, surface, true);
+          } else {
+            addRegionCollider(fixedCoord, runStart, u, fixedCoord + 1, y, u + 1, surface, true);
+          }
+          runStart = -1;
         }
       }
     }
-    geos.push(g);
-    const mesh = new THREE.Mesh(g, mat);
-    mesh.position.set(x, y + h / 2, z);
-    mesh.castShadow = castShadow;
-    mesh.receiveShadow = true;
-    mesh.updateMatrix();
-    mesh.matrixAutoUpdate = false;
-    group.add(mesh);
-
-    if (collide) {
-      colliders.push({
-        minX: x - w / 2,
-        maxX: x + w / 2,
-        minY: Math.max(0, y),
-        maxY: y + h,
-        minZ: z - d / 2,
-        maxZ: z + d / 2,
-        mesh,
-        surface,
-        walkSolid,
-      });
-    }
-    return mesh;
   };
 
-  // Perimeter low battlements snapped to crisp 1x1 Minecraft voxel dimensions (skip shadow casting for draw efficiency)
-  placeBlock(0, 0, -24, 48, 2, 2, stoneMat, true, 'tile', 'stone', true, false);
-  placeBlock(0, 0, 24, 48, 2, 2, stoneMat, true, 'tile', 'stone', true, false);
-  placeBlock(-24, 0, 0, 2, 2, 48, stoneMat, true, 'tile', 'stone', true, false);
-  placeBlock(24, 0, 0, 2, 2, 48, stoneMat, true, 'tile', 'stone', true, false);
+  // Helper for classic pitched gable roof (along X or Z axis)
+  const buildGableRoof = (
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+    baseY: number,
+    ridgeAxis: 'x' | 'z',
+    roofMat: THREE.Material,
+    gableMat: THREE.Material,
+    gableSurface: BlockSurfaceKind,
+  ) => {
+    const span = ridgeAxis === 'x' ? maxZ - minZ : maxX - minX;
+    const layers = Math.ceil(span / 2);
+    for (let step = 0; step < layers; step++) {
+      const y = baseY + step;
+      if (ridgeAxis === 'x') {
+        const z0 = minZ + step;
+        const z1 = maxZ - step;
+        if (z1 <= z0) break;
+        // Overhang roof shell
+        placeVoxelRegion(minX - 1, y, z0 - (step === 0 ? 1 : 0), maxX + 1, y + 1, z0 + 1, roofMat, 'stone', true, false);
+        placeVoxelRegion(minX - 1, y, z1 - 1, maxX + 1, y + 1, z1 + (step === 0 ? 1 : 0), roofMat, 'stone', true, false);
+        if (step > 0 && z1 - z0 > 2) {
+          // Solid gable triangle end caps
+          placeVoxelRegion(minX, y, z0 + 1, minX + 1, y + 1, z1 - 1, gableMat, gableSurface, true, false);
+          placeVoxelRegion(maxX - 1, y, z0 + 1, maxX, y + 1, z1 - 1, gableMat, gableSurface, true, false);
+        }
+        // Top cap at ridge
+        if (z1 - z0 <= 2) {
+          placeVoxelRegion(minX - 1, y, z0, maxX + 1, y + 1, z1, roofMat, 'stone', true, false);
+        }
+      } else {
+        const x0 = minX + step;
+        const x1 = maxX - step;
+        if (x1 <= x0) break;
+        placeVoxelRegion(x0 - (step === 0 ? 1 : 0), y, minZ - 1, x0 + 1, y + 1, maxZ + 1, roofMat, 'stone', true, false);
+        placeVoxelRegion(x1 - 1, y, minZ - 1, x1 + (step === 0 ? 1 : 0), y + 1, maxZ + 1, roofMat, 'stone', true, false);
+        if (step > 0 && x1 - x0 > 2) {
+          placeVoxelRegion(x0 + 1, y, minZ, x1 - 1, y + 1, minZ + 1, gableMat, gableSurface, true, false);
+          placeVoxelRegion(x0 + 1, y, maxZ - 1, x1 - 1, y + 1, maxZ, gableMat, gableSurface, true, false);
+        }
+        if (x1 - x0 <= 2) {
+          placeVoxelRegion(x0, y, minZ - 1, x1, y + 1, maxZ + 1, roofMat, 'stone', true, false);
+        }
+      }
+    }
+    // Single overhead roof collider so players can walk smoothly underneath
+    addRegionCollider(minX, baseY, minZ, maxX, baseY + layers, maxZ, 'stone', true);
+  };
 
-  // Corner watchtowers with true spruce log rings and integer deepslate tile roofs
+  // Helper to build organic hollow mossy boulders from Stone, Moss Block, and Andesite
+  const buildMossyBoulder = (
+    cx: number,
+    cz: number,
+    rx: number,
+    rz: number,
+    maxH: number,
+    seed: number,
+  ) => {
+    foliageExcludeZones.push({
+      minX: cx - rx - 0.6,
+      maxX: cx + rx + 0.6,
+      minZ: cz - rz - 0.6,
+      maxZ: cz + rz + 0.6,
+    });
+    for (let dx = -rx; dx <= rx; dx++) {
+      for (let dz = -rz; dz <= rz; dz++) {
+        const nx = dx / Math.max(1, rx + 0.35);
+        const nz = dz / Math.max(1, rz + 0.35);
+        const distSq = nx * nx + nz * nz;
+        const jitter = (hash2(cx + dx, cz + dz, seed) - 0.5) * 0.42;
+        const score = 1 - distSq + jitter;
+        if (score <= 0.14) continue;
+        const colH = Math.max(1, Math.min(maxH, Math.ceil(score * maxH)));
+        for (let y = 0; y < colH; y++) {
+          const mHash = hash2(cx + dx, cz + dz + y * 11, seed + 37);
+          let mat: THREE.Material;
+          if (y === colH - 1 && mHash > 0.36) {
+            mat = mossBlockMat;
+          } else if (mHash > 0.78 && y > 0) {
+            mat = mossBlockMat;
+          } else if (mHash > 0.42) {
+            mat = andesiteMat;
+          } else {
+            mat = rawStoneMat;
+          }
+          voxelGrid.setVoxel(cx + dx, y, cz + dz, mat, {
+            opaque: true,
+            castShadow: true,
+            receiveShadow: true,
+          });
+        }
+        addRegionCollider(cx + dx, 0, cz + dz, cx + dx + 1, colH, cz + dz + 1, 'stone', true);
+      }
+    }
+  };
+
+  // ────────── 1. EXPANDED 80×80 PERIMETER WALLS & CORNER WATCHTOWERS ──────────
+  placeVoxelRegion(-ARENA_HALF, 0, -ARENA_HALF, ARENA_HALF, 2, -ARENA_HALF + 2, stoneMat, 'stone', false);
+  placeVoxelRegion(-ARENA_HALF, 0, ARENA_HALF - 2, ARENA_HALF, 2, ARENA_HALF, stoneMat, 'stone', false);
+  placeVoxelRegion(-ARENA_HALF, 0, -ARENA_HALF, -ARENA_HALF + 2, 2, ARENA_HALF, stoneMat, 'stone', false);
+  placeVoxelRegion(ARENA_HALF - 2, 0, -ARENA_HALF, ARENA_HALF, 2, ARENA_HALF, stoneMat, 'stone', false);
+
   const corners = [
-    [-21, -21],
-    [21, -21],
-    [-21, 21],
-    [21, 21],
+    [-34, -34],
+    [34, -34],
+    [-34, 34],
+    [34, 34],
   ];
   for (const [cx, cz] of corners) {
-    placeBlock(cx, 0, cz, 5, 4, 5, mossyMat, true, 'tile', 'stone');
-    placeBlock(cx, 4, cz, 6, 1, 6, oakMat, true, 'tile', 'wood');
-    placeBlock(cx - 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats, true, 'tile', 'wood');
-    placeBlock(cx + 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats, true, 'tile', 'wood');
-    placeBlock(cx - 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats, true, 'tile', 'wood');
-    placeBlock(cx + 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats, true, 'tile', 'wood');
-    placeBlock(cx, 8, cz, 6, 1, 6, deepslateMat, true, 'tile', 'stone');
+    placeHollowBox(cx, 0, cz, 5, 4, 5, mossyMat, 'tile', 'stone', true, [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+    ]);
+    placeVoxelBox(cx, 4, cz, 6, 1, 6, oakMat, 'wood', true);
+    placeVoxelBox(cx - 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats, 'wood', true);
+    placeVoxelBox(cx + 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats, 'wood', true);
+    placeVoxelBox(cx - 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats, 'wood', true);
+    placeVoxelBox(cx + 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats, 'wood', true);
+    placeVoxelBox(cx, 8, cz, 6, 1, 6, deepslateMat, 'stone', true);
+    foliageExcludeZones.push({ minX: cx - 4.2, maxX: cx + 4.2, minZ: cz - 4.2, maxZ: cz + 4.2 });
   }
 
-  // Symmetric tactical cover walls and barrel crates (exact integer sizes, single-face barrel UVs)
-  placeBlock(-8, 0, -8, 4, 2, 1, cobbleMat, true, 'tile', 'cobble');
-  placeBlock(8, 0, -8, 4, 2, 1, cobbleMat, true, 'tile', 'cobble');
-  placeBlock(-8, 0, 8, 4, 2, 1, cobbleMat, true, 'tile', 'cobble');
-  placeBlock(8, 0, 8, 4, 2, 1, cobbleMat, true, 'tile', 'cobble');
+  // ────────── 2. ENTERABLE MINECRAFT HOUSES (HOLLOW VOXEL SHELLS + DOORWAYS + WINDOWS) ──────────
+  // House 1: West Oak Farmhouse (X[-29..-18], Z[-6..5])
+  {
+    const x0 = -29, x1 = -18, z0 = -6, z1 = 5;
+    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 2.5 });
+    // Corner spruce pillars
+    placeVoxelRegion(x0, 0, z0, x0 + 1, 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, 0, z0, x1, 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x0, 0, z1 - 1, x0 + 1, 4, z1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, 0, z1 - 1, x1, 4, z1, spruceMats, 'wood');
+    // Walls with 3-wide 3-tall doorways (East & North) and open shooting windows (South & West)
+    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, 4, cobbleMat, oakMat, 'wood', [
+      { from: -2, to: 1, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, 4, cobbleMat, oakMat, 'wood', [
+      { from: -25, to: -22, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, 4, cobbleMat, oakMat, 'wood', [
+      { from: -25, to: -22, minY: 1, maxY: 3 },
+    ]);
+    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, 4, cobbleMat, oakMat, 'wood', [
+      { from: -2, to: 1, minY: 1, maxY: 3 },
+    ]);
+    buildGableRoof(x0, x1, z0, z1, 4, 'z', deepslateMat, oakMat, 'wood');
+    // Interior corner cover crates
+    placeVoxelRegion(-28, 0, 2, -26, 2, 4, crateMats, 'wood');
+    placeVoxelRegion(-28, 0, -5, -26, 1, -3, hayMats, 'wood');
+  }
 
-  placeBlock(-12, 0, 0, 2, 2, 6, stoneMat, true, 'tile', 'stone');
-  placeBlock(12, 0, 0, 2, 2, 6, stoneMat, true, 'tile', 'stone');
+  // House 2: East Stone Guardhouse (X[18..29], Z[-7..4])
+  {
+    const x0 = 18, x1 = 29, z0 = -7, z1 = 4;
+    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 2.5 });
+    // Andesite corner buttresses
+    placeVoxelRegion(x0, 0, z0, x0 + 1, 4, z0 + 1, andesiteMat, 'stone');
+    placeVoxelRegion(x1 - 1, 0, z0, x1, 4, z0 + 1, andesiteMat, 'stone');
+    placeVoxelRegion(x0, 0, z1 - 1, x0 + 1, 4, z1, andesiteMat, 'stone');
+    placeVoxelRegion(x1 - 1, 0, z1 - 1, x1, 4, z1, andesiteMat, 'stone');
+    // West & South wide doorways; North & East windows
+    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, 4, mossyMat, stoneMat, 'stone', [
+      { from: -3, to: 0, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, 4, mossyMat, stoneMat, 'stone', [
+      { from: 22, to: 25, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, 4, mossyMat, stoneMat, 'stone', [
+      { from: 22, to: 25, minY: 1, maxY: 3 },
+    ]);
+    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, 4, mossyMat, stoneMat, 'stone', [
+      { from: -3, to: 0, minY: 1, maxY: 3 },
+    ]);
+    // Flat deepslate roof with stone battlement merlons
+    placeVoxelRegion(x0, 4, z0, x1, 5, z1, deepslateMat, 'stone', true, true);
+    for (let mx = x0; mx < x1; mx += 2) {
+      placeVoxelRegion(mx, 5, z0, mx + 1, 6, z0 + 1, mossyMat, 'stone', true, false);
+      placeVoxelRegion(mx, 5, z1 - 1, mx + 1, 6, z1, mossyMat, 'stone', true, false);
+    }
+    for (let mz = z0 + 2; mz < z1 - 1; mz += 2) {
+      placeVoxelRegion(x0, 5, mz, x0 + 1, 6, mz + 1, stoneMat, 'stone', true, false);
+      placeVoxelRegion(x1 - 1, 5, mz, x1, 6, mz + 1, stoneMat, 'stone', true, false);
+    }
+    placeVoxelRegion(26, 0, -6, 28, 2, -4, crateMats, 'wood');
+    placeVoxelRegion(26, 0, 1, 28, 1, 3, andesiteMat, 'stone');
+  }
 
-  placeBlock(-4.5, 0, -14, 2, 2, 2, crateMats, true, 'single', 'wood');
-  placeBlock(4.5, 0, -14, 2, 2, 2, crateMats, true, 'single', 'wood');
-  placeBlock(-4.5, 0, 14, 2, 2, 2, crateMats, true, 'single', 'wood');
-  placeBlock(4.5, 0, 14, 2, 2, 2, crateMats, true, 'single', 'wood');
+  // House 3: North Timber Supply Barn (X[-7..7], Z[-32..-22])
+  {
+    const x0 = -7, x1 = 7, z0 = -32, z1 = -22;
+    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 3.0 });
+    placeVoxelRegion(x0, 0, z0, x0 + 1, 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, 0, z0, x1, 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x0, 0, z1 - 1, x0 + 1, 4, z1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, 0, z1 - 1, x1, 4, z1, spruceMats, 'wood');
+    // Wide 4-block front barn doorway facing South; East side door; North & West windows
+    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: -2, to: 2, minY: 0, maxY: 3 },
+      { from: -5, to: -3, minY: 1, maxY: 3 },
+      { from: 3, to: 5, minY: 1, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: -2, to: 2, minY: 1, maxY: 3 },
+    ]);
+    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: -28, to: -25, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: -28, to: -25, minY: 1, maxY: 3 },
+    ]);
+    buildGableRoof(x0, x1, z0, z1, 4, 'x', deepslateMat, oakMat, 'wood');
+    // Interior hay & barrel supplies
+    placeVoxelRegion(-6, 0, -31, -4, 2, -29, hayMats, 'wood');
+    placeVoxelRegion(4, 0, -31, 6, 2, -29, crateMats, 'wood');
+  }
 
-  placeBlock(15, 0, -11, 2, 2, 2, crateMats, true, 'single', 'wood');
-  placeBlock(-15, 0, -11, 2, 2, 2, crateMats, true, 'single', 'wood');
-  placeBlock(15, 0, 11, 2, 2, 2, crateMats, true, 'single', 'wood');
-  placeBlock(-15, 0, 11, 2, 2, 2, crateMats, true, 'single', 'wood');
+  // House 4: South-East Outpost Cottage (X[18..27], Z[18..27])
+  {
+    const x0 = 18, x1 = 27, z0 = 18, z1 = 27;
+    foliageExcludeZones.push({ minX: x0 - 2.2, maxX: x1 + 2.2, minZ: z0 - 2.2, maxZ: z1 + 2.2 });
+    placeVoxelRegion(x0, 0, z0, x0 + 1, 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, 0, z0, x1, 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x0, 0, z1 - 1, x0 + 1, 4, z1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, 0, z1 - 1, x1, 4, z1, spruceMats, 'wood');
+    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, 4, cobbleMat, oakMat, 'wood', [
+      { from: 21, to: 24, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, 4, cobbleMat, oakMat, 'wood', [
+      { from: 21, to: 24, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, 4, cobbleMat, oakMat, 'wood', [
+      { from: 21, to: 24, minY: 1, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, 4, cobbleMat, oakMat, 'wood', [
+      { from: 21, to: 24, minY: 1, maxY: 3 },
+    ]);
+    buildGableRoof(x0, x1, z0, z1, 4, 'x', deepslateMat, sprucePlanksMat, 'wood');
+    placeVoxelRegion(24, 0, 24, 26, 2, 26, crateMats, 'wood');
+  }
 
-  // Low-poly branching trees (varied silhouettes & sizes), sculpted woody shrubs,
-  // and wind-animated short & long meadow grass patches
+  // ────────── 3. CENTER TACTICAL PLAZA (SYMMETRIC COVER & BARREL CRATES) ──────────
+  placeHollowBox(-8, 0, -8, 4, 2, 1, cobbleMat, 'tile', 'cobble');
+  placeHollowBox(8, 0, -8, 4, 2, 1, cobbleMat, 'tile', 'cobble');
+  placeHollowBox(-8, 0, 8, 4, 2, 1, cobbleMat, 'tile', 'cobble');
+  placeHollowBox(8, 0, 8, 4, 2, 1, cobbleMat, 'tile', 'cobble');
+
+  placeVoxelBox(-12, 0, 0, 2, 2, 6, stoneMat, 'stone');
+  placeVoxelBox(12, 0, 0, 2, 2, 6, stoneMat, 'stone');
+
+  placeHollowBox(-4.5, 0, -14, 2, 2, 2, crateMats, 'single', 'wood');
+  placeHollowBox(4.5, 0, -14, 2, 2, 2, crateMats, 'single', 'wood');
+  placeHollowBox(-4.5, 0, 14, 2, 2, 2, crateMats, 'single', 'wood');
+  placeHollowBox(4.5, 0, 14, 2, 2, 2, crateMats, 'single', 'wood');
+
+  placeHollowBox(15, 0, -11, 2, 2, 2, crateMats, 'single', 'wood');
+  placeHollowBox(-15, 0, -11, 2, 2, 2, crateMats, 'single', 'wood');
+  placeHollowBox(15, 0, 11, 2, 2, 2, crateMats, 'single', 'wood');
+  placeHollowBox(-15, 0, 11, 2, 2, 2, crateMats, 'single', 'wood');
+
+  // ────────── 4. MOSSY BOULDER FORMATIONS (STONE, MOSS BLOCK, ANDESITE) ──────────
+  buildMossyBoulder(-24, 19, 3, 2, 3, 101);
+  buildMossyBoulder(-15, 25, 2, 2, 2, 103);
+  buildMossyBoulder(-23, -22, 3, 2, 3, 107);
+  buildMossyBoulder(-13, -25, 2, 2, 2, 109);
+  buildMossyBoulder(22, -22, 3, 2, 3, 113);
+  buildMossyBoulder(13, -25, 2, 2, 2, 127);
+  buildMossyBoulder(-33, -15, 2, 2, 2, 131);
+  buildMossyBoulder(-32, 13, 2, 2, 2, 137);
+  buildMossyBoulder(33, 11, 2, 2, 2, 139);
+  buildMossyBoulder(32, -16, 2, 2, 2, 149);
+  buildMossyBoulder(-9, 31, 2, 2, 2, 151);
+  buildMossyBoulder(10, 30, 2, 2, 2, 157);
+
+  // Reserve clear player spawn corridors (duel & wave spawns)
+  foliageExcludeZones.push(
+    { minX: -3, maxX: 3, minZ: 22, maxZ: 31 },
+    { minX: -3, maxX: 3, minZ: -21, maxZ: -15 },
+    { minX: -3, maxX: 3, minZ: -3, maxZ: 3 },
+  );
+
+  voxelGrid.build(group, geos);
+  boxBatch.build(group, geos);
+
+  // Varied Minecraft trees (oak classic/tall/wide, birch, spruce pine), natural leafy shrubs,
+  // and wind-animated meadow grass patches across the entire expanded 80×80 island.
   const nature = createArenaNatureLayer({
     colliders,
     maxAnisotropy,
+    arenaHalf: ARENA_HALF,
+    excludeZones: foliageExcludeZones,
   });
   group.add(nature.group);
 

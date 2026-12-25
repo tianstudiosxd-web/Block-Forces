@@ -8,6 +8,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Shield,
 } from 'lucide-react';
 import type {
   ArmorHelmetId,
@@ -20,10 +21,15 @@ import type {
   PrimaryWeaponId,
   WardrobeConfig,
 } from '../types/blockForce';
-import { preloadAllArmorAssets } from '../lib/armorModel';
+import {
+  getArmorHelmetSpec,
+  getArmorVestSpec,
+  preloadAllArmorAssets,
+} from '../lib/armorModel';
 import { createMinecraftEnvironment } from '../lib/environment';
 import { createVolumetricFogSystem } from '../lib/volumetricFog';
 import {
+  ARENA_HALF,
   type ArenaCollider,
   type BlockSurfaceKind,
   type DuelOpponentRig,
@@ -48,6 +54,7 @@ import {
   hitRagdollWithSegment,
   stepRagdollPhysics,
 } from '../lib/ragdollPhysics';
+import { createHollowGroundBlockGeometry } from '../lib/voxelMeshBuilder';
 import { type WeaponRig, loadWeaponRig } from '../lib/bedrockModel';
 import {
   SKINS,
@@ -82,6 +89,10 @@ interface BlockForceGameProps {
 interface HudState {
   hp: number;
   maxHp: number;
+  armorDefense: number;
+  armorReductionPct: number;
+  armorName: string;
+  helmetName: string;
   ammo: number;
   magSize: number;
   reloading: boolean;
@@ -240,6 +251,8 @@ export function BlockForceGame({
 
   const primaryWeapon = getWeaponSpec(account.loadout.primary);
   const tacticalKit = getTacticalSpec(account.loadout.tactical);
+  const equippedArmor = getArmorVestSpec(account.loadout.armor);
+  const equippedHelmet = getArmorHelmetSpec(account.loadout.helmet);
 
   const initialDuelMe = duelRoom?.players.find((p) => p.idNumber === account.idNumber);
   const initialDuelOpp = duelRoom?.players.find((p) => p.idNumber !== account.idNumber);
@@ -279,6 +292,10 @@ export function BlockForceGame({
   const [hud, setHud] = useState<HudState>({
     hp: 100,
     maxHp: 100,
+    armorDefense: equippedArmor.stats.defense,
+    armorReductionPct: Math.round(equippedArmor.stats.damageReduction * 100),
+    armorName: equippedArmor.name,
+    helmetName: equippedHelmet.name,
     ammo: primaryWeapon.magSize,
     magSize: primaryWeapon.magSize,
     reloading: false,
@@ -322,7 +339,7 @@ export function BlockForceGame({
     renderer.autoClear = false;
     const scene = new THREE.Scene();
     const horizon = new THREE.Color('#97c4ef');
-    const fogDensity = 0.0064;
+    const fogDensity = 0.0046;
     scene.fog = new THREE.FogExp2(horizon, fogDensity);
     const envTex = applyStudioEnvironment(
       renderer,
@@ -337,7 +354,7 @@ export function BlockForceGame({
       account.settings.fov,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.08,
-      450,
+      520,
     );
     scene.add(camera);
 
@@ -349,36 +366,36 @@ export function BlockForceGame({
 
     const sun = new THREE.DirectionalLight('#ffe4b5', 2.35);
     sun.layers.enable(1);
-    sun.position.copy(sunDir).multiplyScalar(44);
+    sun.position.copy(sunDir).multiplyScalar(68);
     sun.castShadow = !isSoftwareGl && account.settings.graphics !== 'performance';
     const shadowSize = account.settings.graphics === 'fancy' ? 2048 : 1024;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
     sun.shadow.bias = -0.00045;
     sun.shadow.normalBias = 0.025;
     sun.shadow.radius = 2.6;
-    sun.shadow.camera.near = 6;
-    sun.shadow.camera.far = 92;
-    sun.shadow.camera.left = -30;
-    sun.shadow.camera.right = 30;
-    sun.shadow.camera.top = 30;
-    sun.shadow.camera.bottom = -30;
+    sun.shadow.camera.near = 8;
+    sun.shadow.camera.far = 140;
+    sun.shadow.camera.left = -46;
+    sun.shadow.camera.right = 46;
+    sun.shadow.camera.top = 46;
+    sun.shadow.camera.bottom = -46;
     scene.add(sun);
 
     const bounceLight = new THREE.DirectionalLight('#ffd59e', 0.34);
     bounceLight.layers.enable(1);
-    bounceLight.position.set(-18, 9, -24);
+    bounceLight.position.set(-28, 12, -34);
     scene.add(bounceLight);
 
     const skyRim = new THREE.DirectionalLight('#8ac2ff', 0.38);
     skyRim.layers.enable(1);
-    skyRim.position.set(-24, 22, -28);
+    skyRim.position.set(-34, 28, -38);
     scene.add(skyRim);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const env = createMinecraftEnvironment(24, maxAniso, sunDir, {
+    const env = createMinecraftEnvironment(ARENA_HALF, maxAniso, sunDir, {
       horizonColor: horizon,
-      fogNear: 48,
-      fogFar: 185,
+      fogNear: 68,
+      fogFar: 220,
       fogDensity,
       atmosphere: 'day',
       isMobile: window.innerWidth < 900,
@@ -817,7 +834,7 @@ export function BlockForceGame({
     scene.add(blastFlashLight);
 
     const targetGeo = new THREE.BoxGeometry(1.3, 1.3, 0.45);
-    const blockGeo = new THREE.BoxGeometry(1.8, 1.6, 0.75);
+    const blockGeo = createHollowGroundBlockGeometry(1.8, 1.6, 0.75);
     const tntGeo = new THREE.BoxGeometry(0.65, 0.65, 0.65);
 
     const dynamicGroup = new THREE.Group();
@@ -1694,16 +1711,16 @@ export function BlockForceGame({
     const spawnWave = (waveNum: number) => {
       const count = 3 + waveNum * 2;
       const spawns = [
-        [-14, -14],
         [0, -18],
-        [14, -14],
-        [-18, -2],
-        [18, -2],
-        [-10, -19],
-        [10, -19],
+        [-10, -16],
+        [10, -16],
         [0, -11],
-        [-6, -15],
-        [6, -15],
+        [-10, 16],
+        [10, 16],
+        [-32, -2],
+        [32, -2],
+        [-18, 10],
+        [22, 11],
       ];
       for (let i = 0; i < count; i++) {
         const sp = spawns[i % spawns.length];
@@ -2384,7 +2401,7 @@ export function BlockForceGame({
       playerPos.set(
         0,
         PLAYER_HEIGHT,
-        mode === 'duel' ? (duelMySlot === 0 ? 18 : -18) : mode === 'target_range' ? 6 : 16,
+        mode === 'duel' ? (duelMySlot === 0 ? 26 : -18) : mode === 'target_range' ? 12 : 24,
       );
       playerVel.set(0, 0, 0);
       playerHorizVel.set(0, 0, 0);
@@ -2854,7 +2871,7 @@ export function BlockForceGame({
     };
 
     const resolveHorizontal = (pos: THREE.Vector3, radius: number) => {
-      const bound = 22.4;
+      const bound = ARENA_HALF - 2.6;
       pos.x = Math.max(-bound, Math.min(bound, pos.x));
       pos.z = Math.max(-bound, Math.min(bound, pos.z));
       for (let i = 0; i < colliders.length; i++) {
@@ -3782,7 +3799,10 @@ export function BlockForceGame({
         const baseSpeed = THREE.MathUtils.lerp(currentWalkSpeed, crouchSpeed, crouchBlend);
         const adsMinMult = primaryWeapon.id === 'awp' ? 0.36 : primaryWeapon.id === 'm870' ? 0.74 : 0.48;
         const adsSpeedMult = THREE.MathUtils.lerp(1, adsMinMult, adsBlend);
-        const speed = Math.max(1.05, baseSpeed * adsSpeedMult);
+        const vestSpec = getArmorVestSpec(account.loadout.armor);
+        const helmSpec = getArmorHelmetSpec(account.loadout.helmet);
+        const armorMobilityMult = ((vestSpec.stats.mobility ?? 100) * 0.7 + (helmSpec.stats.mobility ?? 100) * 0.3) / 100;
+        const speed = Math.max(1.05, baseSpeed * adsSpeedMult * armorMobilityMult);
         playerPos.x += _moveVec.x * speed * dt;
         playerPos.z += _moveVec.z * speed * dt;
 
@@ -4683,12 +4703,28 @@ export function BlockForceGame({
             const proj = THREE.MathUtils.clamp(_tmpV2.dot(_tmpSegDir), 0, solidDist);
             _tmpV3.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, proj);
             if (_tmpV3.distanceToSquared(playerPos) < 0.92 * 0.92) {
-              hp = Math.max(0, hp - p.damage);
+              const vestSpec = getArmorVestSpec(account.loadout.armor);
+              const helmSpec = getArmorHelmetSpec(account.loadout.helmet);
+              const hitRelY = _tmpV3.y - (playerPos.y - targetEyeHeight);
+              const isHeadHit = hitRelY >= (targetEyeHeight - 0.35);
+              let rawDmg = p.damage;
+              if (isHeadHit) {
+                const ricochetRoll = Math.random() * 100;
+                if (ricochetRoll < helmSpec.stats.ricochet) {
+                  rawDmg = Math.max(1, Math.round(rawDmg * 0.25));
+                  soundEngine.playHit(false);
+                } else {
+                  rawDmg = Math.max(1, Math.round(rawDmg * (1 - helmSpec.stats.headReduction)));
+                }
+              } else {
+                rawDmg = Math.max(1, Math.round(rawDmg * (1 - vestSpec.stats.damageReduction)));
+              }
+              hp = Math.max(0, hp - rawDmg);
               lastDamageDir.set(p.vel.x, 0, p.vel.z);
               if (lastDamageDir.lengthSq() < 1e-4) {
                 lastDamageDir.subVectors(playerPos, _tmpPrevPos).setY(0);
               }
-              triggerBloodHit(p.damage);
+              triggerBloodHit(rawDmg);
               remove = true;
               solidHit = null;
               if (hp <= 0) {
@@ -4697,7 +4733,7 @@ export function BlockForceGame({
             }
           }
 
-          // Allow bullets from any side to physically kick settled/falling ragdolls
+          // Allow bullets to physically kick both falling and settled ragdolls
           if (!remove && segLen > 1e-4 && ragdolls.length > 0) {
             const pEnd = _tmpV4.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, solidDist);
             const powerScale = p.damage >= 80 ? 1.55 : 1.0;
@@ -4836,7 +4872,7 @@ export function BlockForceGame({
         const playerFootY = Math.max(0, playerPos.y - THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend));
         for (let ri = ragdolls.length - 1; ri >= 0; ri--) {
           const rg = ragdolls[ri];
-          if (!playerDying && !gameOver) {
+          if (!playerDying && !gameOver && !rg.settled) {
             const pushStrength = applyPlayerPushToRagdoll(
               rg,
               playerPos,
@@ -6046,6 +6082,10 @@ export function BlockForceGame({
           setHud({
             hp,
             maxHp: 100,
+            armorDefense: equippedArmor.stats.defense,
+            armorReductionPct: Math.round(equippedArmor.stats.damageReduction * 100),
+            armorName: equippedArmor.name,
+            helmetName: equippedHelmet.name,
             ammo,
             magSize: w.magSize,
             reloading,
@@ -6714,16 +6754,17 @@ export function BlockForceGame({
         </div>
       )}
 
-      {/* Top-right HP bar (compact on Android/tablet so it never crowds touch buttons) */}
+      {/* Top-right HP & Armor bar (compact on Android/tablet so it never crowds touch buttons) */}
       <div className="pointer-events-none fixed top-0 right-0 z-20">
         <div
           className={`ore-dock-panel ore-skew-right flex items-center border-t-0 border-r-0 ${
             isTouchHud
-              ? '-mr-4 min-h-[32px] pl-3.5 pr-6'
-              : '-mr-5 min-h-[46px] pl-5 pr-8 sm:min-h-[50px]'
+              ? '-mr-4 min-h-[46px] pl-3.5 pr-6'
+              : '-mr-5 min-h-[64px] pl-5 pr-8 sm:min-h-[70px]'
           }`}
         >
-          <div className={`ore-unskew-right ${isTouchHud ? 'w-24' : 'w-36 sm:w-48'}`}>
+          <div className={`ore-unskew-right ${isTouchHud ? 'w-26' : 'w-36 sm:w-48'}`}>
+            {/* HP Row */}
             <div
               className={`flex items-baseline justify-between gap-1.5 ${
                 isTouchHud ? 'mb-0.5' : 'mb-1 gap-2'
@@ -6749,7 +6790,7 @@ export function BlockForceGame({
             </div>
             <div
               className={`w-full border-[#1e1e1f] bg-[#1a1b1d] ${
-                isTouchHud ? 'h-2 border' : 'h-3 border-2'
+                isTouchHud ? 'h-2 border' : 'h-2.5 border-2'
               }`}
             >
               <div
@@ -6757,6 +6798,44 @@ export function BlockForceGame({
                   hud.hp <= 30 ? 'bg-[#ff453a]' : 'bg-[#e0483e]'
                 }`}
                 style={{ width: `${hpPct}%` }}
+              />
+            </div>
+
+            {/* Armor Defense Row */}
+            <div
+              className={`flex items-baseline justify-between gap-1.5 ${
+                isTouchHud ? 'mt-1 mb-0.5' : 'mt-1.5 mb-0.5 gap-2'
+              }`}
+            >
+              <span
+                className={`font-mc-ten flex items-center gap-1 tracking-wider text-[#67e8f9] uppercase ${
+                  isTouchHud ? 'text-[8px]' : 'text-[10px]'
+                }`}
+              >
+                <Shield className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                ARMOR
+              </span>
+              <span
+                className={`font-mc-ten leading-none text-white tabular-nums ${
+                  isTouchHud ? 'text-[9px]' : 'text-[11px]'
+                }`}
+              >
+                {hud.armorDefense} DEF
+                {hud.armorReductionPct > 0 && (
+                  <span className={`text-[#67e8f9] ml-1 ${isTouchHud ? 'text-[8px]' : 'text-[9px]'}`}>
+                    (-{hud.armorReductionPct}%)
+                  </span>
+                )}
+              </span>
+            </div>
+            <div
+              className={`w-full border-[#1e1e1f] bg-[#1a1b1d] ${
+                isTouchHud ? 'h-1.5 border' : 'h-2 border-2'
+              }`}
+            >
+              <div
+                className="h-full bg-[#0284c7] transition-all duration-100"
+                style={{ width: `${Math.max(0, Math.min(100, (hud.armorDefense / 85) * 100))}%` }}
               />
             </div>
           </div>

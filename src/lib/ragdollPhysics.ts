@@ -704,6 +704,8 @@ export function applyPlayerPushToRagdoll(
   playerRadius: number,
   dt: number,
 ): number {
+  if (ragdoll.settled) return 0;
+
   const { nodes } = ragdoll;
   const headTopY = playerPos.y + 0.18;
   const playerSpeed = Math.hypot(playerHorizVel.x, playerHorizVel.z);

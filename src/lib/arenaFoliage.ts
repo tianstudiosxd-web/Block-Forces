@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { ArenaCollider } from './blockForceScene';
 import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
+import { HollowVoxelGridBuilder } from './voxelMeshBuilder';
 
 export interface ArenaNatureBuild {
   group: THREE.Group;
@@ -169,8 +170,10 @@ function createGrassClumpGeometry(
 export function createArenaNatureLayer(options: {
   colliders: ArenaCollider[];
   maxAnisotropy: number;
+  arenaHalf?: number;
+  excludeZones?: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
 }): ArenaNatureBuild {
-  const { colliders, maxAnisotropy } = options;
+  const { colliders, maxAnisotropy, arenaHalf = 40, excludeZones = [] } = options;
   const group = new THREE.Group();
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
@@ -319,6 +322,29 @@ export function createArenaNatureLayer(options: {
         const h = hash2(x, y, key.length * 13 + 3);
         if (key === 'oak_leaves') {
           ctx.fillStyle = h > 0.22 ? (h > 0.72 ? '#5ca331' : h > 0.45 ? '#488725' : '#376b1b') : 'rgba(0,0,0,0)';
+        } else if (key === 'birch_leaves') {
+          ctx.fillStyle = h > 0.22 ? (h > 0.72 ? '#7ea84c' : h > 0.45 ? '#6b943c' : '#577c2d') : 'rgba(0,0,0,0)';
+        } else if (key === 'spruce_leaves') {
+          ctx.fillStyle = h > 0.18 ? (h > 0.72 ? '#4d7c47' : h > 0.42 ? '#3d6838' : '#2e512b') : 'rgba(0,0,0,0)';
+        } else if (key === 'moss_block') {
+          const tuft = hash2(Math.floor(x / 2), Math.floor(y / 2), 151);
+          ctx.fillStyle = tuft > 0.72 || h > 0.82 ? '#6d9132' : tuft < 0.24 ? '#425e22' : h > 0.45 ? '#597a2c' : '#4d6c26';
+        } else if (key === 'birch_log') {
+          const spot = hash2(Math.floor(x / 3), y, 193);
+          const wideSpot = hash2(Math.floor(x / 4), Math.floor(y / 2), 211);
+          if ((spot > 0.86 && x > 0 && x < 15) || (wideSpot > 0.92 && y % 3 === 0)) {
+            ctx.fillStyle = '#3f3d38';
+          } else if (spot < 0.14) {
+            ctx.fillStyle = '#c2beb2';
+          } else {
+            ctx.fillStyle = h > 0.5 ? '#e8e4da' : '#dcd7cc';
+          }
+        } else if (key === 'birch_log_top') {
+          const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+          ctx.fillStyle = d > 6.5 ? (h > 0.6 ? '#5e5b52' : '#d6d1c6') : d > 4.5 ? (h > 0.5 ? '#d9c49c' : '#c9b48d') : (h > 0.5 ? '#e3d0ab' : '#ceb992');
+        } else if (key === 'spruce_log_side') {
+          const stripe = hash2(x, Math.floor(y / 3), 59);
+          ctx.fillStyle = stripe > 0.52 || h > 0.78 ? '#2f2014' : '#46301d';
         } else if (key === 'oak_log') {
           const stripe = hash2(x, Math.floor(y / 3), 31);
           ctx.fillStyle = stripe > 0.55 || h > 0.8 ? '#4d331d' : '#6b492c';
@@ -357,211 +383,319 @@ export function createArenaNatureLayer(options: {
     return tex;
   };
 
-  const logSideTex = createBlockTexture('oak_log');
-  const logTopTex = createBlockTexture('oak_log_top');
-  const leavesTex = createBlockTexture('oak_leaves');
-  texs.push(logSideTex, logTopTex, leavesTex);
+  const oakLogSideTex = createBlockTexture('oak_log');
+  const oakLogTopTex = createBlockTexture('oak_log_top');
+  const oakLeavesTex = createBlockTexture('oak_leaves');
+  const birchLogSideTex = createBlockTexture('birch_log');
+  const birchLogTopTex = createBlockTexture('birch_log_top');
+  const birchLeavesTex = createBlockTexture('birch_leaves');
+  const spruceLogSideTex = createBlockTexture('spruce_log_side');
+  const spruceLogTopTex = createBlockTexture('spruce_log_top');
+  const spruceLeavesTex = createBlockTexture('spruce_leaves');
+  const mossTex = createBlockTexture('moss_block');
+  texs.push(
+    oakLogSideTex, oakLogTopTex, oakLeavesTex,
+    birchLogSideTex, birchLogTopTex, birchLeavesTex,
+    spruceLogSideTex, spruceLogTopTex, spruceLeavesTex,
+    mossTex,
+  );
 
-  const logSideMat = new THREE.MeshLambertMaterial({ map: logSideTex });
-  const logTopMat = new THREE.MeshLambertMaterial({ map: logTopTex });
-  const logMats: THREE.Material[] = [
-    logSideMat,
-    logSideMat,
-    logTopMat,
-    logTopMat,
-    logSideMat,
-    logSideMat,
-  ];
-  // Opaque cutout pass (transparent: false, depthWrite: true) prevents depth-sorting flicker;
-  // combined with face-culled canopy geometry below, no two faces ever occupy the same plane.
-  const leavesMat = new THREE.MeshLambertMaterial({
-    map: leavesTex,
-    alphaTest: 0.5,
-    transparent: false,
-    depthWrite: true,
-    side: THREE.DoubleSide,
-    shadowSide: THREE.DoubleSide,
-  });
-  mats.push(logSideMat, logTopMat, leavesMat);
+  const makeLogMats = (sideTex: THREE.Texture, topTex: THREE.Texture) => {
+    const s = new THREE.MeshLambertMaterial({ map: sideTex });
+    const t = new THREE.MeshLambertMaterial({ map: topTex });
+    mats.push(s, t);
+    return [s, s, t, t, s, s];
+  };
+  const makeLeafMat = (tex: THREE.Texture) => {
+    const m = new THREE.MeshLambertMaterial({
+      map: tex,
+      alphaTest: 0.5,
+      transparent: false,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      shadowSide: THREE.DoubleSide,
+    });
+    mats.push(m);
+    return m;
+  };
 
-  // Face definitions in CCW outward-facing winding order
-  const LEAF_FACES: ReadonlyArray<{
-    dir: [number, number, number];
-    verts: ReadonlyArray<[number, number, number]>;
-  }> = [
-    { dir: [1, 0, 0], verts: [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]] },
-    { dir: [-1, 0, 0], verts: [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]] },
-    { dir: [0, 1, 0], verts: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]] },
-    { dir: [0, -1, 0], verts: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]] },
-    { dir: [0, 0, 1], verts: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] },
-    { dir: [0, 0, -1], verts: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] },
-  ];
-  const FACE_UVS: ReadonlyArray<[number, number]> = [
-    [0, 0],
-    [1, 0],
-    [1, 1],
-    [0, 1],
-  ];
+  const oakLogMats = makeLogMats(oakLogSideTex, oakLogTopTex);
+  const birchLogMats = makeLogMats(birchLogSideTex, birchLogTopTex);
+  const spruceLogMats = makeLogMats(spruceLogSideTex, spruceLogTopTex);
+  const oakLeavesMat = makeLeafMat(oakLeavesTex);
+  const birchLeavesMat = makeLeafMat(birchLeavesTex);
+  const spruceLeavesMat = makeLeafMat(spruceLeavesTex);
+  const mossMat = new THREE.MeshLambertMaterial({ map: mossTex });
+  mats.push(mossMat);
 
-  // Shared trunk geometry & batch positions so all oak logs render in a single draw call
-  const trunkBoxGeo = new THREE.BoxGeometry(1, 1, 1);
-  geos.push(trunkBoxGeo);
-  const trunkMatrices: THREE.Matrix4[] = [];
-  const trunkDummy = new THREE.Object3D();
+  // Unified hollow Minecraft-style voxel builder for ALL trees & natural leafy shrubs.
+  // Trunks/moss are opaque (cull internal faces & ground faces at y=0, keep faces visible behind alphaTest leaves).
+  // Leaves are non-opaque (cull faces adjacent to other leaves or flush against solid trunks).
+  const treeVoxelGrid = new HollowVoxelGridBuilder({ cullFloorY: 0 });
 
-  // Standard Minecraft Oak Tree builder (1 block = 1 unit)
-  const createMinecraftTree = (baseX: number, baseZ: number) => {
-    const trunkHeight = 5;
+  type TreeKind = 'oak_classic' | 'oak_tall' | 'oak_wide' | 'birch' | 'spruce_pine';
+  interface TreeSpec {
+    x: number;
+    z: number;
+    kind: TreeKind;
+    height?: number;
+    seed: number;
+  }
 
-    const keyOf = (x: number, y: number, z: number) => `${x},${y},${z}`;
-    const trunkSet = new Set<string>();
-
-    // Trunk (5 blocks high with side bark and top ring textures)
-    for (let y = 0; y < trunkHeight; y++) {
-      trunkSet.add(keyOf(0, y, 0));
-      trunkDummy.position.set(baseX, y + 0.5, baseZ);
-      trunkDummy.rotation.set(0, 0, 0);
-      trunkDummy.scale.set(1, 1, 1);
-      trunkDummy.updateMatrix();
-      trunkMatrices.push(trunkDummy.matrix.clone());
-    }
-
-    // Collect non-overlapping leaf voxel coordinates (classic Minecraft oak canopy)
-    const leafOffsets = [
-      { y: 3, size: 5 },
-      { y: 4, size: 5 },
-      { y: 5, size: 3 },
-      { y: 6, size: 1 },
-    ];
-    const leafCoords: Array<[number, number, number]> = [];
-    const leafSet = new Set<string>();
-
-    for (const layer of leafOffsets) {
-      const s = layer.size;
-      const half = Math.floor(s / 2);
-      for (let dx = -half; dx <= half; dx++) {
-        for (let dz = -half; dz <= half; dz++) {
-          // Skip corners on bottom 5x5 layer for rounder Minecraft oak canopy silhouette
-          if (s === 5 && Math.abs(dx) === 2 && Math.abs(dz) === 2 && layer.y === 3) continue;
-          // Never place a leaf cube inside the solid trunk column (prevents bark/leaf Z-fighting)
-          const k = keyOf(dx, layer.y, dz);
-          if (trunkSet.has(k)) continue;
-          leafSet.add(k);
-          leafCoords.push([dx, layer.y, dz]);
+  const placeLeafLayer = (
+    cx: number,
+    y: number,
+    cz: number,
+    radius: number,
+    mat: THREE.Material,
+    trimCorners: boolean,
+    seed: number,
+    skipCenter = false,
+  ) => {
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        if (skipCenter && dx === 0 && dz === 0) continue;
+        if (trimCorners && radius >= 2 && Math.abs(dx) === radius && Math.abs(dz) === radius) {
+          if (hash2(cx + dx, cz + dz + y * 5, seed) < 0.72) continue;
         }
+        const x = cx + dx;
+        const z = cz + dz;
+        if (treeVoxelGrid.has(x, y, z)) continue;
+        treeVoxelGrid.setVoxel(x, y, z, mat, {
+          opaque: false,
+          castShadow: true,
+          receiveShadow: true,
+        });
       }
     }
+  };
 
-    // Emit only exposed exterior faces (air <-> leaf) into one merged BufferGeometry per tree
-    const pos: number[] = [];
-    const norm: number[] = [];
-    const uv: number[] = [];
-    const idx: number[] = [];
-    let vertBase = 0;
+  const buildTree = (spec: TreeSpec) => {
+    const { x: bx, z: bz, kind, seed } = spec;
+    let trunkH = spec.height ?? 5;
+    let leafMinY = 3;
+    let leafMaxY = 7;
+    let canopyR = 2;
 
-    for (const [lx, ly, lz] of leafCoords) {
-      const cx = baseX + lx;
-      const cy = ly + 0.5;
-      const cz = baseZ + lz;
-
-      for (const face of LEAF_FACES) {
-        const [nx, ny, nz] = face.dir;
-        const nk = keyOf(lx + nx, ly + ny, lz + nz);
-        // Skip interior shared faces between adjacent leaves or faces flush against the trunk
-        if (leafSet.has(nk) || trunkSet.has(nk)) continue;
-
-        for (let i = 0; i < 4; i++) {
-          const [vx, vy, vz] = face.verts[i];
-          pos.push(cx + vx, cy + vy, cz + vz);
-          norm.push(nx, ny, nz);
-          uv.push(FACE_UVS[i][0], FACE_UVS[i][1]);
-        }
-        idx.push(vertBase, vertBase + 1, vertBase + 2, vertBase, vertBase + 2, vertBase + 3);
-        vertBase += 4;
+    if (kind === 'oak_classic') {
+      trunkH = spec.height ?? 5;
+      for (let y = 0; y < trunkH; y++) {
+        treeVoxelGrid.setVoxel(bx, y, bz, oakLogMats, { opaque: true, castShadow: true, receiveShadow: true });
       }
+      placeLeafLayer(bx, trunkH - 2, bz, 2, oakLeavesMat, true, seed, true);
+      placeLeafLayer(bx, trunkH - 1, bz, 2, oakLeavesMat, false, seed + 3, true);
+      placeLeafLayer(bx, trunkH, bz, 1, oakLeavesMat, false, seed + 7, false);
+      placeLeafLayer(bx, trunkH + 1, bz, 0, oakLeavesMat, false, seed + 11, false);
+      leafMinY = trunkH - 2;
+      leafMaxY = trunkH + 2;
+      canopyR = 2.5;
+    } else if (kind === 'oak_tall') {
+      trunkH = spec.height ?? 7;
+      for (let y = 0; y < trunkH; y++) {
+        treeVoxelGrid.setVoxel(bx, y, bz, oakLogMats, { opaque: true, castShadow: true, receiveShadow: true });
+      }
+      // Subtle side branch log for tall mature oak silhouette
+      const bdx = hash2(bx, bz, seed) > 0.5 ? 1 : -1;
+      const bdz = hash2(bz, bx, seed + 19) > 0.5 ? 0 : 1;
+      treeVoxelGrid.setVoxel(bx + bdx, trunkH - 3, bz + bdz, oakLogMats, { opaque: true, castShadow: true, receiveShadow: true });
+      placeLeafLayer(bx, trunkH - 3, bz, 2, oakLeavesMat, true, seed + 2, true);
+      placeLeafLayer(bx, trunkH - 2, bz, 3, oakLeavesMat, true, seed + 5, true);
+      placeLeafLayer(bx, trunkH - 1, bz, 2, oakLeavesMat, false, seed + 9, true);
+      placeLeafLayer(bx, trunkH, bz, 2, oakLeavesMat, true, seed + 13, false);
+      placeLeafLayer(bx, trunkH + 1, bz, 1, oakLeavesMat, true, seed + 17, false);
+      leafMinY = trunkH - 3;
+      leafMaxY = trunkH + 2;
+      canopyR = 3.2;
+    } else if (kind === 'oak_wide') {
+      trunkH = spec.height ?? 4;
+      for (let y = 0; y < trunkH; y++) {
+        treeVoxelGrid.setVoxel(bx, y, bz, oakLogMats, { opaque: true, castShadow: true, receiveShadow: true });
+      }
+      placeLeafLayer(bx, trunkH - 2, bz, 3, oakLeavesMat, true, seed + 1, true);
+      placeLeafLayer(bx, trunkH - 1, bz, 2, oakLeavesMat, true, seed + 4, true);
+      placeLeafLayer(bx, trunkH, bz, 2, oakLeavesMat, true, seed + 8, false);
+      placeLeafLayer(bx, trunkH + 1, bz, 1, oakLeavesMat, false, seed + 12, false);
+      leafMinY = trunkH - 2;
+      leafMaxY = trunkH + 2;
+      canopyR = 3.2;
+    } else if (kind === 'birch') {
+      trunkH = spec.height ?? 6;
+      for (let y = 0; y < trunkH; y++) {
+        treeVoxelGrid.setVoxel(bx, y, bz, birchLogMats, { opaque: true, castShadow: true, receiveShadow: true });
+      }
+      placeLeafLayer(bx, trunkH - 2, bz, 2, birchLeavesMat, true, seed + 2, true);
+      placeLeafLayer(bx, trunkH - 1, bz, 2, birchLeavesMat, true, seed + 6, true);
+      placeLeafLayer(bx, trunkH, bz, 1, birchLeavesMat, false, seed + 10, false);
+      placeLeafLayer(bx, trunkH + 1, bz, 1, birchLeavesMat, true, seed + 14, false);
+      leafMinY = trunkH - 2;
+      leafMaxY = trunkH + 2;
+      canopyR = 2.4;
+    } else {
+      // Conical stepped spruce pine tree
+      trunkH = spec.height ?? 8;
+      for (let y = 0; y < trunkH; y++) {
+        treeVoxelGrid.setVoxel(bx, y, bz, spruceLogMats, { opaque: true, castShadow: true, receiveShadow: true });
+      }
+      placeLeafLayer(bx, trunkH - 5, bz, 2, spruceLeavesMat, true, seed + 1, true);
+      placeLeafLayer(bx, trunkH - 4, bz, 1, spruceLeavesMat, false, seed + 3, true);
+      placeLeafLayer(bx, trunkH - 3, bz, 2, spruceLeavesMat, true, seed + 5, true);
+      placeLeafLayer(bx, trunkH - 2, bz, 1, spruceLeavesMat, false, seed + 7, true);
+      placeLeafLayer(bx, trunkH - 1, bz, 1, spruceLeavesMat, true, seed + 9, true);
+      placeLeafLayer(bx, trunkH, bz, 1, spruceLeavesMat, true, seed + 11, false);
+      placeLeafLayer(bx, trunkH + 1, bz, 0, spruceLeavesMat, false, seed + 13, false);
+      leafMinY = Math.max(2, trunkH - 5);
+      leafMaxY = trunkH + 2;
+      canopyR = 2.5;
     }
 
-    const leavesGeo = new THREE.BufferGeometry();
-    leavesGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    leavesGeo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
-    leavesGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    leavesGeo.setIndex(idx);
-    leavesGeo.computeBoundingSphere();
-    geos.push(leavesGeo);
-
-    const leavesMesh = new THREE.Mesh(leavesGeo, leavesMat);
-    leavesMesh.castShadow = true;
-    leavesMesh.receiveShadow = true;
-    leavesMesh.updateMatrix();
-    leavesMesh.matrixAutoUpdate = false;
-    group.add(leavesMesh);
-
-    // Add colliders for trunk and leaves
     colliders.push({
-      minX: baseX - 0.5,
-      maxX: baseX + 0.5,
+      minX: bx - 0.5,
+      maxX: bx + 0.5,
       minY: 0,
-      maxY: trunkHeight,
-      minZ: baseZ - 0.5,
-      maxZ: baseZ + 0.5,
+      maxY: trunkH,
+      minZ: bz - 0.5,
+      maxZ: bz + 0.5,
       surface: 'wood',
       walkSolid: true,
     });
-
     colliders.push({
-      minX: baseX - 2.5,
-      maxX: baseX + 2.5,
-      minY: 3,
-      maxY: 7,
-      minZ: baseZ - 2.5,
-      maxZ: baseZ + 2.5,
+      minX: bx - canopyR,
+      maxX: bx + canopyR,
+      minY: leafMinY,
+      maxY: leafMaxY,
+      minZ: bz - canopyR,
+      maxZ: bz + canopyR,
       surface: 'leaves',
       walkSolid: false,
     });
   };
 
-  // Standard Minecraft tree spawn coordinates in the arena
-  const treePositions = [
-    { x: -16, z: -16 },
-    { x: 16, z: -16 },
-    { x: -16, z: 16 },
-    { x: 16, z: 16 },
-    { x: -19, z: 7 },
-    { x: 19, z: -7 },
+  // Natural mixed forest & grove trees placed cleanly across the 80×80 island
+  const treePositions: TreeSpec[] = [
+    // South-West mixed forest grove
+    { x: -33, z: 22, kind: 'spruce_pine', height: 9, seed: 11 },
+    { x: -26, z: 28, kind: 'oak_tall', height: 7, seed: 17 },
+    { x: -19, z: 32, kind: 'birch', height: 6, seed: 23 },
+    { x: -29, z: 18, kind: 'oak_wide', height: 4, seed: 29 },
+    { x: -22, z: 11, kind: 'birch', height: 7, seed: 31 },
+    { x: -35, z: 6, kind: 'oak_classic', height: 5, seed: 37 },
+
+    // North-West grove framing the farmhouse & barn
+    { x: -33, z: -23, kind: 'spruce_pine', height: 8, seed: 41 },
+    { x: -27, z: -13, kind: 'birch', height: 6, seed: 43 },
+    { x: -17, z: -16, kind: 'oak_classic', height: 5, seed: 47 },
+    { x: -15, z: -33, kind: 'oak_tall', height: 8, seed: 53 },
+    { x: -24, z: -33, kind: 'oak_wide', height: 4, seed: 59 },
+    { x: -34, z: -9, kind: 'birch', height: 5, seed: 61 },
+
+    // North-East pine & birch ridge
+    { x: 14, z: -33, kind: 'spruce_pine', height: 9, seed: 67 },
+    { x: 24, z: -32, kind: 'oak_tall', height: 7, seed: 71 },
+    { x: 33, z: -24, kind: 'spruce_pine', height: 8, seed: 73 },
+    { x: 26, z: -13, kind: 'birch', height: 6, seed: 79 },
+    { x: 16, z: -16, kind: 'oak_wide', height: 4, seed: 83 },
+    { x: 34, z: -7, kind: 'oak_classic', height: 5, seed: 89 },
+
+    // South-East trees near outpost cottage & corner tower
+    { x: 33, z: 22, kind: 'oak_tall', height: 7, seed: 97 },
+    { x: 22, z: 33, kind: 'birch', height: 6, seed: 101 },
+    { x: 15, z: 14, kind: 'oak_classic', height: 5, seed: 103 },
+    { x: 33, z: 3, kind: 'birch', height: 7, seed: 107 },
+
+    // South rim accent trees (framing spawn sightline)
+    { x: -11, z: 34, kind: 'spruce_pine', height: 7, seed: 109 },
+    { x: 13, z: 34, kind: 'oak_wide', height: 4, seed: 113 },
   ];
 
   for (const tp of treePositions) {
-    createMinecraftTree(tp.x, tp.z);
+    buildTree(tp);
   }
 
-  if (trunkMatrices.length > 0) {
-    const trunkInst = new THREE.InstancedMesh(trunkBoxGeo, logMats, trunkMatrices.length);
-    for (let i = 0; i < trunkMatrices.length; i++) {
-      trunkInst.setMatrixAt(i, trunkMatrices[i]);
+  // Natural low leafy shrubs/bushes (soft cover around boulders, house corners, and groves)
+  const bushPositions: Array<{ x: number; z: number; kind: 'oak' | 'spruce' | 'birch'; size: 1 | 2; seed: number }> = [
+    { x: -19, z: 17, kind: 'oak', size: 2, seed: 201 },
+    { x: -29, z: 24, kind: 'spruce', size: 1, seed: 203 },
+    { x: -12, z: 22, kind: 'birch', size: 1, seed: 207 },
+    { x: -30, z: 8, kind: 'oak', size: 2, seed: 211 },
+    { x: -31, z: -2, kind: 'oak', size: 1, seed: 213 },
+    { x: -18, z: -9, kind: 'birch', size: 1, seed: 217 },
+    { x: -28, z: -26, kind: 'spruce', size: 2, seed: 223 },
+    { x: -10, z: -20, kind: 'oak', size: 1, seed: 227 },
+    { x: 10, z: -20, kind: 'oak', size: 1, seed: 229 },
+    { x: 19, z: -18, kind: 'birch', size: 2, seed: 233 },
+    { x: 29, z: -26, kind: 'spruce', size: 2, seed: 239 },
+    { x: 31, z: -2, kind: 'oak', size: 1, seed: 241 },
+    { x: 31, z: 17, kind: 'oak', size: 2, seed: 251 },
+    { x: 15, z: 24, kind: 'birch', size: 1, seed: 257 },
+    { x: 28, z: 30, kind: 'spruce', size: 1, seed: 263 },
+    { x: -5, z: 32, kind: 'oak', size: 2, seed: 269 },
+    { x: 6, z: 33, kind: 'birch', size: 1, seed: 271 },
+    { x: -15, z: 14, kind: 'spruce', size: 1, seed: 277 },
+    { x: -10, z: 3, kind: 'oak', size: 1, seed: 281 },
+    { x: 10, z: 3, kind: 'oak', size: 1, seed: 283 },
+  ];
+
+  for (const bush of bushPositions) {
+    const leafMat = bush.kind === 'birch' ? birchLeavesMat : bush.kind === 'spruce' ? spruceLeavesMat : oakLeavesMat;
+    const r = bush.size;
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dz = -r; dz <= r; dz++) {
+        const distSq = dx * dx + dz * dz;
+        if (distSq > r * r + 0.3) continue;
+        const h = hash2(bush.x + dx, bush.z + dz, bush.seed);
+        if (distSq > 1 && h < 0.38) continue;
+        const x = bush.x + dx;
+        const z = bush.z + dz;
+        if (treeVoxelGrid.has(x, 0, z)) continue;
+        // Occasional mossy tuft inside the base of larger natural bushes
+        const useMoss = dx === 0 && dz === 0 && r === 2 && h > 0.45;
+        treeVoxelGrid.setVoxel(x, 0, z, useMoss ? mossMat : leafMat, {
+          opaque: useMoss,
+          castShadow: false,
+          receiveShadow: true,
+        });
+        if (distSq <= 1 && h > 0.56) {
+          treeVoxelGrid.setVoxel(x, 1, z, leafMat, {
+            opaque: false,
+            castShadow: false,
+            receiveShadow: true,
+          });
+        }
+      }
     }
-    trunkInst.instanceMatrix.needsUpdate = true;
-    trunkInst.computeBoundingSphere();
-    trunkInst.castShadow = true;
-    trunkInst.receiveShadow = true;
-    trunkInst.updateMatrix();
-    trunkInst.matrixAutoUpdate = false;
-    group.add(trunkInst);
+    colliders.push({
+      minX: bush.x - r - 0.5,
+      maxX: bush.x + r + 0.5,
+      minY: 0,
+      maxY: 1.8,
+      minZ: bush.z - r - 0.5,
+      maxZ: bush.z + r + 0.5,
+      surface: 'leaves',
+      walkSolid: false,
+    });
   }
 
-  // Instanced Meadow Grass — naturally sparse regional patches with bare clearings
+  treeVoxelGrid.build(group, geos);
+
+  // Instanced Meadow Grass — lush organic patches scattered across the entire expanded 80×80 map
   const shortGrassGeo = createGrassClumpGeometry(0.46, 0.34, 2, 3, 0.04);
   const tallGrassGeo = createGrassClumpGeometry(0.56, 0.74, 3, 3, 0.14);
   geos.push(shortGrassGeo, tallGrassGeo);
 
+  const grassLimit = arenaHalf - 2.4;
   const isGroundClearForGrass = (x: number, z: number, margin: number): boolean => {
-    if (Math.abs(x) > 22.1 || Math.abs(z) > 22.1) return false;
+    if (Math.abs(x) > grassLimit || Math.abs(z) > grassLimit) return false;
+    // Keep grass out of houses, doorways, and reserved spawn corridors
+    for (const ez of excludeZones) {
+      if (x >= ez.minX && x <= ez.maxX && z >= ez.minZ && z <= ez.maxZ) return false;
+    }
     // Keep slight clearing around tree trunks
     for (const tp of treePositions) {
       const dx = x - tp.x;
       const dz = z - tp.z;
-      if (dx * dx + dz * dz < 1.9) return false;
+      if (dx * dx + dz * dz < 1.8) return false;
     }
-    // Never spawn grass inside solid arena walls, crates, or watchtowers
+    // Never spawn grass inside solid arena walls, crates, boulders, or watchtowers
     for (const c of colliders) {
       if (!c.walkSolid || c.minY > 0.8) continue;
       if (
@@ -587,43 +721,43 @@ export function createArenaNatureLayer(options: {
   const shortPalette = [0xd6eeae, 0xc4e49c, 0xe4f2b4, 0xb8dc8e, 0xcce8a2];
   const tallPalette = [0xcce8a0, 0xdcf0b2, 0xb8da8c, 0xebf2aa, 0xc2e296];
 
-  const step = 1.05;
+  const step = 1.25;
   let sampleIdx = 0;
-  for (let gx = -21.5; gx <= 21.5; gx += step) {
-    for (let gz = -21.5; gz <= 21.5; gz += step) {
+  for (let gx = -grassLimit + 0.5; gx <= grassLimit - 0.5; gx += step) {
+    for (let gz = -grassLimit + 0.5; gz <= grassLimit - 0.5; gz += step) {
       sampleIdx += 1;
       const h1 = hash2(sampleIdx, 13, 901);
       const h2 = hash2(sampleIdx, 29, 907);
       const h3 = hash2(sampleIdx, 47, 919);
-      const wx = gx + (h1 - 0.5) * step * 0.88;
-      const wz = gz + (h2 - 0.5) * step * 0.88;
+      const wx = gx + (h1 - 0.5) * step * 0.9;
+      const wz = gz + (h2 - 0.5) * step * 0.9;
 
       if (!isGroundClearForGrass(wx, wz, 0.34)) continue;
 
-      // Multi-scale meadow patchiness: wide bare sunlit clearings mixed with loose organic tufts
-      const broadPatch = valueNoise2D(wx * 0.11 + 5.7, wz * 0.11 - 9.3, 313);
-      const detailCluster = valueNoise2D(wx * 0.28 - 11.4, wz * 0.28 + 4.1, 607);
-      const meadowFactor = broadPatch * 0.72 + detailCluster * 0.28;
+      // Multi-scale meadow patchiness: wide sunlit clearings mixed with lush organic tufts
+      const broadPatch = valueNoise2D(wx * 0.085 + 5.7, wz * 0.085 - 9.3, 313);
+      const detailCluster = valueNoise2D(wx * 0.24 - 11.4, wz * 0.24 + 4.1, 607);
+      const meadowFactor = broadPatch * 0.68 + detailCluster * 0.32;
 
-      if (meadowFactor < 0.46) continue;
-      const spawnProb = smoothstep01(0.46, 0.84, meadowFactor) * 0.62;
+      if (meadowFactor < 0.43) continue;
+      const spawnProb = smoothstep01(0.43, 0.82, meadowFactor) * 0.66;
       if (h3 > spawnProb) continue;
 
-      const isTall = meadowFactor > 0.64 && hash2(sampleIdx, 61, 953) < 0.28;
+      const isTall = meadowFactor > 0.6 && hash2(sampleIdx, 61, 953) < 0.34;
       const h4 = hash2(sampleIdx, 83, 991);
-      if (isTall && tallPlacements.length < 180) {
+      if (isTall && tallPlacements.length < 460) {
         tallPlacements.push({
           x: wx,
           z: wz,
-          scale: 0.78 + h4 * 0.42,
+          scale: 0.8 + h4 * 0.48,
           rotY: h1 * Math.PI * 2,
           colorHex: tallPalette[sampleIdx % tallPalette.length],
         });
-      } else if (shortPlacements.length < 420) {
+      } else if (shortPlacements.length < 1100) {
         shortPlacements.push({
           x: wx,
           z: wz,
-          scale: 0.72 + h4 * 0.44,
+          scale: 0.74 + h4 * 0.46,
           rotY: h2 * Math.PI * 2,
           colorHex: shortPalette[sampleIdx % shortPalette.length],
         });

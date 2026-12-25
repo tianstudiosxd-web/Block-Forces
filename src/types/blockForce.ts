@@ -4,6 +4,23 @@ export type TacticalKitId = 'oak_planks' | 'cobblestone' | 'obsidian' | 'tnt_cha
 export type ArmorVestId = 'none' | 'ala_spc' | 'emr_6b45' | 'lbt_6094';
 export type ArmorHelmetId = 'none' | 'cap_black' | 'ocf_gpnvg18' | 'maska1_killa';
 
+export interface ArmorVestStats {
+  defense: number;         // 0 - 100 rating
+  damageReduction: number; // 0.0 - 0.45 fraction
+  durability: number;      // 0 - 100 armor integrity
+  mobility: number;        // 0 - 100 agility/speed %
+  blastResist: number;     // 0 - 100 explosive resistance %
+  special: string;         // tactical perk/description
+}
+
+export interface ArmorHelmetStats {
+  headProtection: number;  // 0 - 100 headshot defense score
+  headReduction: number;   // 0.0 - 0.65 headshot damage reduction fraction
+  ricochet: number;        // 0 - 100 deflection/ricochet rating %
+  mobility: number;        // 0 - 100 agility %
+  special: string;         // helmet perk/description
+}
+
 export type SkinId =
   | 'zack'
   | 'terrorist'

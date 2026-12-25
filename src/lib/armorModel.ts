@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type {
   ArmorHelmetId,
+  ArmorHelmetStats,
   ArmorVestId,
+  ArmorVestStats,
 } from '../types/blockForce';
 import type { MinecraftHumanoidRig } from './minecraftHumanoid';
 
@@ -16,7 +18,15 @@ export interface ArmorItemSpec<TId extends string> {
   backWeaponOffsetZ?: number;
 }
 
-export const ARMOR_VESTS: ArmorItemSpec<ArmorVestId>[] = [
+export interface ArmorVestSpec extends ArmorItemSpec<ArmorVestId> {
+  stats: ArmorVestStats;
+}
+
+export interface ArmorHelmetSpec extends ArmorItemSpec<ArmorHelmetId> {
+  stats: ArmorHelmetStats;
+}
+
+export const ARMOR_VESTS: ArmorVestSpec[] = [
   {
     id: 'none',
     name: 'No Armor',
@@ -25,6 +35,14 @@ export const ARMOR_VESTS: ArmorItemSpec<ArmorVestId>[] = [
     geoUrl: null,
     texUrl: null,
     backWeaponOffsetZ: 0,
+    stats: {
+      defense: 0,
+      damageReduction: 0.0,
+      durability: 0,
+      mobility: 100,
+      blastResist: 0,
+      special: 'Zero Encumbrance',
+    },
   },
   {
     id: 'ala_spc',
@@ -34,15 +52,14 @@ export const ARMOR_VESTS: ArmorItemSpec<ArmorVestId>[] = [
     geoUrl: '/assets/aistudio/atg_ala_spc_eb546327.json',
     texUrl: '/assets/aistudio/atg_ala_spc_c661c137.png',
     backWeaponOffsetZ: 1.95,
-  },
-  {
-    id: 'emr_6b45',
-    name: 'EMR 6B45',
-    role: 'Heavy Armor',
-    slot: 'armor',
-    geoUrl: '/assets/aistudio/atg_emr_6b45_237931f2.json',
-    texUrl: '/assets/aistudio/atg_emr_6b45_68c3dcc6.png',
-    backWeaponOffsetZ: 2.05,
+    stats: {
+      defense: 40,
+      damageReduction: 0.20,
+      durability: 70,
+      mobility: 96,
+      blastResist: 25,
+      special: 'Lightweight Strike Carrier',
+    },
   },
   {
     id: 'lbt_6094',
@@ -52,10 +69,35 @@ export const ARMOR_VESTS: ArmorItemSpec<ArmorVestId>[] = [
     geoUrl: '/assets/aistudio/atg_lbt_6094_c62aa805.json',
     texUrl: '/assets/aistudio/atg_lbt_6094_7b9f94af.png',
     backWeaponOffsetZ: 2.0,
+    stats: {
+      defense: 60,
+      damageReduction: 0.30,
+      durability: 85,
+      mobility: 92,
+      blastResist: 40,
+      special: 'Reinforced Modular Rig',
+    },
+  },
+  {
+    id: 'emr_6b45',
+    name: 'EMR 6B45',
+    role: 'Heavy Armor',
+    slot: 'armor',
+    geoUrl: '/assets/aistudio/atg_emr_6b45_237931f2.json',
+    texUrl: '/assets/aistudio/atg_emr_6b45_68c3dcc6.png',
+    backWeaponOffsetZ: 2.05,
+    stats: {
+      defense: 85,
+      damageReduction: 0.40,
+      durability: 100,
+      mobility: 84,
+      blastResist: 60,
+      special: 'Heavy Assault Pauldron & Collar',
+    },
   },
 ];
 
-export const ARMOR_HELMETS: ArmorItemSpec<ArmorHelmetId>[] = [
+export const ARMOR_HELMETS: ArmorHelmetSpec[] = [
   {
     id: 'none',
     name: 'No Helmet',
@@ -63,6 +105,13 @@ export const ARMOR_HELMETS: ArmorItemSpec<ArmorHelmetId>[] = [
     slot: 'helmet',
     geoUrl: null,
     texUrl: null,
+    stats: {
+      headProtection: 0,
+      headReduction: 0.0,
+      ricochet: 0,
+      mobility: 100,
+      special: 'No Head Protection',
+    },
   },
   {
     id: 'cap_black',
@@ -71,6 +120,13 @@ export const ARMOR_HELMETS: ArmorItemSpec<ArmorHelmetId>[] = [
     slot: 'helmet',
     geoUrl: '/assets/aistudio/atg_cap_black_f72a80da.json',
     texUrl: '/assets/aistudio/atg_cap_black_4be8e64b.png',
+    stats: {
+      headProtection: 15,
+      headReduction: 0.10,
+      ricochet: 5,
+      mobility: 100,
+      special: 'Comms Headset + Zero Weight',
+    },
   },
   {
     id: 'ocf_gpnvg18',
@@ -79,6 +135,13 @@ export const ARMOR_HELMETS: ArmorItemSpec<ArmorHelmetId>[] = [
     slot: 'helmet',
     geoUrl: '/assets/aistudio/atg_ocf_gpnvg18_13f4202c.json',
     texUrl: '/assets/aistudio/atg_ocf_gpnvg18_3cbd28bb.png',
+    stats: {
+      headProtection: 50,
+      headReduction: 0.35,
+      ricochet: 25,
+      mobility: 95,
+      special: 'FAST Ballistic + Quad NVG',
+    },
   },
   {
     id: 'maska1_killa',
@@ -87,14 +150,21 @@ export const ARMOR_HELMETS: ArmorItemSpec<ArmorHelmetId>[] = [
     slot: 'helmet',
     geoUrl: '/assets/aistudio/atg_maska1_killa_53923a7e.json',
     texUrl: '/assets/aistudio/atg_maska1_killa_abdd9478.png',
+    stats: {
+      headProtection: 85,
+      headReduction: 0.60,
+      ricochet: 45,
+      mobility: 88,
+      special: 'Class 4 Titanium Face Visor',
+    },
   },
 ];
 
-export function getArmorVestSpec(id: ArmorVestId): ArmorItemSpec<ArmorVestId> {
+export function getArmorVestSpec(id: ArmorVestId): ArmorVestSpec {
   return ARMOR_VESTS.find((v) => v.id === id) || ARMOR_VESTS[0];
 }
 
-export function getArmorHelmetSpec(id: ArmorHelmetId): ArmorItemSpec<ArmorHelmetId> {
+export function getArmorHelmetSpec(id: ArmorHelmetId): ArmorHelmetSpec {
   return ARMOR_HELMETS.find((h) => h.id === id) || ARMOR_HELMETS[0];
 }
 
