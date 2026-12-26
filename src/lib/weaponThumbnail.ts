@@ -114,8 +114,10 @@ export function renderWeaponThumbnail(weaponId: PrimaryWeaponId): Promise<string
       const halfV = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
       const halfH = halfV * aspect;
 
-      const distX = (size.x * 0.5) / (halfH * 0.88) + size.z * 0.5;
-      const distY = (size.y * 0.5) / (halfV * 0.82) + size.z * 0.5;
+      const fillX = weaponId === 'm870' ? 0.90 : 0.88;
+      const fillY = 0.84;
+      const distX = (size.x * 0.5) / (halfH * fillX) + size.z * 0.5;
+      const distY = (size.y * 0.5) / (halfV * fillY) + size.z * 0.5;
       const dist = Math.max(distX, distY, 0.8);
 
       camera.position.set(0, size.y * 0.14, dist);

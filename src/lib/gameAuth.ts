@@ -1,4 +1,4 @@
-import type { PlayerAccount } from '../types/blockForce';
+import type { GameSettings, PlayerAccount } from '../types/blockForce';
 import {
   createDefaultLoadout,
   createDefaultSettings,
@@ -301,15 +301,23 @@ function hydrateAccount(
     },
     mails,
     settings: existing?.settings
-      ? {
-          ...createDefaultSettings(),
-          ...existing.settings,
-          cameraMode:
-            existing.settings.cameraMode === 'tpp' || existing.settings.cameraMode === 'front'
-              ? existing.settings.cameraMode
-              : 'fps',
-          touchHud: sanitizeTouchHudLayout(existing.settings.touchHud),
-        }
+      ? (() => {
+          const { fov: _legacyFov, ...restSettings } = existing.settings as GameSettings & {
+            fov?: unknown;
+          };
+          void _legacyFov;
+          return {
+            ...createDefaultSettings(),
+            ...restSettings,
+            settingsVersion: 2,
+            cameraMode:
+              (existing.settings.settingsVersion ?? 1) >= 2 &&
+              (existing.settings.cameraMode === 'tpp' || existing.settings.cameraMode === 'front')
+                ? existing.settings.cameraMode
+                : 'fps',
+            touchHud: sanitizeTouchHudLayout(existing.settings.touchHud),
+          };
+        })()
       : createDefaultSettings(),
   };
 

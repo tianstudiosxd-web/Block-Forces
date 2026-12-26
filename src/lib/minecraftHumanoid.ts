@@ -1065,19 +1065,218 @@ function finalizeSkinTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   return tex;
 }
 
+export interface SkinEyeProfile {
+  id: string;
+  style: 'wide' | 'slit';
+  scleraColor: string;
+  scleraShadeColor: string;
+  irisColor: string;
+  pupilColor: string;
+  glintColor: string;
+  upperLidColor: string;
+  lashColor: string;
+  lowerLidColor: string;
+  homeInwardX: number;
+  socketMinY: number;
+  socketMaxY: number;
+  irisW: number;
+  irisH: number;
+  pupilW: number;
+  pupilH: number;
+}
+
+const SKIN_EYE_PROFILES: Record<string, SkinEyeProfile> = {
+  zack: {
+    id: 'zack',
+    style: 'wide',
+    scleraColor: '#f3f4f4',
+    scleraShadeColor: '#d8dcdc',
+    irisColor: '#192747',
+    pupilColor: '#0c1027',
+    glintColor: '#ffffff',
+    upperLidColor: '#f5a88e',
+    lashColor: '#0c1027',
+    lowerLidColor: '#fadeb6',
+    homeInwardX: 0.34,
+    socketMinY: 2.0,
+    socketMaxY: 3.5,
+    irisW: 0.96,
+    irisH: 1.24,
+    pupilW: 0.52,
+    pupilH: 0.72,
+  },
+  sunchi: {
+    id: 'sunchi',
+    style: 'wide',
+    scleraColor: '#c4adad',
+    scleraShadeColor: '#b8a3a3',
+    irisColor: '#330000',
+    pupilColor: '#140101',
+    glintColor: '#f5dede',
+    upperLidColor: '#bd7853',
+    lashColor: '#140101',
+    lowerLidColor: '#cc8a66',
+    homeInwardX: 0.34,
+    socketMinY: 2.0,
+    socketMaxY: 3.5,
+    irisW: 0.96,
+    irisH: 1.24,
+    pupilW: 0.52,
+    pupilH: 0.72,
+  },
+  rayga: {
+    id: 'rayga',
+    style: 'wide',
+    scleraColor: '#c4adad',
+    scleraShadeColor: '#b8a3a3',
+    irisColor: '#330000',
+    pupilColor: '#140101',
+    glintColor: '#f5dede',
+    upperLidColor: '#bd7853',
+    lashColor: '#140101',
+    lowerLidColor: '#cc8a66',
+    homeInwardX: 0.34,
+    socketMinY: 2.0,
+    socketMaxY: 3.5,
+    irisW: 0.96,
+    irisH: 1.24,
+    pupilW: 0.52,
+    pupilH: 0.72,
+  },
+  bolt: {
+    id: 'bolt',
+    style: 'wide',
+    scleraColor: '#f3f4f4',
+    scleraShadeColor: '#e6e9e9',
+    irisColor: '#203158',
+    pupilColor: '#080c13',
+    glintColor: '#ffffff',
+    upperLidColor: '#f5a88e',
+    lashColor: '#080c13',
+    lowerLidColor: '#ffecc7',
+    homeInwardX: 0.34,
+    socketMinY: 2.0,
+    socketMaxY: 3.5,
+    irisW: 0.96,
+    irisH: 1.24,
+    pupilW: 0.52,
+    pupilH: 0.72,
+  },
+  terrorist: {
+    id: 'terrorist',
+    style: 'slit',
+    scleraColor: '#d1d1d1',
+    scleraShadeColor: '#bdbdbd',
+    irisColor: '#221c18',
+    pupilColor: '#0d0d0f',
+    glintColor: '#e8eef5',
+    upperLidColor: '#181818',
+    lashColor: '#131313',
+    lowerLidColor: '#d4bda8',
+    homeInwardX: 0.28,
+    socketMinY: 3.5,
+    socketMaxY: 4.0,
+    irisW: 0.88,
+    irisH: 0.48,
+    pupilW: 0.50,
+    pupilH: 0.36,
+  },
+  counter_terrorist: {
+    id: 'counter_terrorist',
+    style: 'slit',
+    scleraColor: '#d1d1d1',
+    scleraShadeColor: '#bdbdbd',
+    irisColor: '#241c16',
+    pupilColor: '#0b0b0d',
+    glintColor: '#e8eef5',
+    upperLidColor: '#181818',
+    lashColor: '#131313',
+    lowerLidColor: '#896f58',
+    homeInwardX: 0.28,
+    socketMinY: 3.5,
+    socketMaxY: 4.0,
+    irisW: 0.88,
+    irisH: 0.48,
+    pupilW: 0.50,
+    pupilH: 0.36,
+  },
+};
+
+export function resolveSkinEyeProfile(
+  skinIdOrUrl?: string | null,
+): SkinEyeProfile | null {
+  if (!skinIdOrUrl) return null;
+  const key = skinIdOrUrl.toLowerCase();
+  if (key in SKIN_EYE_PROFILES) return SKIN_EYE_PROFILES[key];
+  if (key.includes('counter_terrorist')) return SKIN_EYE_PROFILES.counter_terrorist;
+  if (key.includes('terrorist')) return SKIN_EYE_PROFILES.terrorist;
+  if (key.includes('zack')) return SKIN_EYE_PROFILES.zack;
+  if (key.includes('sunchi')) return SKIN_EYE_PROFILES.sunchi;
+  if (key.includes('rayga')) return SKIN_EYE_PROFILES.rayga;
+  if (key.includes('bolt')) return SKIN_EYE_PROFILES.bolt;
+  return null;
+}
+
+/**
+ * Replaces the baked static iris/lash pixels inside both eye sockets on a skin PNG canvas
+ * with clean sclera shading so the articulated 3D eye rig moves smoothly with zero ghosting.
+ */
+function clearEyeSocketsOnSkinCanvas(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  profile: SkinEyeProfile,
+): void {
+  const sx = width / 64;
+  const sy = height / 64;
+  const paintPx = (px128: number, py128: number, w128: number, h128: number, col: string) => {
+    ctx.fillStyle = col;
+    ctx.fillRect(
+      Math.round((px128 * 0.5) * sx),
+      Math.round((py128 * 0.5) * sy),
+      Math.max(1, Math.round((w128 * 0.5) * sx)),
+      Math.max(1, Math.round((h128 * 0.5) * sy)),
+    );
+  };
+
+  if (profile.style === 'wide') {
+    // Left-on-PNG (18..22, 24..28) and Right-on-PNG (26..30, 24..28)
+    paintPx(18, 24, 4, 4, profile.scleraColor);
+    paintPx(18, 24, 1, 2, profile.scleraShadeColor);
+    paintPx(26, 24, 4, 4, profile.scleraColor);
+    paintPx(29, 24, 1, 2, profile.scleraShadeColor);
+  } else {
+    // Tactical eye slit (18..22, 24..25) and (26..30, 24..25)
+    paintPx(18, 24, 4, 1, profile.scleraColor);
+    paintPx(18, 24, 1, 1, profile.scleraShadeColor);
+    paintPx(26, 24, 4, 1, profile.scleraColor);
+    paintPx(29, 24, 1, 1, profile.scleraShadeColor);
+  }
+}
+
 /**
  * Loads the exact authentic PNG Minecraft skin texture (64x64 or 128x128) for a SkinSpec,
  * updating the texture automatically if the image finishes decoding asynchronously.
  */
-export function createPlayerSkinTexture(skin: SkinSpec): THREE.CanvasTexture {
+export function createPlayerSkinTexture(
+  skin: SkinSpec,
+  options: { clearEyesForRig?: boolean } = {},
+): THREE.CanvasTexture {
+  const { clearEyesForRig = true } = options;
+  const eyeProfile = clearEyesForRig ? resolveSkinEyeProfile(skin.id) : null;
   const cached = loadedSkinImages.get(skin.textureUrl);
   if (cached) {
     const w = cached.naturalWidth || 128;
     const h = cached.naturalHeight || 128;
     const [canvas, ctx] = makeSkinCanvas(w, h);
     ctx.drawImage(cached, 0, 0, w, h);
+    if (eyeProfile) {
+      clearEyeSocketsOnSkinCanvas(ctx, w, h, eyeProfile);
+    }
     const tex = finalizeSkinTexture(canvas);
     tex.userData.skinUrl = skin.textureUrl;
+    tex.userData.skinId = skin.id;
+    tex.userData.eyesCleared = Boolean(eyeProfile);
     return tex;
   }
 
@@ -1085,6 +1284,8 @@ export function createPlayerSkinTexture(skin: SkinSpec): THREE.CanvasTexture {
   const [canvas, ctx] = makeSkinCanvas(128, 128);
   const tex = finalizeSkinTexture(canvas);
   tex.userData.skinUrl = skin.textureUrl;
+  tex.userData.skinId = skin.id;
+  tex.userData.eyesCleared = Boolean(eyeProfile);
 
   void ensureSkinImageLoaded(skin).then((img) => {
     if (!img) return;
@@ -1097,6 +1298,9 @@ export function createPlayerSkinTexture(skin: SkinSpec): THREE.CanvasTexture {
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
+    if (eyeProfile) {
+      clearEyeSocketsOnSkinCanvas(ctx, w, h, eyeProfile);
+    }
     tex.needsUpdate = true;
     notifySkinListeners();
   });
@@ -1194,6 +1398,443 @@ export function createEnemySkinTexture(variant: 'raider' | 'heavy'): THREE.Canva
   return finalizeSkinTexture(canvas);
 }
 
+export interface EyeUpdateParams {
+  dt: number;
+  /** Optional world-space point the character is looking at (auto-converted into head local space) */
+  targetWorldPos?: THREE.Vector3 | null;
+  /** Normalized manual horizontal gaze [-1 (left) .. +1 (right)] when targetWorldPos is absent */
+  lookX?: number;
+  /** Normalized manual vertical gaze [-1 (down) .. +1 (up)] when targetWorldPos is absent */
+  lookY?: number;
+  /** Character head yaw rate (rad/s) for eye-lead anticipation & VOR stabilization */
+  turnRate?: number;
+  /** Current pitch angle (rad) */
+  headPitch?: number;
+  /** Alertness [0..1] (widens eyes, tightens brow slightly, dilates pupils) */
+  alertness?: number;
+  /** Aiming / focused squint */
+  aiming?: boolean;
+  /** Active recoil / firing squint impulse */
+  firing?: boolean;
+  /** Reloading weapon (briefly glances down toward weapon mag) */
+  reloading?: boolean;
+  /** Damage flinch */
+  hurt?: boolean;
+  /** Flashbang blinding state (squeezes eyes shut with eyelid flutter) */
+  blinded?: boolean;
+  /** Eliminated / ragdoll state (eyes drift and close smoothly) */
+  dead?: boolean;
+  /** Optional subtle time seed */
+  elapsedSec?: number;
+  /** Force an immediate blink */
+  blinkNow?: boolean;
+}
+
+export interface HumanoidEyeRig {
+  group: THREE.Group;
+  update: (params: EyeUpdateParams) => void;
+  triggerBlink: (doubleBlink?: boolean) => void;
+  dispose: () => void;
+}
+
+const _eyeTargetLocal = new THREE.Vector3();
+
+function stepEyeSpring(
+  val: number,
+  vel: number,
+  target: number,
+  stiffness: number,
+  damping: number,
+  dt: number,
+): [number, number] {
+  const safeDt = Math.min(dt, 0.035);
+  const acc = stiffness * (target - val) - damping * vel;
+  const nextVel = vel + acc * safeDt;
+  const nextVal = val + nextVel * safeDt;
+  return [nextVal, nextVel];
+}
+
+/**
+ * Builds articulated 3D voxel eyes directly on `head` matching the exact pixel eye look
+ * of the active skin, with second-order spring-damper saccades, VOR stabilization,
+ * world-target gaze tracking, blinking, squint, pupil dilation, and specular catchlights.
+ */
+function createHumanoidEyeRig(
+  head: THREE.Group,
+  profile: SkinEyeProfile,
+): HumanoidEyeRig {
+  const eyeGroup = new THREE.Group();
+  eyeGroup.name = 'humanoid_living_eyes';
+  head.add(eyeGroup);
+
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+
+  const mkMat = (
+    color: string,
+    opts: {
+      roughness?: number;
+      metalness?: number;
+      emissive?: string;
+      emissiveIntensity?: number;
+      polygonFactor?: number;
+    } = {},
+  ) => {
+    const m = new THREE.MeshStandardMaterial({
+      color,
+      roughness: opts.roughness ?? 0.55,
+      metalness: opts.metalness ?? 0.04,
+      emissive: opts.emissive ? new THREE.Color(opts.emissive) : new THREE.Color('#000000'),
+      emissiveIntensity: opts.emissiveIntensity ?? 0,
+      polygonOffset: true,
+      polygonOffsetFactor: opts.polygonFactor ?? -1,
+      polygonOffsetUnits: -1,
+    });
+    mats.push(m);
+    return m;
+  };
+
+  const scleraMat = mkMat(profile.scleraColor, { roughness: 0.42, polygonFactor: -1 });
+  const irisMat = mkMat(profile.irisColor, { roughness: 0.24, metalness: 0.08, polygonFactor: -2 });
+  const pupilMat = mkMat(profile.pupilColor, { roughness: 0.14, metalness: 0.1, polygonFactor: -3 });
+  const glintMat = mkMat(profile.glintColor, {
+    roughness: 0.08,
+    emissive: profile.glintColor,
+    emissiveIntensity: 0.28,
+    polygonFactor: -4,
+  });
+  const upperLidMat = mkMat(profile.upperLidColor, { roughness: 0.84, polygonFactor: -5 });
+  const lashMat = mkMat(profile.lashColor, { roughness: 0.68, polygonFactor: -6 });
+  const lowerLidMat = mkMat(profile.lowerLidColor, { roughness: 0.84, polygonFactor: -5 });
+
+  const isWide = profile.style === 'wide';
+  const socketW = 2.0;
+  const socketH = profile.socketMaxY - profile.socketMinY;
+  const socketCenterY = (profile.socketMinY + profile.socketMaxY) * 0.5;
+  const eyelidTopY = isWide ? 4.02 : 4.16;
+  const lashH = isWide ? 0.36 : 0.22;
+
+  const scleraGeo = new THREE.BoxGeometry(socketW + 0.02, socketH + (isWide ? 0.26 : 0.04), 0.014);
+  const irisGeo = new THREE.BoxGeometry(profile.irisW, profile.irisH, 0.018);
+  const pupilGeo = new THREE.BoxGeometry(profile.pupilW, profile.pupilH, 0.018);
+  const glintGeo = new THREE.BoxGeometry(isWide ? 0.32 : 0.24, isWide ? 0.30 : 0.20, 0.016);
+  const upperLidGeo = new THREE.BoxGeometry(socketW + 0.04, 1.0, 0.022);
+  const lashGeo = new THREE.BoxGeometry(socketW + 0.08, lashH, 0.026);
+  const lowerLidGeo = new THREE.BoxGeometry(socketW + 0.04, 1.0, 0.020);
+  geos.push(scleraGeo, irisGeo, pupilGeo, glintGeo, upperLidGeo, lashGeo, lowerLidGeo);
+
+  const mkPart = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = false;
+    m.receiveShadow = true;
+    return m;
+  };
+
+  interface EyeAssembly {
+    sideSign: number; // +1 for character's right eye (+X), -1 for left eye (-X)
+    centerX: number;
+    homeX: number;
+    iris: THREE.Mesh;
+    pupil: THREE.Mesh;
+    glint: THREE.Mesh;
+    upperLid: THREE.Mesh;
+    lash: THREE.Mesh;
+    lowerLid: THREE.Mesh;
+  }
+
+  const buildEye = (sideSign: number): EyeAssembly => {
+    const centerX = sideSign * 2.0;
+    const homeX = centerX - sideSign * profile.homeInwardX;
+
+    const sclera = mkPart(scleraGeo, scleraMat);
+    sclera.position.set(centerX, isWide ? socketCenterY + 0.12 : socketCenterY, -4.008);
+    eyeGroup.add(sclera);
+
+    const iris = mkPart(irisGeo, irisMat);
+    iris.position.set(homeX, socketCenterY, -4.016);
+    eyeGroup.add(iris);
+
+    const pupil = mkPart(pupilGeo, pupilMat);
+    pupil.position.set(homeX, socketCenterY, -4.022);
+    eyeGroup.add(pupil);
+
+    const glint = mkPart(glintGeo, glintMat);
+    glint.position.set(homeX + 0.18, socketCenterY + (isWide ? 0.24 : 0.07), -4.028);
+    eyeGroup.add(glint);
+
+    const lowerLid = mkPart(lowerLidGeo, lowerLidMat);
+    lowerLid.position.set(centerX, profile.socketMinY, -4.034);
+    lowerLid.scale.y = 0.04;
+    eyeGroup.add(lowerLid);
+
+    const upperLid = mkPart(upperLidGeo, upperLidMat);
+    upperLid.position.set(centerX, eyelidTopY - 0.12, -4.038);
+    upperLid.scale.y = 0.24;
+    eyeGroup.add(upperLid);
+
+    const lash = mkPart(lashGeo, lashMat);
+    lash.position.set(centerX, profile.socketMaxY + (isWide ? 0.18 : 0.08), -4.044);
+    eyeGroup.add(lash);
+
+    return { sideSign, centerX, homeX, iris, pupil, glint, upperLid, lash, lowerLid };
+  };
+
+  const rightEye = buildEye(1);
+  const leftEye = buildEye(-1);
+  const eyes = [rightEye, leftEye];
+
+  const seed = Math.random() * 100;
+  let gazeX = 0;
+  let velX = 0;
+  let gazeY = 0;
+  let velY = 0;
+  let openState = 1.0;
+  let velOpen = 0;
+  let squintState = 0;
+  let velSquint = 0;
+  let browState = 0;
+  let velBrow = 0;
+  let pupilScale = 1.0;
+  let velPupil = 0;
+
+  let saccadeTimer = 0.4 + Math.random() * 1.1;
+  let saccadeX = 0;
+  let saccadeY = 0;
+  let blinkTimer = 1.8 + Math.random() * 3.6;
+  let blinkHoldTimer = 0;
+  let doubleBlinkQueued = false;
+  let prevHurt = false;
+  let prevFiring = false;
+  let prevHeadYaw = 0;
+  let prevHeadPitch = 0;
+  let hasPrevHead = false;
+  let elapsedAccum = seed;
+
+  const triggerBlink = (doubleBlink = false) => {
+    blinkHoldTimer = 0.09;
+    if (doubleBlink) doubleBlinkQueued = true;
+  };
+
+  const update = (params: EyeUpdateParams) => {
+    const dt = Math.min(Math.max(params.dt, 1e-4), 0.05);
+    elapsedAccum += dt;
+
+    // 1. Reflex blink triggers (hurt flinch, sudden gunshot recoil, manual blink)
+    if (params.blinkNow) triggerBlink(false);
+    if (params.hurt && !prevHurt) triggerBlink(false);
+    if (params.firing && !prevFiring && Math.random() < 0.35) triggerBlink(false);
+    prevHurt = Boolean(params.hurt);
+    prevFiring = Boolean(params.firing);
+
+    // 2. Natural autonomic blink cycle
+    if (!params.dead && !params.blinded) {
+      blinkTimer -= dt;
+      if (blinkTimer <= 0) {
+        triggerBlink(Math.random() < 0.16);
+        blinkTimer = 2.4 + Math.random() * 3.4;
+      }
+    }
+
+    if (blinkHoldTimer > 0) {
+      blinkHoldTimer -= dt;
+      if (blinkHoldTimer <= 0 && doubleBlinkQueued) {
+        doubleBlinkQueued = false;
+        blinkTimer = Math.min(blinkTimer, 0.15);
+      }
+    }
+
+    // 3. Autonomous micro-saccades (visual life & corner scanning when idle)
+    const alertness = THREE.MathUtils.clamp(params.alertness ?? 0, 0, 1);
+    const isFocused = Boolean(params.aiming || params.targetWorldPos);
+    saccadeTimer -= dt;
+    if (saccadeTimer <= 0) {
+      const ampX = isFocused ? 0.09 : 0.34;
+      const ampY = isFocused ? 0.06 : 0.18;
+      saccadeX = (Math.random() * 2 - 1) * ampX;
+      saccadeY = (Math.random() * 2 - 1) * ampY;
+      saccadeTimer = isFocused ? 0.65 + Math.random() * 1.4 : 0.45 + Math.random() * 1.5;
+    }
+
+    // 4. Target Gaze Computation (True World-to-Head Local Tracking OR Turn-Lead + Pitch)
+    let targetX = params.lookX ?? 0;
+    let targetY = params.lookY ?? 0;
+
+    if (params.targetWorldPos) {
+      _eyeTargetLocal.copy(params.targetWorldPos);
+      head.worldToLocal(_eyeTargetLocal);
+      const dx = _eyeTargetLocal.x;
+      const dy = _eyeTargetLocal.y - socketCenterY;
+      const dz = -(_eyeTargetLocal.z - -4.0);
+      if (dz > 0.12) {
+        const yawAngle = Math.atan2(dx, dz);
+        const pitchAngle = Math.atan2(dy, Math.hypot(dx, dz));
+        targetX = THREE.MathUtils.clamp(yawAngle / 0.62, -1, 1);
+        targetY = THREE.MathUtils.clamp(pitchAngle / 0.48, -1, 1);
+      } else {
+        // Target is behind/far to side — glance sharply toward that flank
+        targetX = Math.abs(dx) > 0.08 ? Math.sign(dx) * 0.92 : 0;
+        targetY = THREE.MathUtils.clamp(dy * 0.12, -0.45, 0.45);
+      }
+    } else {
+      // Anticipatory eye-lead during camera/head turns + subtle pitch look
+      const turnLead = THREE.MathUtils.clamp(-(params.turnRate ?? 0) * 0.22, -0.85, 0.85);
+      targetX = THREE.MathUtils.clamp(targetX + turnLead, -1, 1);
+      targetY = THREE.MathUtils.clamp(targetY + (params.headPitch ?? 0) * 0.42, -1, 1);
+    }
+
+    // VOR micro-counter-rotation against sudden head rotation deltas
+    const curHeadY = head.rotation.y;
+    const curHeadX = head.rotation.x;
+    if (hasPrevHead) {
+      const dYaw = (curHeadY - prevHeadYaw) / dt;
+      const dPitch = (curHeadX - prevHeadPitch) / dt;
+      targetX = THREE.MathUtils.clamp(targetX - dYaw * 0.028, -1, 1);
+      targetY = THREE.MathUtils.clamp(targetY - dPitch * 0.025, -1, 1);
+    }
+    prevHeadYaw = curHeadY;
+    prevHeadPitch = curHeadX;
+    hasPrevHead = true;
+
+    if (params.reloading && !params.dead && !params.targetWorldPos) {
+      targetY = THREE.MathUtils.clamp(targetY - 0.46, -1, 1);
+      targetX = THREE.MathUtils.clamp(targetX + 0.14, -1, 1);
+    }
+
+    if (params.blinded) {
+      targetX = Math.sin(elapsedAccum * 19.0) * 0.72;
+      targetY = Math.cos(elapsedAccum * 15.0) * 0.55;
+    } else if (params.dead) {
+      targetX = Math.sin(seed) * 0.18;
+      targetY = 0.48;
+    } else {
+      targetX = THREE.MathUtils.clamp(targetX + saccadeX, -1, 1);
+      targetY = THREE.MathUtils.clamp(targetY + saccadeY, -1, 1);
+    }
+
+    // 5. Eyelid openness, squint, angry/focused brow tilt & pupil dilation targets
+    let targetOpen = 1.0;
+    let targetSquint = 0.0;
+    let targetBrow = 0.0;
+    let targetPupil = 1.0;
+
+    if (params.dead) {
+      targetOpen = 0.02;
+      targetSquint = 0.35;
+      targetBrow = -0.35;
+      targetPupil = 1.24;
+    } else if (params.blinded) {
+      targetOpen = 0.03 + Math.max(0, Math.sin(elapsedAccum * 24)) * 0.08;
+      targetSquint = 0.92;
+      targetBrow = -0.8;
+      targetPupil = 0.75;
+    } else {
+      if (blinkHoldTimer > 0) {
+        targetOpen = 0.0;
+      } else if (alertness > 0.45 && !params.aiming) {
+        targetOpen = 1.12;
+      }
+      if (params.aiming) targetSquint = Math.max(targetSquint, 0.34);
+      if (params.firing) targetSquint = Math.max(targetSquint, 0.46);
+      if (params.hurt) targetSquint = Math.max(targetSquint, 0.65);
+
+      targetBrow = alertness * 0.55 + (params.aiming ? 0.35 : 0) + (params.firing ? 0.25 : 0);
+      if (params.hurt) targetBrow = -0.5;
+
+      targetPupil = alertness > 0.4 ? 1.10 : params.aiming ? 0.88 : 1.0;
+    }
+
+    // 6. Second-order spring-damper integration
+    [gazeX, velX] = stepEyeSpring(gazeX, velX, targetX, 390, 26, dt);
+    [gazeY, velY] = stepEyeSpring(gazeY, velY, targetY, 370, 25, dt);
+    const openStiff = blinkHoldTimer > 0 ? 720 : params.dead ? 55 : 420;
+    const openDamp = blinkHoldTimer > 0 ? 34 : params.dead ? 12 : 26;
+    [openState, velOpen] = stepEyeSpring(openState, velOpen, targetOpen, openStiff, openDamp, dt);
+    [squintState, velSquint] = stepEyeSpring(squintState, velSquint, targetSquint, 240, 22, dt);
+    [browState, velBrow] = stepEyeSpring(browState, velBrow, targetBrow, 200, 20, dt);
+    [pupilScale, velPupil] = stepEyeSpring(pupilScale, velPupil, targetPupil, 150, 18, dt);
+
+    const clampedOpen = THREE.MathUtils.clamp(openState, 0, 1.2);
+    const clampedSquint = THREE.MathUtils.clamp(squintState, 0, 1);
+    const clampedPupil = THREE.MathUtils.clamp(pupilScale, 0.72, 1.28);
+
+    // 7. Apply crisp socket-clamped transforms to both eyes
+    const halfTravelX = (socketW - profile.irisW) * 0.5 - 0.02;
+    const halfTravelY = Math.max(0.02, (socketH - profile.irisH) * 0.5 - 0.01);
+
+    // Upper eyelid sweeps from resting lash line down to socket bottom during blink
+    const restEdgeY = isWide ? profile.socketMaxY + 0.02 : profile.socketMaxY;
+    const wideBoostY = Math.max(0, clampedOpen - 1.0) * (isWide ? 0.95 : 0.35);
+    const closeT = THREE.MathUtils.clamp(1.0 - Math.min(1.0, clampedOpen), 0, 1);
+    const lowerRise = clampedSquint * (isWide ? 0.42 : 0.16) + closeT * (isWide ? 0.24 : 0.08);
+    const upperSquintDrop = clampedSquint * (isWide ? 0.26 : 0.10);
+    const upperEdgeY = THREE.MathUtils.lerp(
+      restEdgeY + wideBoostY - upperSquintDrop,
+      profile.socketMinY + lowerRise * 0.65,
+      closeT,
+    );
+    const lowerEdgeY = Math.min(upperEdgeY + 0.02, profile.socketMinY + lowerRise);
+
+    const upperLidH = Math.max(0.04, eyelidTopY - upperEdgeY);
+    const lowerLidH = Math.max(0.02, lowerEdgeY - (profile.socketMinY - 0.04));
+
+    const catchlightShiftX = Math.sin(head.rotation.y) * 0.06;
+    const catchlightShiftY = -Math.sin(head.rotation.x) * 0.05;
+
+    for (let i = 0; i < eyes.length; i++) {
+      const e = eyes[i];
+      // Blend from resting homeX at gaze=0 across full socket [-halfTravelX .. +halfTravelX]
+      const rawOffsetX =
+        gazeX >= 0
+          ? THREE.MathUtils.lerp(-e.sideSign * profile.homeInwardX, halfTravelX, gazeX)
+          : THREE.MathUtils.lerp(-e.sideSign * profile.homeInwardX, -halfTravelX, -gazeX);
+      const ix = e.centerX + THREE.MathUtils.clamp(rawOffsetX, -halfTravelX, halfTravelX);
+      const iy = socketCenterY + THREE.MathUtils.clamp(gazeY * halfTravelY, -halfTravelY, halfTravelY);
+
+      e.iris.position.x = ix;
+      e.iris.position.y = iy;
+
+      e.pupil.position.x = ix + gazeX * 0.04;
+      e.pupil.position.y = iy + gazeY * (isWide ? 0.05 : 0.02);
+      e.pupil.scale.set(clampedPupil, clampedPupil, 1);
+
+      const glintSide = e.sideSign > 0 ? 0.18 : 0.14;
+      e.glint.position.x = THREE.MathUtils.clamp(
+        ix + glintSide + catchlightShiftX,
+        e.centerX - 0.78,
+        e.centerX + 0.78,
+      );
+      e.glint.position.y = THREE.MathUtils.clamp(
+        iy + (isWide ? 0.24 : 0.06) + catchlightShiftY,
+        profile.socketMinY + 0.12,
+        profile.socketMaxY - 0.10,
+      );
+      e.glint.visible = clampedOpen > 0.24;
+
+      e.upperLid.position.y = eyelidTopY - upperLidH * 0.5;
+      e.upperLid.scale.y = upperLidH;
+
+      e.lowerLid.position.y = profile.socketMinY - 0.04 + lowerLidH * 0.5;
+      e.lowerLid.scale.y = lowerLidH;
+
+      // Expressive upper brow/lash rim rides on top of upper eyelid edge
+      e.lash.position.y = upperEdgeY + lashH * 0.42;
+      // Positive browState tilts inner brow downward (+Z rot on right +X eye, -Z rot on left -X eye)
+      e.lash.rotation.z = e.sideSign * browState * (isWide ? 0.12 : 0.08);
+    }
+  };
+
+  return {
+    group: eyeGroup,
+    update,
+    triggerBlink,
+    dispose: () => {
+      head.remove(eyeGroup);
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}
+
 export interface MinecraftHumanoidRig {
   root: THREE.Group;
   waist: THREE.Group;
@@ -1207,6 +1848,7 @@ export interface MinecraftHumanoidRig {
   leftLeg: THREE.Group;
   rightKnee?: THREE.Group;
   leftKnee?: THREE.Group;
+  eyes?: HumanoidEyeRig;
   bodyMeshes: THREE.Mesh[];
   dispose: () => void;
 }
@@ -1350,11 +1992,19 @@ export function createMinecraftHumanoid(
   const root = boneGroups.get('root')!;
   root.scale.setScalar(PLAYER_PIXEL_SCALE * scaleMultiplier);
 
+  const headGroup = boneGroups.get('head')!;
+  const skinEyeKey =
+    (typeof skinTexture.userData?.skinId === 'string' && skinTexture.userData.skinId) ||
+    (typeof skinTexture.userData?.skinUrl === 'string' && skinTexture.userData.skinUrl) ||
+    null;
+  const eyeProfile = resolveSkinEyeProfile(skinEyeKey);
+  const eyes = eyeProfile ? createHumanoidEyeRig(headGroup, eyeProfile) : undefined;
+
   return {
     root,
     waist: boneGroups.get('waist')!,
     body: boneGroups.get('body')!,
-    head: boneGroups.get('head')!,
+    head: headGroup,
     hat: boneGroups.get('hat')!,
     rightArm: boneGroups.get('rightArm')!,
     rightItem: boneGroups.get('rightItem')!,
@@ -1363,10 +2013,12 @@ export function createMinecraftHumanoid(
     leftLeg: boneGroups.get('leftLeg')!,
     rightKnee,
     leftKnee,
+    eyes,
     bodyMeshes,
     dispose: () => {
       unsubSkin?.();
       unsubSkin = null;
+      eyes?.dispose();
       geometries.forEach((g) => g.dispose());
       geometries.clear();
       material.dispose();

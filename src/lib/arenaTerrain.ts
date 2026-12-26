@@ -1,3 +1,5 @@
+import type { ArenaMapId } from '../types/blockForce';
+
 export const ARENA_HALF = 56;
 export const PLAYABLE_BOUND = 46;
 export const ISLAND_WATER_Y = -0.38;
@@ -283,21 +285,54 @@ for (const pad of HOUSE_PADS) {
   }
 }
 
+let activeArenaMap: ArenaMapId = 'emerald_island';
+
+export function setActiveArenaMap(mapId: ArenaMapId): void {
+  activeArenaMap = mapId;
+}
+
+export function getActiveArenaMap(): ArenaMapId {
+  return activeArenaMap;
+}
+
+const cargoDepotHeightTable = new Int8Array(GRID_SIZE * GRID_SIZE);
+for (let iz = -ARENA_HALF; iz <= ARENA_HALF; iz++) {
+  for (let ix = -ARENA_HALF; ix <= ARENA_HALF; ix++) {
+    const idx = cellIdx(ix, iz);
+    if (Math.abs(ix) > 52 || Math.abs(iz) > 52) {
+      cargoDepotHeightTable[idx] = -1;
+      continue;
+    }
+    if (Math.abs(ix) > 47 || Math.abs(iz) > 47) {
+      cargoDepotHeightTable[idx] = 0;
+      continue;
+    }
+    // Central raised loading deck (-7..7 x -5..5) with smooth 1-block walkable step
+    if (ix >= -7 && ix <= 6 && iz >= -5 && iz <= 4) {
+      cargoDepotHeightTable[idx] = 2;
+    } else {
+      cargoDepotHeightTable[idx] = 1;
+    }
+  }
+}
+
 /**
  * Returns the exact integer top surface elevation Y of the voxel column containing (x, z).
  * Use this for player ground height, bots, ragdolls, foliage, houses, boulders, and projectiles.
  */
-export function getArenaTerrainY(x: number, z: number): number {
+export function getArenaTerrainY(x: number, z: number, mapId?: ArenaMapId): number {
   const ix = Math.floor(x);
   const iz = Math.floor(z);
   if (ix < -ARENA_HALF || ix > ARENA_HALF || iz < -ARENA_HALF || iz > ARENA_HALF) {
     return -1;
   }
-  return heightTable[(iz + ARENA_HALF) * GRID_SIZE + (ix + ARENA_HALF)];
+  const active = mapId ?? activeArenaMap;
+  const table = active === 'cargo_depot' ? cargoDepotHeightTable : heightTable;
+  return table[(iz + ARENA_HALF) * GRID_SIZE + (ix + ARENA_HALF)];
 }
 
 /**
- * Returns true if integer cell (ix, iz) is part of the organic island landmass (above seabed).
+ * Returns true if integer cell (ix, iz) is part of the landmass (above seabed).
  */
 export function isOnIsland(ix: number, iz: number): boolean {
   return getArenaTerrainY(ix, iz) >= 0;

@@ -23,6 +23,7 @@ import {
   addXpAndCoins,
   applyMatchResult,
   clearAccount,
+  getArenaMapSpec,
   loadAccount,
   saveAccount,
 } from './lib/blockForceStore';
@@ -656,7 +657,7 @@ export default function App() {
                   MATCH FOUND
                 </div>
                 <div className="font-mc-ten mt-2 text-sm tracking-wider text-white [text-shadow:0_2px_0_#141516] uppercase">
-                  Entering Bastion Arena...
+                  Entering {getArenaMapSpec(account.settings.selectedMap).name}...
                 </div>
               </div>
             </div>

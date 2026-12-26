@@ -96,6 +96,7 @@ export function renderSkinThumbnail(skinId: SkinId): string | null {
   humanoid.leftArm.rotation.z = -0.08;
   humanoid.head.rotation.y = -0.18;
   scene.add(humanoid.root);
+  humanoid.eyes?.update({ dt: 0.05, lookX: -0.14, lookY: 0.04, alertness: 0.45 });
 
   const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 20);
   camera.position.set(0, 1.15, 4.0);
@@ -151,6 +152,7 @@ export function renderHeadgearThumbnail(
   humanoid.root.rotation.y = Math.PI + 0.4;
   humanoid.head.rotation.x = 0.04;
   scene.add(humanoid.root);
+  humanoid.eyes?.update({ dt: 0.05, lookX: -0.16, lookY: 0.04, alertness: 0.45 });
 
   const camera = new THREE.PerspectiveCamera(32, width / height, 0.1, 20);
   camera.position.set(0, 1.72, 1.75);
@@ -170,16 +172,15 @@ export function renderHeadgearThumbnail(
   return url;
 }
 
-const KIT_REAL_KEYS: Record<TacticalKitId, string[]> = {
+const KIT_REAL_KEYS: Partial<Record<TacticalKitId, string[]>> = {
   oak_planks: ['oak_planks'],
   cobblestone: ['cobblestone'],
   obsidian: ['obsidian'],
   tnt_charge: ['tnt_side', 'tnt_top'],
 };
 
-const KIT_FACE_KINDS: Record<
-  TacticalKitId,
-  { side: BlockTexKind; top: BlockTexKind }
+const KIT_FACE_KINDS: Partial<
+  Record<TacticalKitId, { side: BlockTexKind; top: BlockTexKind }>
 > = {
   oak_planks: { side: 'oak_planks', top: 'oak_planks' },
   cobblestone: { side: 'cobblestone', top: 'cobblestone' },
@@ -188,7 +189,9 @@ const KIT_FACE_KINDS: Record<
 };
 
 export function isBlockKitRealTexReady(kitId: TacticalKitId): boolean {
-  return KIT_REAL_KEYS[kitId].every((key) => isRealTexReady(key));
+  const keys = KIT_REAL_KEYS[kitId];
+  if (!keys) return true;
+  return keys.every((key) => isRealTexReady(key));
 }
 
 function makeShadedFaceCanvas(
@@ -218,19 +221,124 @@ function makeShadedFaceCanvas(
   return out;
 }
 
+function drawIsoVoxelPrism(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+  h: number,
+  topColor: string,
+  leftColor: string,
+  rightColor: string,
+): void {
+  // Left face
+  ctx.fillStyle = leftColor;
+  ctx.beginPath();
+  ctx.moveTo(cx - dx, cy - dy);
+  ctx.lineTo(cx, cy);
+  ctx.lineTo(cx, cy + h);
+  ctx.lineTo(cx - dx, cy - dy + h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Right face
+  ctx.fillStyle = rightColor;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + dx, cy - dy);
+  ctx.lineTo(cx + dx, cy - dy + h);
+  ctx.lineTo(cx, cy + h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Top face
+  ctx.fillStyle = topColor;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 2 * dy);
+  ctx.lineTo(cx + dx, cy - dy);
+  ctx.lineTo(cx, cy);
+  ctx.lineTo(cx - dx, cy - dy);
+  ctx.closePath();
+  ctx.fill();
+}
+
 /**
- * Renders a crisp 3D isometric Minecraft block icon for a TacticalKitId using exact
- * orthographic 2D canvas projection (zero WebGL context conflicts, never renders black in-game).
+ * Renders a crisp 3D isometric Minecraft block or tactical grenade icon for a TacticalKitId.
  */
 export function renderBlockKitThumbnail(kitId: TacticalKitId): string | null {
   if (typeof document === 'undefined') return null;
+
+  if (kitId === 'frag_grenade' || kitId === 'flashbang') {
+    const cached = kitRealCache.get(kitId);
+    if (cached) return cached;
+
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, size, size);
+    ctx.imageSmoothingEnabled = false;
+
+    const cx = size / 2;
+    if (kitId === 'frag_grenade') {
+      // Olive drab pineapple body + subtle waffle grooves + steel fuse collar & gold pin ring
+      drawIsoVoxelPrism(ctx, cx, 60, 28, 15, 42, '#6c8459', '#4f6341', '#38472d');
+      // Subtle pixel pineapple grid highlights on left/right faces
+      ctx.fillStyle = 'rgba(20, 28, 16, 0.35)';
+      ctx.fillRect(cx - 21, 66, 16, 3);
+      ctx.fillRect(cx - 21, 78, 16, 3);
+      ctx.fillRect(cx + 5, 66, 16, 3);
+      ctx.fillRect(cx + 5, 78, 16, 3);
+      // Gold band
+      drawIsoVoxelPrism(ctx, cx, 50, 20, 10, 8, '#f0c659', '#d4a63f', '#9c7724');
+      // Fuse cap
+      drawIsoVoxelPrism(ctx, cx, 36, 13, 7, 10, '#8f96a0', '#676e78', '#4a5058');
+      // Spoon lever on right
+      ctx.fillStyle = '#aeb6bf';
+      ctx.fillRect(cx + 12, 32, 8, 34);
+      ctx.fillStyle = '#6c737c';
+      ctx.fillRect(cx + 17, 34, 4, 34);
+      // Pull ring on left
+      ctx.strokeStyle = '#ffd24d';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx - 18, 32, 8, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      // Flashbang stun canister: metallic slate body + bright tactical sky-blue & white bands + fuse spoon
+      drawIsoVoxelPrism(ctx, cx, 52, 23, 12, 52, '#c8d0d8', '#8d96a0', '#5f6770');
+      // Sky-blue warning band
+      drawIsoVoxelPrism(ctx, cx, 64, 24, 12.5, 13, '#7dd3fc', '#38bdf8', '#0284c7');
+      // White flash stripe
+      drawIsoVoxelPrism(ctx, cx, 82, 24, 12.5, 7, '#ffffff', '#dbe4ee', '#9eb0c2');
+      // Top hexagonal fuse head
+      drawIsoVoxelPrism(ctx, cx, 34, 14, 7, 12, '#9ca4ae', '#68707a', '#495058');
+      // Side spoon & pin ring
+      ctx.fillStyle = '#d1d8e0';
+      ctx.fillRect(cx + 13, 30, 8, 38);
+      ctx.fillStyle = '#757d87';
+      ctx.fillRect(cx + 18, 32, 4, 38);
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx - 17, 30, 8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    const url = canvas.toDataURL('image/png');
+    kitRealCache.set(kitId, url);
+    return url;
+  }
 
   const realReady = isBlockKitRealTexReady(kitId);
   if (realReady) {
     const cachedReal = kitRealCache.get(kitId);
     if (cachedReal) return cachedReal;
   } else {
-    for (const key of KIT_REAL_KEYS[kitId]) {
+    for (const key of KIT_REAL_KEYS[kitId] ?? []) {
       ensureRealTexLoaded(key);
     }
     const cachedFallback = kitFallbackCache.get(kitId);
@@ -244,7 +352,7 @@ export function renderBlockKitThumbnail(kitId: TacticalKitId): string | null {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  const faces = KIT_FACE_KINDS[kitId];
+  const faces = KIT_FACE_KINDS[kitId] ?? { side: 'cobblestone', top: 'cobblestone' };
   const sideTex = createPixelBlockTexture(faces.side, 1);
   const topTex = faces.top === faces.side ? sideTex : createPixelBlockTexture(faces.top, 1);
   const sideCanvas = sideTex.image as HTMLCanvasElement;

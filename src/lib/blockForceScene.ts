@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
+  ArenaMapId,
   PrimaryWeaponId,
   WardrobeConfig,
 } from '../types/blockForce';
@@ -30,6 +31,7 @@ import {
   SPAWN_ZONES,
   getArenaTerrainY,
   isOnVillageTrail,
+  setActiveArenaMap,
 } from './arenaTerrain';
 import { ECLIPSE_CONSTANTS, createLanternHaloTexture } from './eclipseShaderUtils';
 
@@ -508,7 +510,12 @@ export interface OperatorCharacterRig {
   leftArm: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
-  update: (timeSec: number, walkSpeed?: number, recoil?: number) => void;
+  update: (
+    timeSec: number,
+    walkSpeed?: number,
+    recoil?: number,
+    lookTargetWorld?: THREE.Vector3 | null,
+  ) => void;
   dispose: () => void;
 }
 
@@ -710,8 +717,13 @@ export function createOperatorCharacter(
   aimArmToPalm(humanoid.rightArm, rightShoulderPos, rightArmPalmDir, freeRightHandTarget, 0.14);
   aimArmToPalm(humanoid.leftArm, leftShoulderPos, leftArmPalmDir, freeLeftHandTarget, -0.18);
 
-  const update = (timeSec: number, walkSpeed = 0, _recoil = 0) => {
-    const dt = lastTimeSec > 0 ? THREE.MathUtils.clamp(timeSec - lastTimeSec, 0, 0.05) : 0;
+  const update = (
+    timeSec: number,
+    walkSpeed = 0,
+    _recoil = 0,
+    lookTargetWorld?: THREE.Vector3 | null,
+  ) => {
+    const dt = lastTimeSec > 0 ? THREE.MathUtils.clamp(timeSec - lastTimeSec, 0, 0.05) : 1 / 60;
     lastTimeSec = timeSec;
 
     const breath = Math.sin(timeSec * 1.9);
@@ -761,6 +773,18 @@ export function createOperatorCharacter(
 
     aimArmToPalm(humanoid.rightArm, rightShoulderPos, rightArmPalmDir, _rightHandTarget, 0.14);
     aimArmToPalm(humanoid.leftArm, leftShoulderPos, leftArmPalmDir, _leftHandTarget, -0.18);
+
+    if (humanoid.eyes) {
+      if (lookTargetWorld) root.updateMatrixWorld(true);
+      humanoid.eyes.update({
+        dt,
+        targetWorldPos: lookTargetWorld,
+        lookX: Math.sin(timeSec * 0.45) * 0.22,
+        lookY: Math.sin(timeSec * 0.31) * 0.06,
+        alertness: 0.22,
+        elapsedSec: timeSec,
+      });
+    }
 
     if (loadedWeapon) {
       loadedWeapon.update(dt);
@@ -1068,6 +1092,7 @@ interface TacticalPoseParams {
   weaponOffsetZ?: number;
   bladeYaw?: number;
   torsoPitchLean?: number;
+  aimLockBlend?: number;
 }
 
 /**
@@ -1133,6 +1158,7 @@ function applyTacticalHumanoidPose({
   weaponOffsetZ = 0,
   bladeYaw = -0.36,
   torsoPitchLean = 0,
+  aimLockBlend = 0,
 }: TacticalPoseParams) {
   const pivotShuffle = THREE.MathUtils.smoothstep(Math.abs(turnRate), 0.65, 2.8) * 0.42;
   const speedBlend = THREE.MathUtils.smoothstep(walkSpeed, 0.08, 1.55);
@@ -1367,14 +1393,18 @@ function applyTacticalHumanoidPose({
 
   // --- Two-handed FPS shouldered weapon rig + phase-lagged inertial swing & analytical IK ---
   if (hasWeapon) {
+    // When shooting while walking or sprinting, lock weapon & arms straight forward while keeping recoil + real shot animation
+    const brace = THREE.MathUtils.clamp(aimLockBlend, 0, 1);
+    const moveBobScale = 1 - brace;
+
     // 1. Place weaponPivot in the right shoulder pocket with natural phase-lagged muscular follow-through
     const lagP = effPhase - 0.42;
-    const bobX = Math.sin(lagP) * (0.24 * groundMove + 0.42 * sprintBlend);
-    const bobY = Math.cos(lagP * 2) * (0.22 * groundMove + 0.38 * sprintBlend) + breath * 0.11;
-    const bobZ = Math.cos(lagP) * (0.12 * groundMove + 0.22 * sprintBlend);
+    const bobX = Math.sin(lagP) * (0.24 * groundMove + 0.42 * sprintBlend) * moveBobScale;
+    const bobY = Math.cos(lagP * 2) * (0.22 * groundMove + 0.38 * sprintBlend) * moveBobScale + breath * (0.11 * moveBobScale + 0.03 * brace);
+    const bobZ = Math.cos(lagP) * (0.12 * groundMove + 0.22 * sprintBlend) * moveBobScale;
 
-    // Low-ready tactical sprint/patrol carry + firing recoil
-    const carryBlend = Math.min(1, Math.max(sprintBlend, lowReady));
+    // Low-ready tactical sprint/patrol carry (smoothly suppressed while firing) + firing recoil
+    const carryBlend = Math.min(1, Math.max(sprintBlend, lowReady)) * moveBobScale;
     const sprintPitch = -carryBlend * 0.28;
     const sprintRoll = carryBlend * 0.26;
     const sprintYaw = carryBlend * weaponPreset.sprintYaw;
@@ -1388,11 +1418,21 @@ function applyTacticalHumanoidPose({
       -4.55 + weaponLiftY - crouchBlend * 0.30 - carryBlend * 0.74 + bobY * 0.52,
       -2.95 + weaponOffsetZ + crouchPullZ + recoilBack + bobZ,
     );
+    const freePitch =
+      clampedPitch * (0.96 - carryBlend * 0.5) + forwardLean * 0.70 + sprintPitch + recoilRise + Math.cos(lagP * 2) * (0.022 * groundMove + 0.048 * sprintBlend) + breath * 0.010;
+    const freeYaw =
+      -effBladeYaw - counterTwist * 0.45 + sprintYaw + Math.sin(lagP) * (0.032 * groundMove + 0.068 * sprintBlend) - strafeNorm * 0.05 * groundMove;
+    const freeRoll =
+      sprintRoll + recoilRoll + Math.cos(lagP) * (0.024 * groundMove + 0.045 * sprintBlend) - sideLean * 0.45;
+    const lockedPitch =
+      clampedPitch * 0.96 + forwardLean + breathSlow * 0.015 + recoilRise + breath * 0.008;
+    const lockedYaw = -humanoid.waist.rotation.y;
+    const lockedRoll = -pelvisRoll - sideLean + recoilRoll;
     weaponPivot.rotation.order = 'YXZ';
     weaponPivot.rotation.set(
-      clampedPitch * (0.96 - carryBlend * 0.5) + forwardLean * 0.70 + sprintPitch + recoilRise + Math.cos(lagP * 2) * (0.022 * groundMove + 0.048 * sprintBlend) + breath * 0.010,
-      -effBladeYaw - counterTwist * 0.45 + sprintYaw + Math.sin(lagP) * (0.032 * groundMove + 0.068 * sprintBlend) - strafeNorm * 0.05 * groundMove,
-      sprintRoll + recoilRoll + Math.cos(lagP) * (0.024 * groundMove + 0.045 * sprintBlend) - sideLean * 0.45,
+      THREE.MathUtils.lerp(freePitch, lockedPitch, brace),
+      THREE.MathUtils.lerp(freeYaw, lockedYaw, brace),
+      THREE.MathUtils.lerp(freeRoll, lockedRoll, brace),
     );
 
     weaponSocket.position.set(0, weaponPreset.hipOffsetY, -weaponPreset.pocketDepth);
@@ -1549,6 +1589,28 @@ export function createFirstPersonBodyRig(
   const _smoothHeadAnimRot = new THREE.Vector3();
   const _tetherShoulderR = new THREE.Vector3();
   const _tetherShoulderL = new THREE.Vector3();
+  const _lobbyShoulderL = new THREE.Vector3();
+  const _lobbyHandL = new THREE.Vector3();
+  const _lobbyBodyQuat = new THREE.Quaternion();
+  const _lobbyBodyInv = new THREE.Matrix4();
+  const _handPosR_root = new THREE.Vector3();
+  const _handPosL_root = new THREE.Vector3();
+  const _handDeltaR_root = new THREE.Vector3();
+  const _handDeltaL_root = new THREE.Vector3();
+  const _prevHandPosR_root = new THREE.Vector3();
+  const _prevHandPosL_root = new THREE.Vector3();
+  const _handVelR_root = new THREE.Vector3();
+  const _handVelL_root = new THREE.Vector3();
+  const _focusRoot = new THREE.Vector3();
+  const _focusBody = new THREE.Vector3();
+  const _handWorldR = new THREE.Vector3();
+  const _handWorldL = new THREE.Vector3();
+  const _inspectFocusWorld = new THREE.Vector3();
+  let hasPrevHandSample = false;
+  let smoothHandWeightL = 0.5;
+  let smoothInspectHeadBlend = 0;
+  let firingHoldTimer = 0;
+  let smoothAimBrace = 0;
   let additionalMagHiddenState = false;
   let smoothWeaponOffsetX = 0;
   let hasSmoothWeaponOffsetX = false;
@@ -1640,9 +1702,34 @@ export function createFirstPersonBodyRig(
     anim.prevYaw = yaw;
     anim.hasPrev = true;
 
+    // Advance weapon clip first (keep ads=0 in TPP/FRONT so hands stay at normal shoulder position)
+    if (loadedWeapon) {
+      loadedWeapon.setAds(isThirdPerson ? 0 : adsBlend);
+      loadedWeapon.update(dt);
+    }
+
+    const rawClipName = loadedWeapon ? loadedWeapon.getActiveAction() : null;
+    const rawClipLower = rawClipName ? rawClipName.toLowerCase() : '';
+    const isFireAnim =
+      rawClipLower.includes('fire') ||
+      rawClipLower.includes('shoot') ||
+      rawClipLower.includes('bolt');
+    if (firing || isFireAnim) {
+      firingHoldTimer = Math.max(firingHoldTimer, 0.22);
+    } else if (firingHoldTimer > 0) {
+      firingHoldTimer = Math.max(0, firingHoldTimer - dt);
+    }
+    const isShootingBrace = !reloading && (firing || isFireAnim || firingHoldTimer > 0);
+    smoothAimBrace = THREE.MathUtils.damp(
+      smoothAimBrace,
+      isShootingBrace ? 1 : 0,
+      isShootingBrace ? 22 : 9,
+      dt,
+    );
+
     const isLowReady =
       isThirdPerson &&
-      !firing &&
+      !isShootingBrace &&
       adsBlend < 0.12 &&
       walkSpeed > 3.7 &&
       fwdNorm > 0.25;
@@ -1664,48 +1751,28 @@ export function createFirstPersonBodyRig(
     group.position.set(x, y, z);
     group.rotation.y = yaw;
 
-    // Advance weapon clip (keep ads=0 in TPP/FRONT so hands stay at normal shoulder position)
-    if (loadedWeapon) {
-      loadedWeapon.setAds(isThirdPerson ? 0 : adsBlend);
-      loadedWeapon.update(dt);
-    }
-
-    // Sync character head with FPS eye-lock camera animation across all weapon clips
-    const rawClipName = loadedWeapon ? loadedWeapon.getActiveAction() : null;
-    if (isThirdPerson) {
-      if (adsBlend > 0.01) {
-        // Head stays looking directly forward (yaw = 0) while tilting to the right (-Z roll) toward the scope/stock
-        _targetHeadAnimRot.set(-0.02 * adsBlend, 0, -0.18 * adsBlend);
-      } else {
-        _targetHeadAnimRot.set(0, 0, 0);
-      }
-    } else if (headAnimRot) {
-      _targetHeadAnimRot.set(headAnimRot.x, headAnimRot.y, headAnimRot.z);
-    } else if (loadedWeapon) {
-      loadedWeapon.getCameraRotationOffset(_fallbackHeadCamRot);
-      _targetHeadAnimRot.copy(_fallbackHeadCamRot);
-    } else {
-      _targetHeadAnimRot.set(0, 0, 0);
-    }
-    // Only apply gentle fallback gaze on M870 in FPS mode
-    if (!isThirdPerson && weaponId === 'm870' && rawClipName) {
-      if (rawClipName.includes('inspect')) {
-        _targetHeadAnimRot.x += -0.10;
-        _targetHeadAnimRot.y += -0.05;
-        _targetHeadAnimRot.z += 0.05;
-      } else if (rawClipName.includes('reload')) {
-        _targetHeadAnimRot.x += -0.08;
-        _targetHeadAnimRot.y += -0.035;
-        _targetHeadAnimRot.z += -0.025;
-      } else if (rawClipName.includes('draw')) {
-        _targetHeadAnimRot.x += -0.035;
-        _targetHeadAnimRot.z += 0.015;
-      }
-    }
-    const headDamp = isThirdPerson ? 14 : (rawClipName ? 18 : 12);
-    _smoothHeadAnimRot.x = THREE.MathUtils.damp(_smoothHeadAnimRot.x, _targetHeadAnimRot.x, headDamp, dt);
-    _smoothHeadAnimRot.y = THREE.MathUtils.damp(_smoothHeadAnimRot.y, _targetHeadAnimRot.y, headDamp, dt);
-    _smoothHeadAnimRot.z = THREE.MathUtils.damp(_smoothHeadAnimRot.z, _targetHeadAnimRot.z, headDamp, dt);
+    // Sync character head with FPS eye-lock & real-time 3D hand-follow during weapon inspect & reload
+    const clipTime = loadedWeapon ? loadedWeapon.getActiveActionTime() : 0;
+    const clipDur = loadedWeapon ? loadedWeapon.getActiveActionDuration() : 0;
+    const isInspecting = rawClipLower.includes('inspect');
+    const isReloadingHandTrack = rawClipLower.includes('reload') || reloading;
+    const isHandTrackingAction = isInspecting || isReloadingHandTrack;
+    // Start returning head smoothly during the closing settle frames of inspect/reload
+    // (skip intermediate M870 reload stages so the head does not snap up and back down between every shell)
+    const isM870MidReload =
+      rawClipName === 'animation.m870.fp.reload_start' ||
+      rawClipName === 'animation.m870.fp.reload';
+    const clipEndFade =
+      rawClipName && isHandTrackingAction && !isM870MidReload && clipDur > 0.6
+        ? 1 - THREE.MathUtils.smoothstep(clipTime, Math.max(0, clipDur - 0.32), Math.max(0.01, clipDur - 0.04))
+        : 1;
+    const targetTrackBlend = isHandTrackingAction ? clipEndFade : 0;
+    smoothInspectHeadBlend = THREE.MathUtils.damp(
+      smoothInspectHeadBlend,
+      targetTrackBlend,
+      isHandTrackingAction ? (clipEndFade < 0.99 ? 14 : 11) : 14,
+      dt,
+    );
 
     const isM870ReloadCenter =
       isThirdPerson &&
@@ -1725,6 +1792,144 @@ export function createFirstPersonBodyRig(
         dt,
       );
     }
+
+    // Early inspect (all weapons): head & eyes focus on the raised weapon body instead of the lowered/resting left hand
+    const earlyInspectGunW = !isInspecting
+      ? 0
+      : weaponId === 'ak47'
+        ? 1 - THREE.MathUtils.smoothstep(clipTime, 1.55, 1.98)
+        : weaponId === 'awp'
+          ? 1 - THREE.MathUtils.smoothstep(clipTime, 2.15, 2.55)
+          : 1 - THREE.MathUtils.smoothstep(clipTime, 2.10, 2.50);
+
+    let hasInspectHandFocus = false;
+    let inspectPitch = 0;
+    let inspectYaw = 0;
+    let inspectRoll = 0;
+    if (
+      loadedWeapon &&
+      isHandTrackingAction &&
+      targetTrackBlend > 0.02 &&
+      loadedWeapon.getInspectHandMotion(_handPosR_root, _handPosL_root, _handDeltaR_root, _handDeltaL_root)
+    ) {
+      const isFirstSample = !hasPrevHandSample;
+      if (hasPrevHandSample && dt > 1e-4) {
+        _handVelR_root.subVectors(_handPosR_root, _prevHandPosR_root).multiplyScalar(1 / dt);
+        _handVelL_root.subVectors(_handPosL_root, _prevHandPosL_root).multiplyScalar(1 / dt);
+      } else {
+        _handVelR_root.set(0, 0, 0);
+        _handVelL_root.set(0, 0, 0);
+      }
+      _prevHandPosR_root.copy(_handPosR_root);
+      _prevHandPosL_root.copy(_handPosL_root);
+      hasPrevHandSample = true;
+
+      const dispR = _handDeltaR_root.length();
+      const dispL = _handDeltaL_root.length();
+      const spdR = Math.min(40, _handVelR_root.length());
+      const spdL = Math.min(40, _handVelL_root.length());
+      const actR = dispR + spdR * 0.18;
+      const actL = dispL + spdL * 0.18;
+      const rawWeightL = ((actL + 0.25) / (actR + actL + 0.50)) * (1 - earlyInspectGunW);
+      if (isFirstSample && earlyInspectGunW > 0.9) {
+        smoothHandWeightL = 0;
+      } else {
+        smoothHandWeightL = THREE.MathUtils.damp(smoothHandWeightL, rawWeightL, 10, dt);
+      }
+
+      _focusRoot
+        .copy(_handPosR_root)
+        .multiplyScalar(1 - smoothHandWeightL)
+        .addScaledVector(_handPosL_root, smoothHandWeightL);
+
+      // During early inspect, aim focus up & forward from the right grip toward the weapon body/receiver
+      if (earlyInspectGunW > 0.001) {
+        const liftY = weaponId === 'awp' ? 2.4 : weaponId === 'm870' ? 2.2 : 2.6;
+        const fwdZ = weaponId === 'awp' ? 3.2 : weaponId === 'm870' ? 2.6 : 2.8;
+        _focusRoot.y += liftY * earlyInspectGunW;
+        _focusRoot.z -= fwdZ * earlyInspectGunW;
+      }
+
+      // Transform weighted focus into yaw-canceled facing space (head already cancels waist bladeYaw)
+      _focusRoot.x += preset.rootOffset[0];
+      _focusRoot.y += preset.rootOffset[1] + preset.hipOffsetY;
+      _focusRoot.z += preset.rootOffset[2] - preset.pocketDepth;
+      const bodyBladeYaw = isThirdPerson ? THREE.MathUtils.lerp(-0.34, -0.18, adsBlend) : -0.18;
+      const cb = Math.cos(bodyBladeYaw);
+      const sb = Math.sin(bodyBladeYaw);
+      const wpX = 1.35 + smoothWeaponOffsetX;
+      const wpY = -4.55 + 1.85;
+      const wpZ = -2.95 - 1.1;
+      const wpFaceX = wpX * cb + wpZ * sb;
+      const wpFaceZ = -wpX * sb + wpZ * cb;
+      _focusBody.set(
+        wpFaceX + _focusRoot.x,
+        wpY + _focusRoot.y,
+        wpFaceZ + _focusRoot.z,
+      );
+
+      // Head eye origin in facing space sits at (0, 3.5, -3.5)
+      const dx = _focusBody.x;
+      const dy = _focusBody.y - 3.5;
+      const dz = Math.max(2.5, -(_focusBody.z + 3.5));
+      const horizDist = Math.max(2.5, Math.hypot(dx, dz));
+      inspectYaw = THREE.MathUtils.clamp(-Math.atan2(dx, dz) * 1.05, -0.62, 0.62);
+      inspectPitch = THREE.MathUtils.clamp(Math.atan2(dy, horizDist) * 0.65, -0.46, 0.36);
+      inspectRoll = THREE.MathUtils.clamp(inspectYaw * 0.30, -0.22, 0.22);
+      hasInspectHandFocus = true;
+    } else {
+      hasPrevHandSample = false;
+      if (!isHandTrackingAction) {
+        smoothHandWeightL = THREE.MathUtils.damp(smoothHandWeightL, 0.5, 10, dt);
+      }
+    }
+
+    if (isThirdPerson) {
+      const baseX = adsBlend > 0.01 ? -0.02 * adsBlend : 0;
+      const baseY = 0;
+      const baseZ = adsBlend > 0.01 ? -0.18 * adsBlend : 0;
+      if (hasInspectHandFocus && smoothInspectHeadBlend > 0.005) {
+        _targetHeadAnimRot.set(
+          THREE.MathUtils.lerp(baseX, inspectPitch, smoothInspectHeadBlend),
+          THREE.MathUtils.lerp(baseY, inspectYaw, smoothInspectHeadBlend),
+          THREE.MathUtils.lerp(baseZ, inspectRoll, smoothInspectHeadBlend),
+        );
+      } else {
+        // Immediately return straight to neutral/ADS base pose when inspect or reload finishes
+        _targetHeadAnimRot.set(baseX, baseY, baseZ);
+      }
+    } else if (headAnimRot) {
+      _targetHeadAnimRot.set(headAnimRot.x, headAnimRot.y, headAnimRot.z);
+    } else if (loadedWeapon) {
+      loadedWeapon.getCameraRotationOffset(_fallbackHeadCamRot);
+      _targetHeadAnimRot.copy(_fallbackHeadCamRot);
+    } else {
+      _targetHeadAnimRot.set(0, 0, 0);
+    }
+    if (!isThirdPerson) {
+      if (hasInspectHandFocus && smoothInspectHeadBlend > 0.005) {
+        _targetHeadAnimRot.set(
+          THREE.MathUtils.lerp(_targetHeadAnimRot.x, inspectPitch, smoothInspectHeadBlend),
+          THREE.MathUtils.lerp(_targetHeadAnimRot.y, inspectYaw, smoothInspectHeadBlend),
+          THREE.MathUtils.lerp(_targetHeadAnimRot.z, inspectRoll, smoothInspectHeadBlend),
+        );
+      } else if (weaponId === 'm870' && rawClipName && rawClipName.includes('draw')) {
+        _targetHeadAnimRot.x += -0.035;
+        _targetHeadAnimRot.z += 0.015;
+      }
+    }
+    const headDamp = hasInspectHandFocus && smoothInspectHeadBlend > 0.05
+      ? 12
+      : !isHandTrackingAction
+        ? 14
+        : isThirdPerson
+          ? 14
+          : rawClipName
+            ? 18
+            : 12;
+    _smoothHeadAnimRot.x = THREE.MathUtils.damp(_smoothHeadAnimRot.x, _targetHeadAnimRot.x, headDamp, dt);
+    _smoothHeadAnimRot.y = THREE.MathUtils.damp(_smoothHeadAnimRot.y, _targetHeadAnimRot.y, headDamp, dt);
+    _smoothHeadAnimRot.z = THREE.MathUtils.damp(_smoothHeadAnimRot.z, _targetHeadAnimRot.z, headDamp, dt);
 
     applyTacticalHumanoidPose({
       humanoid,
@@ -1753,20 +1958,118 @@ export function createFirstPersonBodyRig(
       weaponLiftY: 1.85,
       weaponOffsetZ: -1.1,
       bladeYaw: isThirdPerson ? THREE.MathUtils.lerp(-0.34, -0.18, adsBlend) : -0.18,
+      aimLockBlend: smoothAimBrace,
     });
 
-    // Softly tether far FPS-animated hands closer to the shoulders during TPP/FRONT inspect/reload/draw
+    // Update living eyes on player character (locks onto weapon or active hands during inspect/reload, plus turn-lead & blinks)
+    if (humanoid.eyes && isThirdPerson) {
+      let hasInspectEyeTarget = false;
+      if (hasInspectHandFocus && smoothInspectHeadBlend > 0.08 && loadedWeapon) {
+        group.updateMatrixWorld(true);
+        if (loadedWeapon.getHandGripWorldPositions(_handWorldR, _handWorldL)) {
+          _inspectFocusWorld
+            .copy(_handWorldR)
+            .multiplyScalar(1 - smoothHandWeightL)
+            .addScaledVector(_handWorldL, smoothHandWeightL);
+          if (earlyInspectGunW > 0.001) {
+            // Shift eye target slightly up & forward onto the weapon receiver instead of the right wrist/left hand
+            const liftY = weaponId === 'awp' ? 2.4 : weaponId === 'm870' ? 2.2 : 2.6;
+            const fwdZ = weaponId === 'awp' ? 3.2 : weaponId === 'm870' ? 2.6 : 2.8;
+            _tetherShoulderR.set(0, liftY * earlyInspectGunW, -fwdZ * earlyInspectGunW);
+            _tetherShoulderR.applyQuaternion(group.quaternion).multiplyScalar(humanoid.root.scale.x);
+            _inspectFocusWorld.add(_tetherShoulderR);
+          }
+          hasInspectEyeTarget = true;
+        }
+      }
+      if (loadedWeapon) {
+        loadedWeapon.getCameraRotationOffset(_fallbackHeadCamRot);
+      } else {
+        _fallbackHeadCamRot.set(0, 0, 0);
+      }
+      humanoid.eyes.update({
+        dt,
+        targetWorldPos: hasInspectEyeTarget ? _inspectFocusWorld : null,
+        lookX: isHandTrackingAction ? THREE.MathUtils.clamp(-_fallbackHeadCamRot.y * 1.6, -0.75, 0.75) : 0,
+        lookY: isHandTrackingAction ? THREE.MathUtils.clamp(_fallbackHeadCamRot.x * 1.6, -0.75, 0.75) : 0,
+        turnRate: anim.smoothTurnRate,
+        headPitch: anim.smoothPitch,
+        aiming: adsBlend > 0.35,
+        firing,
+        reloading,
+        alertness: hasInspectEyeTarget ? 0.65 : adsBlend > 0.35 ? 0.85 : firing ? 0.9 : 0.28,
+        elapsedSec,
+      });
+    }
+
+    // Early inspect (TPP/FRONT): smoothly lower the left hand down to the exact lobby side-hang pose
+    // on weapons whose authored inspect animation drops the left hand off-screen before grabbing the gun/mag,
+    // then glide seamlessly straight onto the weapon using C2-continuous smootherstep curves.
+    const smootherstep01 = (e0: number, e1: number, x: number): number => {
+      const t = THREE.MathUtils.clamp((x - e0) / (e1 - e0), 0, 1);
+      return t * t * t * (t * (t * 6 - 15) + 10);
+    };
+    const earlyInspectLobbyHandW =
+      !isThirdPerson || !isInspecting
+        ? 0
+        : weaponId === 'ak47'
+          ? smootherstep01(0.04, 0.32, clipTime) *
+            (1 - smootherstep01(1.42, 1.84, clipTime))
+          : weaponId === 'm870'
+            ? smootherstep01(0.04, 0.32, clipTime) *
+              (1 - smootherstep01(1.70, 2.36, clipTime))
+            : 0;
+    if (loadedWeapon) {
+      if (earlyInspectLobbyHandW > 0.001) {
+        group.updateMatrixWorld(true);
+        const breathL = Math.sin(elapsedSec * 1.9);
+        const swayL = Math.sin(elapsedSec * 0.95);
+        const shoulderX = weaponId === 'm870' ? -5.85 : -5.65;
+        _lobbyShoulderL.set(shoulderX, -2.0, 0.0).applyMatrix4(humanoid.body.matrixWorld);
+        _lobbyHandL
+          .set(-7.6 - breathL * 0.12, -9.8 + breathL * 0.14, -1.6 + swayL * 0.22)
+          .applyMatrix4(humanoid.body.matrixWorld);
+        humanoid.body.getWorldQuaternion(_lobbyBodyQuat);
+        const swingArcWorld = (weaponId === 'm870' ? 2.4 : 0) * humanoid.root.scale.x;
+        loadedWeapon.blendLeftHandToLobbyPose(
+          _lobbyShoulderL,
+          _lobbyHandL,
+          _lobbyBodyQuat,
+          earlyInspectLobbyHandW,
+          swingArcWorld,
+          dt,
+        );
+      } else {
+        // Reset internal smoothing state cleanly when outside the lobby-hand transition window
+        loadedWeapon.blendLeftHandToLobbyPose(_lobbyShoulderL, _lobbyHandL, _lobbyBodyQuat, 0, 0, dt);
+      }
+    }
+
+    // Keep M870 left arm cleanly outside the torso box while reaching up to grab the shotgun in early inspect
+    if (isThirdPerson && loadedWeapon && weaponId === 'm870' && isInspecting && clipTime < 2.85) {
+      group.updateMatrixWorld(true);
+      _lobbyBodyInv.copy(humanoid.body.matrixWorld).invert();
+      const pushFade = 1 - smootherstep01(2.48, 2.80, clipTime);
+      loadedWeapon.pushLeftArmOutOfBodyBox(humanoid.body.matrixWorld, _lobbyBodyInv, 1.8, dt, pushFade);
+    } else if (loadedWeapon && weaponId === 'm870') {
+      loadedWeapon.pushLeftArmOutOfBodyBox(humanoid.body.matrixWorld, _lobbyBodyInv, 1.8, dt, 0);
+    }
+
+    // Softly tether far FPS-animated hands closer to the shoulders during TPP/FRONT draw/other clips
     if (isThirdPerson && loadedWeapon && (rawClipName !== null || loadedWeapon.hasActiveTether())) {
       group.updateMatrixWorld(true);
       _tetherShoulderR.set(4.0, -2.0, 0).applyMatrix4(humanoid.body.matrixWorld);
       _tetherShoulderL.set(-4.0, -2.0, 0).applyMatrix4(humanoid.body.matrixWorld);
       const pxWorld = humanoid.root.scale.x;
+      const tetherSoftStart = 12.0 * pxWorld;
+      const tetherMaxExtra = 3.0 * pxWorld;
       loadedWeapon.applyHandShoulderTether(
         _tetherShoulderR,
         _tetherShoulderL,
         dt,
-        12.0 * pxWorld,
-        3.0 * pxWorld,
+        tetherSoftStart,
+        tetherMaxExtra,
+        earlyInspectLobbyHandW > 0.01,
       );
     }
   };
@@ -1776,6 +2079,7 @@ export function createFirstPersonBodyRig(
     update,
     triggerRecoil: () => {
       anim.recoilAmt = 1;
+      firingHoldTimer = Math.max(firingHoldTimer, 0.28);
     },
     getMuzzleWorldPosition: (out: THREE.Vector3) => {
       if (!loadedWeapon) return false;
@@ -1848,6 +2152,11 @@ export interface EnemyBotRig {
     phase: number;
     elapsedSec: number;
     dt: number;
+    lookTargetWorld?: THREE.Vector3 | null;
+    firing?: boolean;
+    hurt?: boolean;
+    blinded?: boolean;
+    alertness?: number;
   }) => void;
   triggerRecoil: () => void;
   playAction: (clipName: string, opts?: any) => void;
@@ -1911,6 +2220,8 @@ export function createEnemyBot(
   let pendingAction: { clipName: string; opts?: any } | null = null;
   let additionalMagHiddenState = false;
   let smoothLowReady = 0;
+  let botFiringHoldTimer = 0;
+  let botAimBrace = 0;
   const _targetHeadAnimRot = new THREE.Vector3();
   const _smoothHeadAnimRot = new THREE.Vector3();
   const _tetherShoulderR = new THREE.Vector3();
@@ -1982,6 +2293,11 @@ export function createEnemyBot(
     lowReady = 0,
     elapsedSec,
     dt,
+    lookTargetWorld = null,
+    firing = false,
+    hurt = false,
+    blinded = false,
+    alertness = 0.25,
   }) => {
     const safeDt = Math.max(dt, 1e-4);
     let vx = velX ?? 0;
@@ -2004,6 +2320,30 @@ export function createEnemyBot(
     const rawStrafe = -vx * Math.cos(yaw) + vz * Math.sin(yaw);
     const rawSpeed = Math.max(walkSpeed, Math.hypot(vx, vz));
 
+    // Advance weapon animation clip first so hands, mag & camera-bone eye-lock are on the current frame
+    if (loadedWeapon) {
+      loadedWeapon.update(dt);
+    }
+
+    const rawClipName = loadedWeapon ? loadedWeapon.getActiveAction() : null;
+    const botClipLower = rawClipName ? rawClipName.toLowerCase() : '';
+    const botIsFireAnim =
+      botClipLower.includes('fire') ||
+      botClipLower.includes('shoot') ||
+      botClipLower.includes('bolt');
+    if (firing || botIsFireAnim) {
+      botFiringHoldTimer = Math.max(botFiringHoldTimer, 0.22);
+    } else if (botFiringHoldTimer > 0) {
+      botFiringHoldTimer = Math.max(0, botFiringHoldTimer - safeDt);
+    }
+    const botShootingBrace = !reloading && (firing || botIsFireAnim || botFiringHoldTimer > 0);
+    botAimBrace = THREE.MathUtils.damp(
+      botAimBrace,
+      botShootingBrace ? 1 : 0,
+      botShootingBrace ? 20 : 8,
+      safeDt,
+    );
+
     const dir = stepTacticalLocomotion(anim, {
       rawSpeed,
       rawFwd,
@@ -2013,7 +2353,7 @@ export function createEnemyBot(
       crouch: crouch ? 1 : 0,
       grounded,
       velY,
-      lowReady: reloading ? 0.14 : lowReady,
+      lowReady: reloading ? 0.14 : botShootingBrace ? 0 : lowReady,
       recoilDecay: variant === 'heavy' ? 11 : 15,
       dt: safeDt,
     });
@@ -2022,12 +2362,6 @@ export function createEnemyBot(
     group.position.set(x, y, z);
     group.rotation.y = yaw;
 
-    // Advance weapon animation clip first so hands, mag & camera-bone eye-lock are on the current frame
-    if (loadedWeapon) {
-      loadedWeapon.update(dt);
-    }
-
-    const rawClipName = loadedWeapon ? loadedWeapon.getActiveAction() : null;
     _targetHeadAnimRot.set(0, 0, 0);
     const headDamp = 14;
     _smoothHeadAnimRot.x = THREE.MathUtils.damp(_smoothHeadAnimRot.x, _targetHeadAnimRot.x, headDamp, safeDt);
@@ -2059,7 +2393,27 @@ export function createEnemyBot(
       skipArmIk: true,
       weaponLiftY: 1.85,
       weaponOffsetZ: -1.1,
+      aimLockBlend: botAimBrace,
     });
+
+    if (humanoid.eyes) {
+      if (lookTargetWorld) {
+        group.updateMatrixWorld(true);
+      }
+      humanoid.eyes.update({
+        dt: safeDt,
+        targetWorldPos: lookTargetWorld,
+        turnRate: anim.smoothTurnRate,
+        headPitch: anim.smoothPitch,
+        alertness,
+        aiming: alertness > 0.6 && !reloading && !blinded,
+        firing,
+        reloading,
+        hurt,
+        blinded,
+        elapsedSec,
+      });
+    }
 
     // Softly tether far FPS-animated hands closer to the bot shoulders during active weapon animations
     if (loadedWeapon && (rawClipName !== null || loadedWeapon.hasActiveTether())) {
@@ -2079,6 +2433,7 @@ export function createEnemyBot(
 
   const triggerRecoil = () => {
     anim.recoilAmt = 1;
+    botFiringHoldTimer = Math.max(botFiringHoldTimer, 0.28);
   };
 
   const playAction = (clipName: string, opts?: any) => {
@@ -2184,6 +2539,8 @@ export interface DuelOpponentRig {
     crouch: boolean;
     walkSpeed: number;
     dt: number;
+    lookTargetWorld?: THREE.Vector3 | null;
+    aiming?: boolean;
   }) => void;
   triggerRecoil: () => void;
   dispose: () => void;
@@ -2269,6 +2626,8 @@ export function createDuelOpponentRig(
     crouch,
     walkSpeed,
     dt,
+    lookTargetWorld = null,
+    aiming = false,
   }) => {
     const safeDt = Math.max(dt, 1e-4);
     anim.breathTime += dt;
@@ -2325,6 +2684,20 @@ export function createDuelOpponentRig(
       weaponSocket,
       weaponPreset: preset,
     });
+
+    if (humanoid.eyes) {
+      if (lookTargetWorld) group.updateMatrixWorld(true);
+      humanoid.eyes.update({
+        dt: safeDt,
+        targetWorldPos: lookTargetWorld,
+        turnRate: anim.smoothTurnRate,
+        headPitch: anim.smoothPitch,
+        aiming,
+        firing: anim.recoilAmt > 0.3,
+        alertness: aiming ? 0.9 : 0.65,
+        elapsedSec: anim.breathTime,
+      });
+    }
 
     if (loadedWeapon) {
       loadedWeapon.update(dt);
@@ -2785,7 +3158,122 @@ export interface ArenaBuild {
   dispose: () => void;
 }
 
-export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
+export function createFragGrenadeMesh(): {
+  group: THREE.Group;
+  ledMat: THREE.MeshStandardMaterial;
+  dispose: () => void;
+} {
+  const group = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+
+  const bodyGeo = new THREE.BoxGeometry(0.24, 0.3, 0.24);
+  const bandGeo = new THREE.BoxGeometry(0.26, 0.06, 0.26);
+  const capGeo = new THREE.BoxGeometry(0.14, 0.09, 0.14);
+  const spoonGeo = new THREE.BoxGeometry(0.05, 0.24, 0.07);
+  const ringGeo = new THREE.BoxGeometry(0.09, 0.09, 0.03);
+  geos.push(bodyGeo, bandGeo, capGeo, spoonGeo, ringGeo);
+
+  const oliveMat = new THREE.MeshStandardMaterial({ color: '#4c5f42', roughness: 0.72, metalness: 0.18 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: '#d4a63f', roughness: 0.35, metalness: 0.75 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: '#78808a', roughness: 0.42, metalness: 0.75 });
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: '#ff3b30',
+    emissive: '#ff3b30',
+    emissiveIntensity: 1.6,
+    roughness: 0.25,
+  });
+  mats.push(oliveMat, goldMat, steelMat, ledMat);
+
+  const body = new THREE.Mesh(bodyGeo, oliveMat);
+  const band = new THREE.Mesh(bandGeo, goldMat);
+  band.position.y = 0.07;
+  const cap = new THREE.Mesh(capGeo, steelMat);
+  cap.position.y = 0.18;
+  const spoon = new THREE.Mesh(spoonGeo, steelMat);
+  spoon.position.set(0.13, 0.04, 0);
+  const ring = new THREE.Mesh(ringGeo, goldMat);
+  ring.position.set(-0.11, 0.17, 0);
+  const led = new THREE.Mesh(ringGeo, ledMat);
+  led.scale.set(0.6, 0.6, 1.4);
+  led.position.set(0, 0.23, 0.05);
+
+  group.add(body, band, cap, spoon, ring, led);
+  group.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.castShadow = true;
+  });
+
+  return {
+    group,
+    ledMat,
+    dispose: () => {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}
+
+export function createFlashbangMesh(): {
+  group: THREE.Group;
+  ledMat: THREE.MeshStandardMaterial;
+  dispose: () => void;
+} {
+  const group = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+
+  const bodyGeo = new THREE.BoxGeometry(0.2, 0.36, 0.2);
+  const stripeGeo = new THREE.BoxGeometry(0.215, 0.09, 0.215);
+  const whiteGeo = new THREE.BoxGeometry(0.215, 0.05, 0.215);
+  const capGeo = new THREE.BoxGeometry(0.13, 0.09, 0.13);
+  const spoonGeo = new THREE.BoxGeometry(0.045, 0.26, 0.065);
+  geos.push(bodyGeo, stripeGeo, whiteGeo, capGeo, spoonGeo);
+
+  const canisterMat = new THREE.MeshStandardMaterial({ color: '#9ca4ae', roughness: 0.4, metalness: 0.72 });
+  const blueBandMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.38, metalness: 0.25 });
+  const whiteBandMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4, metalness: 0.1 });
+  const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#4b525c', roughness: 0.45, metalness: 0.75 });
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: '#7dd3fc',
+    emissive: '#38bdf8',
+    emissiveIntensity: 1.8,
+    roughness: 0.2,
+  });
+  mats.push(canisterMat, blueBandMat, whiteBandMat, darkSteelMat, ledMat);
+
+  const body = new THREE.Mesh(bodyGeo, canisterMat);
+  const blueBand = new THREE.Mesh(stripeGeo, blueBandMat);
+  blueBand.position.y = 0.05;
+  const whiteBand = new THREE.Mesh(whiteGeo, whiteBandMat);
+  whiteBand.position.y = -0.07;
+  const cap = new THREE.Mesh(capGeo, darkSteelMat);
+  cap.position.y = 0.21;
+  const spoon = new THREE.Mesh(spoonGeo, darkSteelMat);
+  spoon.position.set(0.11, 0.04, 0);
+  const led = new THREE.Mesh(whiteGeo, ledMat);
+  led.scale.set(0.42, 0.9, 0.42);
+  led.position.y = 0.26;
+
+  group.add(body, blueBand, whiteBand, cap, spoon, led);
+  group.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.castShadow = true;
+  });
+
+  return {
+    group,
+    ledMat,
+    dispose: () => {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}
+
+export function createBlockForceArena(
+  maxAnisotropy = 4,
+  mapId: ArenaMapId = 'emerald_island',
+): ArenaBuild {
+  setActiveArenaMap(mapId);
   const group = new THREE.Group();
   const colliders: ArenaCollider[] = [];
   const geos: THREE.BufferGeometry[] = [];
@@ -3052,6 +3540,190 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     if (topY <= gY) return;
     placeVoxelRegion(px, gY, pz, px + 1, topY, pz + 1, mat, 'wood', true, true);
   };
+
+  // ────────── CARGO DEPOT MAP BRANCH ──────────
+  if (mapId === 'cargo_depot') {
+    const steelMat = loadMat('bunker_steel', 0.42, 0.72);
+    const hazardMat = loadMat('hazard_stripe', 0.65, 0.24);
+    const grateMat = loadMat('steel_grate', 0.48, 0.68);
+    const ammoSideMat = loadMat('ammo_crate', 0.78, 0.14);
+    const ammoMats: THREE.Material[] = [
+      ammoSideMat,
+      ammoSideMat,
+      crateTopMat,
+      crateTopMat,
+      ammoSideMat,
+      ammoSideMat,
+    ];
+    const blastDoorMat = loadMat('blast_door', 0.48, 0.68);
+    const lampTex = createPixelBlockTexture('bunker_lamp', maxAnisotropy);
+    texs.push(lampTex);
+    const bunkerLampMat = new THREE.MeshStandardMaterial({
+      map: lampTex,
+      emissive: new THREE.Color('#ffd08a'),
+      emissiveIntensity: 1.45,
+      roughness: 0.4,
+      metalness: 0.2,
+    });
+    mats.push(bunkerLampMat);
+    const emeraldSteelMat = loadMat('emerald_block', 0.42, 0.45);
+    const rustContainerMat = loadMat('oak_planks', 0.76, 0.18);
+
+    // 1. Paved Industrial Yard Terrain
+    for (let iz = -ARENA_HALF; iz <= ARENA_HALF; iz++) {
+      for (let ix = -ARENA_HALF; ix <= ARENA_HALF; ix++) {
+        const topY = getArenaTerrainY(ix, iz, 'cargo_depot');
+        if (topY < 0) continue;
+        const nE = getArenaTerrainY(ix + 1, iz, 'cargo_depot');
+        const nW = getArenaTerrainY(ix - 1, iz, 'cargo_depot');
+        const nS = getArenaTerrainY(ix, iz + 1, 'cargo_depot');
+        const nN = getArenaTerrainY(ix, iz - 1, 'cargo_depot');
+        const minNeighbor = Math.min(nE, nW, nS, nN);
+        const startY = Math.max(-1, Math.min(topY - 1, minNeighbor));
+        const isEdgeTrim = Math.abs(ix) === 46 || Math.abs(iz) === 46;
+        const isCenterDeck = ix >= -7 && ix <= 6 && iz >= -5 && iz <= 4;
+        const isLaneStripe = Math.abs(ix) === 15 || Math.abs(iz) === 16;
+
+        for (let y = startY; y < topY; y++) {
+          const isTop = y === topY - 1;
+          let mat: THREE.Material = andesiteMat;
+          if (topY === 0) {
+            mat = deepslateMat;
+          } else if (isTop) {
+            if (isEdgeTrim) mat = hazardMat;
+            else if (isCenterDeck) mat = Math.abs(ix) === 6 || Math.abs(iz) === 4 ? hazardMat : grateMat;
+            else if (isLaneStripe) mat = deepslateMat;
+            else mat = hash2(ix, iz, 313) > 0.68 ? rawStoneMat : andesiteMat;
+          } else {
+            mat = cobbleMat;
+          }
+          terrainGrid.setVoxel(ix, y, iz, mat, {
+            opaque: true,
+            castShadow: true,
+            receiveShadow: true,
+          });
+        }
+      }
+    }
+
+    // 2. Reinforced Perimeter Yard Walls (height 5)
+    placeVoxelRegion(-47, 1, -47, 48, 5, -46, stoneMat, 'stone');
+    placeVoxelRegion(-47, 1, 46, 48, 5, 47, stoneMat, 'stone');
+    placeVoxelRegion(-47, 1, -46, -46, 5, 46, stoneMat, 'stone');
+    placeVoxelRegion(46, 1, -46, 47, 5, 46, stoneMat, 'stone');
+
+    // Helper for Shipping Containers (hollow walk-through or sealed tactical container)
+    const placeContainer = (
+      x0: number,
+      z0: number,
+      x1: number,
+      z1: number,
+      mat: THREE.Material | THREE.Material[],
+      hollowAxis?: 'x' | 'z',
+    ) => {
+      const py = 1;
+      if (!hollowAxis) {
+        placeVoxelRegion(x0, py, z0, x1, py + 3, z1, mat, 'stone', true, true);
+        return;
+      }
+      // Walk-through shipping container with solid roof + side walls + open ends
+      placeVoxelRegion(x0, py + 3, z0, x1, py + 4, z1, mat, 'stone', true, true);
+      if (hollowAxis === 'z') {
+        placeVoxelRegion(x0, py, z0, x0 + 1, py + 3, z1, mat, 'stone', true, true);
+        placeVoxelRegion(x1 - 1, py, z0, x1, py + 3, z1, mat, 'stone', true, true);
+      } else {
+        placeVoxelRegion(x0, py, z0, x1, py + 3, z0 + 1, mat, 'stone', true, true);
+        placeVoxelRegion(x0, py, z1 - 1, x1, py + 3, z1, mat, 'stone', true, true);
+      }
+    };
+
+    // 3. West & East Cargo Container Lanes (rich flank corridors & cover)
+    placeContainer(-29, 10, -24, 21, steelMat, 'z');
+    placeContainer(-29, -22, -24, -10, emeraldSteelMat);
+    placeContainer(-20, -6, -15, 5, rustContainerMat, 'z');
+    placeContainer(-38, -5, -33, 6, steelMat);
+
+    placeContainer(24, -21, 29, -10, steelMat, 'z');
+    placeContainer(24, 10, 29, 22, emeraldSteelMat);
+    placeContainer(15, -5, 20, 6, rustContainerMat, 'z');
+    placeContainer(33, -6, 38, 5, steelMat);
+
+    // 4. North & South Tactical Security Bunkers (clear of spawn zones)
+    const buildBunker = (x0: number, z0: number, x1: number, z1: number, doorDir: 'north' | 'south') => {
+      const py = 1;
+      const midX = Math.floor((x0 + x1) * 0.5);
+      // Roof with warm industrial light
+      placeVoxelRegion(x0, py + 4, z0, x1, py + 5, z1, deepslateMat, 'stone', true, true);
+      placeVoxelRegion(midX, py + 3, Math.floor((z0 + z1) * 0.5), midX + 1, py + 4, Math.floor((z0 + z1) * 0.5) + 1, bunkerLampMat, 'stone', false, false);
+      // Side walls with window slits
+      buildWallWithOpenings('z', x0, z0, z1, py, 4, hazardMat, steelMat, 'stone', [
+        { from: z0 + 2, to: z1 - 2, minY: 1, maxY: 3 },
+      ]);
+      buildWallWithOpenings('z', x1 - 1, z0, z1, py, 4, hazardMat, steelMat, 'stone', [
+        { from: z0 + 2, to: z1 - 2, minY: 1, maxY: 3 },
+      ]);
+      // Front/Back walls with doorways
+      const frontZ = doorDir === 'south' ? z1 - 1 : z0;
+      const backZ = doorDir === 'south' ? z0 : z1 - 1;
+      buildWallWithOpenings('x', frontZ, x0 + 1, x1 - 1, py, 4, hazardMat, blastDoorMat, 'stone', [
+        { from: midX - 1, to: midX + 2, minY: 0, maxY: 3 },
+      ]);
+      buildWallWithOpenings('x', backZ, x0 + 1, x1 - 1, py, 4, hazardMat, steelMat, 'stone', [
+        { from: midX - 2, to: midX + 2, minY: 1, maxY: 3 },
+      ]);
+    };
+
+    buildBunker(-14, -38, -4, -31, 'south');
+    buildBunker(4, 31, 14, 38, 'north');
+
+    // 5. Central Loading Deck Pillars, Catwalk Cover & Crate Stacks
+    placeVoxelRegion(-7, 2, -5, -5, 4, -3, hazardMat, 'stone');
+    placeVoxelRegion(4, 2, 2, 6, 4, 4, hazardMat, 'stone');
+    placeVoxelRegion(-2, 2, -1, 1, 3, 1, ammoMats, 'wood');
+
+    // Mid-lane tactical crate & ammo stacks
+    const placeYardCrate = (cx: number, cz: number, w = 2, h = 2, ammo = false) => {
+      const gy = Math.max(1, getArenaTerrainY(cx, cz, 'cargo_depot'));
+      placeVoxelRegion(cx, gy, cz, cx + w, gy + h, cz + w, ammo ? ammoMats : crateMats, 'wood');
+    };
+    placeYardCrate(-9, 13, 2, 2, true);
+    placeYardCrate(8, -14, 2, 2, true);
+    placeYardCrate(10, 12, 2, 2, false);
+    placeYardCrate(-11, -13, 2, 2, false);
+    placeYardCrate(-19, 19, 2, 2, true);
+    placeYardCrate(18, -20, 2, 2, true);
+    placeYardCrate(-34, -22, 2, 2, false);
+    placeYardCrate(32, 20, 2, 2, false);
+    placeYardCrate(3, -10, 2, 1, true);
+    placeYardCrate(-5, 9, 2, 1, false);
+
+    // Industrial Floodlight Posts
+    const placeLampPost = (lx: number, lz: number) => {
+      placeVoxelRegion(lx, 1, lz, lx + 1, 6, lz + 1, steelMat, 'stone');
+      placeVoxelRegion(lx, 6, lz, lx + 1, 7, lz + 1, bunkerLampMat, 'stone', false, false);
+      const pt = new THREE.PointLight('#ffe0a8', 2.2, 16, 1.8);
+      pt.position.set(lx + 0.5, 6.2, lz + 0.5);
+      group.add(pt);
+    };
+    placeLampPost(-12, -1);
+    placeLampPost(12, 1);
+    placeLampPost(-22, 25);
+    placeLampPost(22, -25);
+
+    terrainGrid.build(group, geos, mats);
+    voxelGrid.build(group, geos, mats);
+    boxBatch.build(group, geos);
+
+    return {
+      group,
+      colliders,
+      dispose: () => {
+        geos.forEach((g) => g.dispose());
+        mats.forEach((m) => m.dispose());
+        texs.forEach((t) => t.dispose());
+      },
+    };
+  }
 
   // ────────── 1. SCULPTED 112×112 HOLLOW MINECRAFT ISLAND TERRAIN ──────────
   for (let iz = -ARENA_HALF; iz <= ARENA_HALF; iz++) {

@@ -1143,10 +1143,10 @@ function buildCubeGeometry(cube, bonePivot, texW, texH, actualTexW = 256, actual
 	const rotateUvs = (t0, t1, t2, t3, rotationDeg) => {
 		const steps = (Math.round(rotationDeg / 90) % 4 + 4) % 4;
 		if (steps === 1) return [
-			t3,
-			t0,
 			t1,
-			t2
+			t2,
+			t3,
+			t0
 		];
 		if (steps === 2) return [
 			t2,
@@ -1155,10 +1155,10 @@ function buildCubeGeometry(cube, bonePivot, texW, texH, actualTexW = 256, actual
 			t1
 		];
 		if (steps === 3) return [
-			t1,
-			t2,
 			t3,
-			t0
+			t0,
+			t1,
+			t2
 		];
 		return [
 			t0,
@@ -2032,7 +2032,25 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 					pivot[2]
 				];
 				const cubeMat = isSightDot ? sightMaterial : material;
-				for (const cube of bDef.cubes) {
+				for (const rawCube of bDef.cubes) {
+					const cube = weaponId === "m870" && bDef.name === "12_gauge2" ? {
+						...rawCube,
+						uv: (rawCube.size?.[2] ?? 0) > 1 ? {
+							north: { uv: [5, 266], uv_size: [2, 2] },
+							south: { uv: [5, 270], uv_size: [2, 2] },
+							east: { uv: [9, 258], uv_size: [2, 5], uv_rotation: 90 },
+							west: { uv: [1, 266], uv_size: [2, 5], uv_rotation: 270 },
+							up: { uv: [5, 258], uv_size: [2, 5] },
+							down: { uv: [1, 258], uv_size: [2, 5] }
+						} : {
+							north: { uv: [5, 270], uv_size: [2, 2] },
+							south: { uv: [5, 270], uv_size: [2, 2] },
+							east: { uv: [5, 270], uv_size: [2, 2] },
+							west: { uv: [5, 270], uv_size: [2, 2] },
+							up: { uv: [5, 270], uv_size: [2, 2] },
+							down: { uv: [5, 270], uv_size: [2, 2] }
+						}
+					} : rawCube;
 					const cubeGeo = buildCubeGeometry(cube, pivot, texW, texH, actualTexW, actualTexH, bonePlacedFaces, spaceOffset);
 					geometries.add(cubeGeo);
 					const mesh = new Mesh(cubeGeo, cubeMat);
@@ -2149,21 +2167,25 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 						if (fz > 0) noz += cut;
 					}
 				}
-				// 2. Outward-only cross-section widening: inner palm & top receiver faces stay 100% flush with zero clipping!
+				// 2. Cross-section widening: widen the left hand symmetrically so magazines stay dead-center in the grip
+				// with zero sideways offset/clipping; keep the right hand outward-only so receiver faces stay flush.
 				if (Math.abs(wScale - 1) > 1e-4) {
 					if (!(ax >= ay && ax >= az)) {
 						const grow = nsx * (wScale - 1);
-						if (axisGrowSign(1, 0, 0) < 0) nox -= grow;
+						if (!isRight) nox -= grow * 0.5;
+						else if (axisGrowSign(1, 0, 0) < 0) nox -= grow;
 						nsx += grow;
 					}
 					if (!(ay >= ax && ay >= az)) {
 						const grow = nsy * (wScale - 1);
-						if (axisGrowSign(0, 1, 0) < 0) noy -= grow;
+						if (!isRight) noy -= grow * 0.5;
+						else if (axisGrowSign(0, 1, 0) < 0) noy -= grow;
 						nsy += grow;
 					}
 					if (!(az >= ax && az >= ay)) {
 						const grow = nsz * (wScale - 1);
-						if (axisGrowSign(0, 0, 1) < 0) noz -= grow;
+						if (!isRight) noz -= grow * 0.5;
+						else if (axisGrowSign(0, 0, 1) < 0) noz -= grow;
 						nsz += grow;
 					}
 				}
@@ -2296,17 +2318,20 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 					if (Math.abs(wScale - 1) > 1e-4) {
 						if (!(ax >= ay && ax >= az)) {
 							const grow = nsx * (wScale - 1);
-							if (synGrowSign(1, 0, 0) < 0) nox -= grow;
+							if (!isRight) nox -= grow * 0.5;
+							else if (synGrowSign(1, 0, 0) < 0) nox -= grow;
 							nsx += grow;
 						}
 						if (!(ay >= ax && ay >= az)) {
 							const grow = nsy * (wScale - 1);
-							if (synGrowSign(0, 1, 0) < 0) noy -= grow;
+							if (!isRight) noy -= grow * 0.5;
+							else if (synGrowSign(0, 1, 0) < 0) noy -= grow;
 							nsy += grow;
 						}
 						if (!(az >= ax && az >= ay)) {
 							const grow = nsz * (wScale - 1);
-							if (synGrowSign(0, 0, 1) < 0) noz -= grow;
+							if (!isRight) noz -= grow * 0.5;
+							else if (synGrowSign(0, 0, 1) < 0) noz -= grow;
 							nsz += grow;
 						}
 					}
@@ -2596,6 +2621,36 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 	const leftPalmAnchor = extractPalmAnchor(resolvedLeftHandBoneName ?? (weaponId === "m870" ? "m870larm" : "lefthand_pos"));
 	const rightBridgeAnchor = extractArmBridgeAnchor(resolvedRightHandBoneName ?? (weaponId === "m870" ? "m870rarm" : "righthand_pos"));
 	const leftBridgeAnchor = extractArmBridgeAnchor(resolvedLeftHandBoneName ?? (weaponId === "m870" ? "m870larm" : "lefthand_pos"));
+	const leftHandBoneName = resolvedLeftHandBoneName ?? (weaponId === "m870" ? "m870larm" : "lefthand_pos");
+	const leftHandDef = leftHandBoneName ? solvedHandDefs[leftHandBoneName] ?? null : null;
+	const leftTopAnchorLocal = leftHandDef ? (() => {
+		const { cube, pivot, basis } = leftHandDef;
+		const [ox, oy, oz] = cube.origin;
+		const [sx, sy, sz] = cube.size;
+		const cx = -(ox + sx * .5 - pivot[0]);
+		const cy = oy + sy * .5 - pivot[1];
+		const cz = oz + sz * .5 - pivot[2];
+		const fullHalfArm = dotAbs(basis.axisFist, [sx * .5, sy * .5, sz * .5]);
+		const topOffset = Math.max(0, fullHalfArm - 1.5);
+		return new Vector3(
+			cx - basis.axisFist[0] * topOffset,
+			cy - basis.axisFist[1] * topOffset,
+			cz - basis.axisFist[2] * topOffset
+		);
+	})() : null;
+	const _lobbyLocalBasisMat = new Matrix4();
+	const _lobbyTargetBasisMat = new Matrix4();
+	const _lobbyRotMat = new Matrix4();
+	const _lobbyLocalFist = new Vector3();
+	const _lobbyLocalThumb = new Vector3();
+	const _lobbyLocalStrip = new Vector3();
+	if (leftHandDef) {
+		const b = leftHandDef.basis;
+		_lobbyLocalFist.set(b.axisFist[0], b.axisFist[1], b.axisFist[2]).normalize();
+		_lobbyLocalThumb.set(b.axisThumb[0], b.axisThumb[1], b.axisThumb[2]).normalize();
+		_lobbyLocalStrip.set(b.axisStrip0[0], b.axisStrip0[1], b.axisStrip0[2]).normalize();
+		_lobbyLocalBasisMat.makeBasis(_lobbyLocalFist, _lobbyLocalThumb, _lobbyLocalStrip).transpose();
+	}
 	const adsClip = clips.get(`animation.${animPrefix}.ads`) ?? null;
 	let activeClip = null;
 	let activeTime = 0;
@@ -2642,6 +2697,9 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 	};
 	let smoothM870InspectPush = 0;
 	let additionalMagForceHidden = false;
+	let lastActionName = null;
+	const isM870ReloadStage = (name) => name === "animation.m870.fp.reload_start" || name === "animation.m870.fp.reload" || name === "animation.m870.fp.reload_finish" || name === "animation.m870.fp.reload_empty_finish";
+	const isM870IntermediateReload = (name) => name === "animation.m870.fp.reload_start" || name === "animation.m870.fp.reload";
 	const wrapAngleDeg = (d) => ((d + 180) % 360 + 360) % 360 - 180;
 	const curPoseMap = /* @__PURE__ */ new Map();
 	const prevPoseMap = /* @__PURE__ */ new Map();
@@ -2801,7 +2859,7 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 			if (node.name === "additional_magazine") node.group.visible = showAdditionalMag && !isScaleZero;
 			else if (node.name === "bullet_in_mag" || node.name === "bullet") node.group.visible = !isScaleZero;
 			else if (node.name === "12_gauge") node.group.visible = !isScaleZero && !(weaponId === "m870" && activeClip?.name === "animation.m870.shoot.nsight");
-			else if (node.name === "12_gauge2") node.group.visible = !isScaleZero;
+			else if (node.name === "12_gauge2") node.group.visible = !isScaleZero && (weaponId !== "m870" || activeClip?.name === "animation.m870.fp.reload" || activeClip?.name === "animation.m870.fp.reload_empty_finish");
 			else if (node.name === "bullet_in_barrel") node.group.visible = activeClip?.name !== `animation.${animPrefix}.emptyinspect` && !isScaleZero;
 		});
 		if (weaponId === "m870" && showHands && activeClip?.name === "animation.m870.fp.inspect" && m870InspectC2Node && m870InspectLarmNode && m870InspectLarmParentNode) {
@@ -2849,6 +2907,16 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 		}
 	};
 	applyPose();
+	root.updateMatrixWorld(true);
+	const _inspectRootInv = new Matrix4();
+	const _restPalmR_root = new Vector3();
+	const _restPalmL_root = new Vector3();
+	const hasRestPalmAnchors = Boolean(rightPalmAnchor && leftPalmAnchor);
+	if (rightPalmAnchor && leftPalmAnchor) {
+		_inspectRootInv.copy(root.matrixWorld).invert();
+		_restPalmR_root.copy(rightPalmAnchor.local).applyMatrix4(rightPalmAnchor.bone.matrixWorld).applyMatrix4(_inspectRootInv);
+		_restPalmL_root.copy(leftPalmAnchor.local).applyMatrix4(leftPalmAnchor.bone.matrixWorld).applyMatrix4(_inspectRootInv);
+	}
 	const emitCuesUpTo = (clip, timeSec) => {
 		while (nextCueIdx < clip.soundEffects.length && clip.soundEffects[nextCueIdx].time <= timeSec + 1e-4) {
 			const cue = clip.soundEffects[nextCueIdx];
@@ -2860,8 +2928,11 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 		const clip = clips.get(clipName);
 		if (!clip) return;
 		if (activeClip && !activeLoop && activeTime < activeClip.duration) onActionInterrupted?.(activeClip.name);
-		capturePoseSnapshot(0.07);
+		const prevName = activeClip?.name ?? lastActionName;
+		const crossfadeDur = isM870ReloadStage(prevName) && isM870ReloadStage(clipName) ? 0.12 : 0.07;
+		capturePoseSnapshot(crossfadeDur);
 		activeClip = clip;
+		lastActionName = clipName;
 		activeTime = 0;
 		activeSpeed = opts.speed ?? 1;
 		activeLoop = opts.loop ?? clip.loop === true;
@@ -2876,6 +2947,7 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 			onActionInterrupted?.(activeClip.name);
 		}
 		activeClip = null;
+		lastActionName = null;
 		activeTime = 0;
 		nextCueIdx = 0;
 		applyPose();
@@ -2892,8 +2964,12 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 					activeTime %= activeClip.duration;
 					nextCueIdx = 0;
 					emitCuesUpTo(activeClip, activeTime);
+				} else if (!onActionFinished && isM870IntermediateReload(activeClip.name)) {
+					// Hold last frame on mirror/bot rigs so they never flash to idle or re-enable shoulder tether between shells
+					activeTime = activeClip.duration;
 				} else {
 					const finishedName = activeClip.name;
+					lastActionName = finishedName;
 					capturePoseSnapshot(0.16);
 					activeClip = null;
 					activeTime = 0;
@@ -3090,6 +3166,16 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 		leftOut.copy(leftPalmAnchor.local).applyMatrix4(leftPalmAnchor.bone.matrixWorld);
 		return true;
 	};
+	const getInspectHandMotion = (rightInRootOut, leftInRootOut, rightDeltaOut, leftDeltaOut) => {
+		if (!hasRestPalmAnchors || !rightPalmAnchor || !leftPalmAnchor) return false;
+		root.updateMatrixWorld(true);
+		_inspectRootInv.copy(root.matrixWorld).invert();
+		rightInRootOut.copy(rightPalmAnchor.local).applyMatrix4(rightPalmAnchor.bone.matrixWorld).applyMatrix4(_inspectRootInv);
+		leftInRootOut.copy(leftPalmAnchor.local).applyMatrix4(leftPalmAnchor.bone.matrixWorld).applyMatrix4(_inspectRootInv);
+		rightDeltaOut.subVectors(rightInRootOut, _restPalmR_root);
+		leftDeltaOut.subVectors(leftInRootOut, _restPalmL_root);
+		return true;
+	};
 	const getHandBridgeWorldPositions = (rightOut, leftOut) => {
 		if (!rightBridgeAnchor || !leftBridgeAnchor) return false;
 		rightOut.copy(rightBridgeAnchor.local).applyMatrix4(rightBridgeAnchor.bone.matrixWorld);
@@ -3135,10 +3221,192 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 			anchor.bone.updateMatrixWorld(true);
 		}
 	};
-	const applyHandShoulderTether = (rightShoulderWorld, leftShoulderWorld, dt, softStartWorld, maxExtraWorld) => {
+	const applyHandShoulderTether = (rightShoulderWorld, leftShoulderWorld, dt, softStartWorld, maxExtraWorld, skipLeft = false) => {
 		const alpha = 1 - Math.exp(-16 * Math.max(0.001, Math.min(dt, 0.05)));
-		pullSingleHand(rightBridgeAnchor, rightShoulderWorld, _smoothPullR, softStartWorld, maxExtraWorld, alpha, true);
-		pullSingleHand(leftBridgeAnchor, leftShoulderWorld, _smoothPullL, softStartWorld, maxExtraWorld, alpha, false);
+		// Never pull hands independently during reload or inspect clips so magazines/shells stay 100% locked
+		// inside the authored hand grip with zero offset or clipping on both players and bots.
+		const actName = activeClip?.name ?? "";
+		const lockMagAndGrip = actName.includes("reload") || actName.includes("inspect");
+		if (!lockMagAndGrip) {
+			pullSingleHand(rightBridgeAnchor, rightShoulderWorld, _smoothPullR, softStartWorld, maxExtraWorld, alpha, true);
+		} else {
+			_smoothPullR.lerp(_tetherTarget.set(0, 0, 0), alpha);
+		}
+		if (!skipLeft && !lockMagAndGrip) {
+			pullSingleHand(leftBridgeAnchor, leftShoulderWorld, _smoothPullL, softStartWorld, maxExtraWorld, alpha, false);
+		} else {
+			_smoothPullL.lerp(_tetherTarget.set(0, 0, 0), alpha);
+		}
+	};
+	const _lbFist = new Vector3();
+	const _lbThumb = new Vector3();
+	const _lbStrip = new Vector3();
+	const _lbCurPos = new Vector3();
+	const _lbCurQuat = new Quaternion();
+	const _lbDesiredQuat = new Quaternion();
+	const _lbAnchorOff = new Vector3();
+	const _lbCurAnchorOff = new Vector3();
+	const _lbBlendAnchorOff = new Vector3();
+	const _lbCurTopPos = new Vector3();
+	const _lbBlendTopPos = new Vector3();
+	const _lbSmoothTopPos = new Vector3();
+	const _lbSmoothQuat = new Quaternion();
+	const _lbParentQuat = new Quaternion();
+	const _lbParentInv = new Matrix4();
+	const _lbRollQuat = new Quaternion();
+	const _lbRollAxis = new Vector3(0, -1, 0);
+	const _lbWorldScale = new Vector3();
+	const _lbArcOffset = new Vector3();
+	let _lbHasSmooth = false;
+	const blendLeftHandToLobbyPose = (shoulderWorld, handWorld, bodyWorldQuat, weight, arcOut = 0, dt = 1 / 60) => {
+		if (weight <= 0.001 || !leftPalmAnchor || !leftTopAnchorLocal || !leftHandDef || !leftPalmAnchor.bone.parent) {
+			_lbHasSmooth = false;
+			return;
+		}
+		const bone = leftPalmAnchor.bone;
+		const parent = bone.parent;
+		const w = Math.max(0, Math.min(1, weight));
+
+		// Build target orthonormal frame in world space: fist down from shoulder to lobby hand, thumb forward with lobby roll
+		_lbFist.subVectors(handWorld, shoulderWorld);
+		if (_lbFist.lengthSq() < 1e-8) return;
+		_lbFist.normalize();
+		_lbRollQuat.setFromAxisAngle(_lbRollAxis, -0.18);
+		_lbThumb.set(0, 0, -1).applyQuaternion(_lbRollQuat).applyQuaternion(bodyWorldQuat);
+		_lbStrip.crossVectors(_lbFist, _lbThumb);
+		if (_lbStrip.lengthSq() < 1e-8) _lbStrip.set(1, 0, 0).applyQuaternion(bodyWorldQuat);
+		_lbStrip.normalize();
+		_lbThumb.crossVectors(_lbStrip, _lbFist).normalize();
+
+		_lobbyTargetBasisMat.makeBasis(_lbFist, _lbThumb, _lbStrip);
+		_lobbyRotMat.multiplyMatrices(_lobbyTargetBasisMat, _lobbyLocalBasisMat);
+		_lbDesiredQuat.setFromRotationMatrix(_lobbyRotMat);
+
+		// Immediately transfer parent's non-uniform scale (e.g. [1, 1.5, 1]) onto bone's own local axes
+		// (and scale bone.position to keep the exact same world pivot) so the arm has ZERO shear,
+		// ZERO mid-swing swelling, and exact right-hand dimensions across the entire blend.
+		const psx = parent.scale.x;
+		const psy = parent.scale.y;
+		const psz = parent.scale.z;
+		if (
+			psx > 1e-4 &&
+			psy > 1e-4 &&
+			psz > 1e-4 &&
+			(Math.abs(psx - 1) > 1e-4 || Math.abs(psy - 1) > 1e-4 || Math.abs(psz - 1) > 1e-4)
+		) {
+			parent.scale.set(1, 1, 1);
+			bone.position.set(bone.position.x * psx, bone.position.y * psy, bone.position.z * psz);
+			bone.scale.set(bone.scale.x * psx, bone.scale.y * psy, bone.scale.z * psz);
+			parent.updateMatrixWorld(true);
+		}
+
+		bone.getWorldScale(_lbWorldScale);
+		bone.getWorldPosition(_lbCurPos);
+		bone.getWorldQuaternion(_lbCurQuat);
+
+		// Shoulder-pivot interpolation: blend the top (shoulder) anchor cleanly toward shoulderWorld
+		// and slerp orientation independently so the arm swings smoothly around the shoulder with zero drift.
+		_lbAnchorOff.copy(leftTopAnchorLocal).multiply(_lbWorldScale);
+		_lbCurAnchorOff.copy(_lbAnchorOff).applyQuaternion(_lbCurQuat);
+		_lbCurTopPos.copy(_lbCurPos).add(_lbCurAnchorOff);
+
+		_lbBlendTopPos.lerpVectors(_lbCurTopPos, shoulderWorld, w);
+		if (arcOut > 1e-5 && w > 0.001 && w < 0.999) {
+			const s = Math.sin(w * Math.PI);
+			const arcW = s * s; // C1/C2 smooth bell: zero velocity & zero snap at both ends
+			_lbArcOffset.set(-0.75 * arcOut * arcW, 0, -0.95 * arcOut * arcW).applyQuaternion(bodyWorldQuat);
+			_lbBlendTopPos.add(_lbArcOffset);
+		}
+		_lbCurQuat.slerp(_lbDesiredQuat, w);
+
+		// Smoothly absorb harsh keyframe jumps inside the raw clip during mid-swing without changing original keyframes
+		const clampedDt = Math.max(0.001, Math.min(dt, 0.05));
+		if (!_lbHasSmooth) {
+			_lbSmoothTopPos.copy(_lbBlendTopPos);
+			_lbSmoothQuat.copy(_lbCurQuat);
+			_lbHasSmooth = true;
+		} else {
+			const midSwing = Math.max(0, Math.min(1, 4 * w * (1 - w)));
+			const dampRate = 10 + 28 * (1 - midSwing);
+			const alpha = 1 - Math.exp(-dampRate * clampedDt);
+			_lbSmoothTopPos.lerp(_lbBlendTopPos, alpha);
+			_lbSmoothQuat.slerp(_lbCurQuat, alpha);
+		}
+
+		_lbBlendAnchorOff.copy(_lbAnchorOff).applyQuaternion(_lbSmoothQuat);
+		_lbCurPos.subVectors(_lbSmoothTopPos, _lbBlendAnchorOff);
+
+		_lbParentInv.copy(parent.matrixWorld).invert();
+		bone.position.copy(_lbCurPos).applyMatrix4(_lbParentInv);
+		parent.getWorldQuaternion(_lbParentQuat);
+		bone.quaternion.copy(_lbParentQuat).invert().multiply(_lbSmoothQuat);
+		bone.updateMatrixWorld(true);
+	};
+	const _clrBodyPt = new Vector3();
+	const _clrBodyPush = new Vector3();
+	const _clrWorldOrigin = new Vector3();
+	const _clrWorldPush = new Vector3();
+	const _clrMidLocal = new Vector3();
+	let _smoothBodyPushX = 0;
+	let _smoothBodyPushZ = 0;
+	const pushLeftArmOutOfBodyBox = (bodyMatrixWorld, bodyMatrixWorldInv, halfWidthPx = 1.75, dt = 1 / 60, pushWeight = 1) => {
+		if (!leftPalmAnchor || !leftTopAnchorLocal || !leftPalmAnchor.bone.parent) return;
+		const bone = leftPalmAnchor.bone;
+		const parent = bone.parent;
+		const xMin = -4.0 - halfWidthPx;
+		const xMax = 4.0 + halfWidthPx;
+		const yMin = -12.5;
+		const yMax = 0.8;
+		const zMin = -2.0 - halfWidthPx;
+		const zMax = 2.0 + halfWidthPx;
+
+		_clrMidLocal.copy(leftTopAnchorLocal).add(leftPalmAnchor.local).multiplyScalar(0.5);
+		let targetPushX = 0;
+		let targetPushZ = 0;
+		if (pushWeight > 0.001) {
+			for (let i = 0; i < 3; i++) {
+				const sample = i === 0 ? leftTopAnchorLocal : i === 1 ? _clrMidLocal : leftPalmAnchor.local;
+				_clrBodyPt.copy(sample).applyMatrix4(bone.matrixWorld).applyMatrix4(bodyMatrixWorldInv);
+				if (
+					_clrBodyPt.x > xMin &&
+					_clrBodyPt.x < xMax &&
+					_clrBodyPt.y > yMin &&
+					_clrBodyPt.y < yMax &&
+					_clrBodyPt.z > zMin &&
+					_clrBodyPt.z < zMax
+				) {
+					const escLeft = _clrBodyPt.x - xMin;
+					const escFront = _clrBodyPt.z - zMin;
+					const yW = smoothstep01(yMin, yMin + 1.5, _clrBodyPt.y) * (1 - smoothstep01(yMax - 1.2, yMax, _clrBodyPt.y));
+					// Continuous branch-free blend between pushing forward off the chest (-Z) and sideways (-X)
+					const frontPref = smoothstep01(-1.0, 1.0, escLeft * 1.15 - escFront);
+					const cx = escLeft * (1 - frontPref) * yW * pushWeight;
+					const cz = escFront * frontPref * yW * pushWeight;
+					if (cx > targetPushX) targetPushX = cx;
+					if (cz > targetPushZ) targetPushZ = cz;
+				}
+			}
+		}
+		const alpha = 1 - Math.exp(-16 * Math.max(0.001, Math.min(dt, 0.05)));
+		_smoothBodyPushX = targetPushX > _smoothBodyPushX
+			? _smoothBodyPushX + (targetPushX - _smoothBodyPushX) * Math.min(1, alpha * 1.6)
+			: _smoothBodyPushX + (targetPushX - _smoothBodyPushX) * alpha;
+		_smoothBodyPushZ = targetPushZ > _smoothBodyPushZ
+			? _smoothBodyPushZ + (targetPushZ - _smoothBodyPushZ) * Math.min(1, alpha * 1.6)
+			: _smoothBodyPushZ + (targetPushZ - _smoothBodyPushZ) * alpha;
+		if (_smoothBodyPushX <= 1e-3 && _smoothBodyPushZ <= 1e-3) {
+			_smoothBodyPushX = 0;
+			_smoothBodyPushZ = 0;
+			return;
+		}
+		_clrWorldOrigin.set(0, 0, 0).applyMatrix4(bodyMatrixWorld);
+		_clrBodyPush.set(-_smoothBodyPushX, 0, -_smoothBodyPushZ);
+		_clrWorldPush.copy(_clrBodyPush).applyMatrix4(bodyMatrixWorld).sub(_clrWorldOrigin);
+		_lbParentInv.copy(parent.matrixWorld).invert();
+		_clrWorldOrigin.set(0, 0, 0).applyMatrix4(_lbParentInv);
+		_clrWorldPush.applyMatrix4(_lbParentInv).sub(_clrWorldOrigin);
+		bone.position.add(_clrWorldPush);
+		bone.updateMatrixWorld(true);
 	};
 	const dispose = () => {
 		unsubHandSkin?.();
@@ -3159,6 +3427,8 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 		playAction,
 		stopAction,
 		getActiveAction: () => activeClip?.name ?? null,
+		getActiveActionTime: () => activeTime,
+		getActiveActionDuration: () => activeClip?.duration ?? 0,
 		setAds: (weight) => {
 			adsWeight = Math.max(0, Math.min(1, weight));
 		},
@@ -3173,8 +3443,11 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 		cloneShellObject,
 		cloneMagObject,
 		getHandGripWorldPositions,
+		getInspectHandMotion,
 		getHandBridgeWorldPositions,
 		applyHandShoulderTether,
+		blendLeftHandToLobbyPose,
+		pushLeftArmOutOfBodyBox,
 		hasActiveTether: () => _smoothPullR.lengthSq() > 1e-10 || _smoothPullL.lengthSq() > 1e-10,
 		setHandsVisible: (visible: boolean) => {
 			for (const m of handMeshes) m.visible = visible;

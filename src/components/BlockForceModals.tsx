@@ -5,6 +5,7 @@ import {
   Crosshair,
   Mail,
   MailOpen,
+  MapPin,
   Maximize2,
   Minimize2,
   RotateCcw,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ArenaMapId,
   GameModeId,
   GameSettings,
   GraphicsQuality,
@@ -26,6 +28,7 @@ import type {
   WardrobeConfig,
 } from '../types/blockForce';
 import {
+  ARENA_MAPS,
   PRIMARY_WEAPONS,
   SKINS,
   TACTICAL_KITS,
@@ -104,11 +107,15 @@ function OreModalShell({
 export function ModeSelectModal({
   selectedMode,
   onSelectMode,
+  selectedMap = 'emerald_island',
+  onSelectMap,
   onClose,
   teammateCount = 0,
 }: {
   selectedMode: GameModeId | null;
   onSelectMode: (mode: GameModeId | null) => void;
+  selectedMap?: ArenaMapId;
+  onSelectMap?: (mapId: ArenaMapId) => void;
   onClose: () => void;
   teammateCount?: number;
 }) {
@@ -135,7 +142,7 @@ export function ModeSelectModal({
       detail: duelTooManyPlayers
         ? `Your lobby currently has ${teammateCount + 1} players. 1v1 Duel can only start with at most 2 players in the lobby.`
         : teammateCount === 1
-          ? 'Challenge your lobby friend in a real-time 1v1 Best-of-5 gunfight inside the bastion.'
+          ? 'Challenge your lobby friend in a real-time 1v1 Best-of-5 gunfight inside the arena.'
           : 'Enter live 1v1 matchmaking or invite 1 friend via Team Code to duel head-to-head.',
       color: duelTooManyPlayers ? 'bg-[#5a5c60]' : 'bg-[#b33827]',
       icon: <Swords className="h-6 w-6" />,
@@ -151,7 +158,7 @@ export function ModeSelectModal({
       id: 'skirmish',
       title: 'Skirmish Arena',
       subtitle: '3D Wave Combat',
-      detail: 'Battle waves of voxel raiders inside the stone bastion with your equipped weapons and block barricades.',
+      detail: 'Battle waves of voxel raiders inside the arena with your equipped weapons and tactical kit.',
       color: 'bg-[#3c8527]',
       icon: <Shield className="h-6 w-6" />,
       cta: selectedMode === 'skirmish' ? 'Cancel Selection' : 'Select',
@@ -168,7 +175,68 @@ export function ModeSelectModal({
   ];
 
   return (
-    <OreModalShell title="Select Mode" onClose={onClose} maxWidth="max-w-[820px]">
+    <OreModalShell title="Mode & Map" onClose={onClose} maxWidth="max-w-[820px]">
+      {onSelectMap && (
+        <div className="mb-4">
+          <div className="mb-2 flex items-center gap-1.5 text-xs tracking-wider text-[#cfd4dc] uppercase">
+            <MapPin className="h-3.5 w-3.5 text-[#ffd24d]" />
+            <span className="font-mc-ten">Combat Map</span>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {ARENA_MAPS.map((mapSpec) => {
+              const active = selectedMap === mapSpec.id;
+              return (
+                <button
+                  key={mapSpec.id}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onSelectMap(mapSpec.id);
+                  }}
+                  className={`flex cursor-pointer items-center justify-between gap-3 p-3 text-left transition-colors ${
+                    active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className="ore-frame h-9 w-9 shrink-0"
+                      style={{ backgroundColor: mapSpec.accent }}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-mc-ten truncate text-sm text-white sm:text-base">
+                          {mapSpec.name}
+                        </h3>
+                        <span
+                          className={`font-mc-ten text-[9px] uppercase ${
+                            active ? 'text-[#ddf2d6]' : 'text-[#8fe06a]'
+                          }`}
+                        >
+                          {mapSpec.subtitle}
+                        </span>
+                      </div>
+                      <p
+                        className={`mt-0.5 font-sans text-[11px] leading-snug ${
+                          active ? 'text-white/90' : 'text-[#cfd4dc]'
+                        }`}
+                      >
+                        {mapSpec.detail}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="font-mc-ten shrink-0 text-xs uppercase text-white">
+                    {active ? <Check className="h-5 w-5" /> : null}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="mb-2 text-xs tracking-wider text-[#cfd4dc] uppercase">
+        <span className="font-mc-ten">Game Mode</span>
+      </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {modes.map((m) => {
           const isSelected = selectedMode === m.id;
@@ -667,9 +735,10 @@ export function LoadoutModal({
                       equipped ? 'text-white/90' : 'text-[#cfd4dc]'
                     }`}
                   >
-                    {kit.explosive
-                      ? 'Throws an explosive TNT charge'
-                      : `Block Durability: ${kit.hp} HP`}
+                    {kit.description ??
+                      (kit.explosive
+                        ? 'Throws an explosive TNT charge'
+                        : `Block Durability: ${kit.hp} HP`)}
                   </p>
                 </div>
                 <div className="font-mc-ten shrink-0 text-xs uppercase text-white">
@@ -1099,20 +1168,6 @@ export function SettingsModal({
                 </button>
               ))}
             </div>
-          </div>
-          <div>
-            <div className="mb-1 flex justify-between text-xs">
-              <span className="font-mc-ten text-[#cfd4dc]">Field of View</span>
-              <span className="font-mc-ten text-white tabular-nums">{settings.fov}</span>
-            </div>
-            <input
-              type="range"
-              min={65}
-              max={95}
-              value={settings.fov}
-              onChange={(e) => onChange({ ...settings, fov: Number(e.target.value) })}
-              className="h-3 w-full cursor-pointer accent-[#ffd24d]"
-            />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-mc-ten text-xs text-white sm:text-sm">Fullscreen</span>

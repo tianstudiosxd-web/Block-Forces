@@ -613,6 +613,106 @@ class BlockForceSoundEngine {
     });
   }
 
+  playGrenadeThrow(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Pin click
+    const clickOsc = ctx.createOscillator();
+    const clickGain = ctx.createGain();
+    clickOsc.type = 'triangle';
+    clickOsc.frequency.setValueAtTime(1650, now);
+    clickOsc.frequency.exponentialRampToValueAtTime(620, now + 0.035);
+    clickGain.gain.setValueAtTime(0.08 * this.volume, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    clickOsc.connect(clickGain);
+    clickGain.connect(ctx.destination);
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.05);
+
+    // Swoosh throw
+    const dur = 0.14;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.sin((i / data.length) * Math.PI);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(650, now);
+    filter.frequency.exponentialRampToValueAtTime(1800, now + dur);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.14 * this.volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now + 0.02);
+  }
+
+  playGrenadeBounce(dist = 4): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const atten = Math.max(0.06, Math.min(1, 1 - dist / 28));
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    const base = 920 + Math.random() * 240;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.56, now + 0.055);
+    gain.gain.setValueAtTime(0.075 * atten * this.volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  playFlashbangBang(dist = 4, ringIntensity = 0.7): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const atten = Math.max(0.14, Math.min(1, 1 - dist / 34));
+
+    // Concussive crack burst
+    const dur = 0.34;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 2.1);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 520;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.36 * atten * this.volume, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(hp);
+    hp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+
+    // Subtle tactical tinnitus whistle when player is close/facing flash
+    if (ringIntensity > 0.15) {
+      const ringDur = 0.75 + ringIntensity * 0.85;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(3650, now);
+      gain.gain.setValueAtTime(0.048 * ringIntensity * this.volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + ringDur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + ringDur + 0.05);
+    }
+  }
+
   playMatchFoundExplosion(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

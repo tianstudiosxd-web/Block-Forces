@@ -1,5 +1,12 @@
 export type PrimaryWeaponId = 'ak47' | 'awp' | 'm870';
-export type TacticalKitId = 'oak_planks' | 'cobblestone' | 'obsidian' | 'tnt_charge';
+export type TacticalKitId =
+  | 'oak_planks'
+  | 'cobblestone'
+  | 'obsidian'
+  | 'tnt_charge'
+  | 'frag_grenade'
+  | 'flashbang';
+export type ArenaMapId = 'emerald_island' | 'cargo_depot';
 
 export type ArmorVestId = 'none' | 'ala_spc' | 'emr_6b45' | 'lbt_6094';
 export type ArmorHelmetId = 'none' | 'cap_black' | 'ocf_gpnvg18' | 'maska1_killa';
@@ -98,6 +105,7 @@ export type TouchHudLayout = Record<TouchHudControlId, TouchHudButtonConfig>;
 export type CameraViewMode = 'fps' | 'tpp' | 'front';
 
 export interface GameSettings {
+  settingsVersion?: number;
   masterVolume: number; // 0..1
   sfxEnabled: boolean;
   sensitivity: number; // 0.4..2.0
@@ -107,7 +115,7 @@ export interface GameSettings {
   showFps: boolean;
   showKeybindGuide: boolean;
   cameraMode: CameraViewMode;
-  fov: number; // 65..95
+  selectedMap?: ArenaMapId;
   touchHud: TouchHudLayout;
 }
 
@@ -165,7 +173,17 @@ export interface TacticalKitSpec {
   blockColor: string;
   accent: string;
   explosive?: boolean;
+  kitKind?: 'block' | 'tnt' | 'frag' | 'flash';
+  description?: string;
   role: string;
+}
+
+export interface ArenaMapSpec {
+  id: ArenaMapId;
+  name: string;
+  subtitle: string;
+  detail: string;
+  accent: string;
 }
 
 export interface SkinSpec {

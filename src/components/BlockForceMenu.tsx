@@ -39,7 +39,7 @@ import { renderArmorThumbnail } from '../lib/armorThumbnail';
 import { renderSkinThumbnail } from '../lib/characterThumbnail';
 import { preloadSkinImages } from '../lib/minecraftHumanoid';
 import { renderWeaponThumbnail } from '../lib/weaponThumbnail';
-import { SKINS, xpRequiredForLevel } from '../lib/blockForceStore';
+import { SKINS, getArenaMapSpec, xpRequiredForLevel } from '../lib/blockForceStore';
 import { soundEngine } from '../lib/soundEngine';
 import {
   LoadoutModal,
@@ -423,7 +423,7 @@ export function BlockForceMenu({
           );
         }
         heroRigRef.current.root.rotation.y = heroYawRef.current;
-        heroRigRef.current.update(elapsed, 0, 0);
+        heroRigRef.current.update(elapsed, 0, 0, camera.position);
       }
 
       const w = cachedW;
@@ -431,7 +431,7 @@ export function BlockForceMenu({
       for (let i = 0; i < teammateRigsRef.current.length; i++) {
         const entry = teammateRigsRef.current[i];
         entry.rig.root.rotation.y = entry.baseYaw + Math.sin(elapsed * 0.42 + i * 1.4) * 0.04;
-        entry.rig.update(elapsed + i * 0.85, 0, 0);
+        entry.rig.update(elapsed + i * 0.85, 0, 0, camera.position);
 
         const tagEl = teammateTagRefs.current[entry.idNumber];
         if (tagEl) {
@@ -779,6 +779,11 @@ export function BlockForceMenu({
                     ? 'Target Range'
                     : 'SELECT MODE'}
             </span>
+            {selectedMode && (
+              <span className="font-mc-ten hidden truncate text-[10px] tracking-wide text-[#cfd4dc] uppercase sm:inline">
+                · {getArenaMapSpec(account.settings.selectedMap).name}
+              </span>
+            )}
           </button>
 
           {/* Team info & large white timer on the right (hidden until a mode is selected) */}
@@ -910,9 +915,13 @@ export function BlockForceMenu({
       {activeModal === 'modes' && (
         <ModeSelectModal
           selectedMode={selectedMode}
+          selectedMap={account.settings.selectedMap ?? 'emerald_island'}
           teammateCount={teammates.length}
           onSelectMode={(mode) => {
             setSelectedMode(mode);
+          }}
+          onSelectMap={(mapId) => {
+            onUpdateSettings({ ...account.settings, selectedMap: mapId });
           }}
           onClose={() => setActiveModal(null)}
         />

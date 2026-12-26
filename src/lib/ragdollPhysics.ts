@@ -693,6 +693,7 @@ export function stepRagdollPhysics(
   }
 
   if (ragdoll.settled) {
+    ragdoll.visual.humanoid.eyes?.update({ dt, dead: true });
     return true;
   }
 
@@ -723,6 +724,7 @@ export function stepRagdollPhysics(
 
   // Smoothly relax articulated knees toward a natural limp dead rest angle
   const { humanoid } = ragdoll.visual;
+  humanoid.eyes?.update({ dt, dead: true });
   if (humanoid.rightKnee) {
     humanoid.rightKnee.rotation.x = THREE.MathUtils.damp(humanoid.rightKnee.rotation.x, -0.14, 5.5, dt);
   }

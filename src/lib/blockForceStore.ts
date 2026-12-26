@@ -1,4 +1,6 @@
 import type {
+  ArenaMapId,
+  ArenaMapSpec,
   GameResult,
   GameSettings,
   HeadgearId,
@@ -144,9 +146,56 @@ export const TACTICAL_KITS: TacticalKitSpec[] = [
     blockColor: '#d43c2c',
     accent: '#f5efe6',
     explosive: true,
+    kitKind: 'tnt',
+    description: 'Throws a primed explosive TNT block',
     role: 'Blast Damage',
   },
+  {
+    id: 'frag_grenade',
+    name: 'Frag Grenade',
+    charges: 3,
+    hp: 1,
+    blockColor: '#4c5f42',
+    accent: '#d4a63f',
+    explosive: true,
+    kitKind: 'frag',
+    description: 'Throws a bouncing HE grenade with lethal shrapnel blast',
+    role: 'HE Fragmentation',
+  },
+  {
+    id: 'flashbang',
+    name: 'Flashbang',
+    charges: 3,
+    hp: 1,
+    blockColor: '#9ea6b0',
+    accent: '#38bdf8',
+    explosive: true,
+    kitKind: 'flash',
+    description: 'Blinds and stuns nearby bots with a concussive flash',
+    role: 'Tactical Stun',
+  },
 ];
+
+export const ARENA_MAPS: ArenaMapSpec[] = [
+  {
+    id: 'emerald_island',
+    name: 'Bastion Island',
+    subtitle: 'Timber Village & Cliffs',
+    detail: 'Rolling green hills, wooden cabins, mossy stone towers, and coastal sightlines.',
+    accent: '#63c241',
+  },
+  {
+    id: 'cargo_depot',
+    name: 'Cargo Depot',
+    subtitle: 'Tactical Container Yard',
+    detail: 'Steel shipping containers, security bunkers, central catwalk bridge, and crisp flank lanes.',
+    accent: '#f59e0b',
+  },
+];
+
+export function getArenaMapSpec(id?: ArenaMapId | null): ArenaMapSpec {
+  return ARENA_MAPS.find((m) => m.id === id) || ARENA_MAPS[0];
+}
 
 export const SKINS: SkinSpec[] = [
   {
@@ -283,6 +332,7 @@ export function randomGuestName(): string {
 
 export function createDefaultSettings(): GameSettings {
   return {
+    settingsVersion: 2,
     masterVolume: 0.7,
     sfxEnabled: true,
     sensitivity: 1.0,
@@ -292,7 +342,7 @@ export function createDefaultSettings(): GameSettings {
     showFps: false,
     showKeybindGuide: true,
     cameraMode: 'fps',
-    fov: 74,
+    selectedMap: 'emerald_island',
     touchHud: cloneDefaultTouchHudLayout(),
   };
 }
@@ -436,15 +486,23 @@ export function loadAccount(): PlayerAccount | null {
             : createDefaultWardrobe().weaponFinish,
       },
       mails: Array.isArray(parsed.mails) ? parsed.mails : [],
-      settings: {
-        ...createDefaultSettings(),
-        ...(parsed.settings ?? {}),
-        cameraMode:
-          parsed.settings?.cameraMode === 'tpp' || parsed.settings?.cameraMode === 'front'
-            ? parsed.settings.cameraMode
-            : 'fps',
-        touchHud: sanitizeTouchHudLayout(parsed.settings?.touchHud),
-      },
+      settings: (() => {
+        const { fov: _legacyFov, ...restSettings } = (parsed.settings ?? {}) as Partial<GameSettings> & {
+          fov?: unknown;
+        };
+        void _legacyFov;
+        return {
+          ...createDefaultSettings(),
+          ...restSettings,
+          settingsVersion: 2,
+          cameraMode:
+            (parsed.settings?.settingsVersion ?? 1) >= 2 &&
+            (parsed.settings?.cameraMode === 'tpp' || parsed.settings?.cameraMode === 'front')
+              ? parsed.settings.cameraMode
+              : 'fps',
+          touchHud: sanitizeTouchHudLayout(parsed.settings?.touchHud),
+        };
+      })(),
     };
   } catch {
     return null;
