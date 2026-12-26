@@ -23,6 +23,15 @@ import {
 import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
 import { createArenaNatureLayer } from './arenaFoliage';
 import { HollowBoxBatchBuilder, HollowVoxelGridBuilder } from './voxelMeshBuilder';
+import {
+  ARENA_HALF,
+  HOUSE_PADS,
+  PLAYABLE_BOUND,
+  SPAWN_ZONES,
+  getArenaTerrainY,
+  isOnVillageTrail,
+} from './arenaTerrain';
+import { ECLIPSE_CONSTANTS, createLanternHaloTexture } from './eclipseShaderUtils';
 
 export function detectSoftwareWebGL(): boolean {
   try {
@@ -49,8 +58,8 @@ export function createStudioRenderer(
     alpha: false,
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.04;
+  renderer.toneMapping = THREE.AgXToneMapping ?? THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
   const isCoarseTouch =
     typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
   const maxDpr =
@@ -157,7 +166,11 @@ export type BlockTexKind =
   | 'birch_log'
   | 'birch_log_top'
   | 'birch_leaves'
-  | 'spruce_leaves';
+  | 'spruce_leaves'
+  | 'sand'
+  | 'dirt'
+  | 'grass_top'
+  | 'glowstone';
 
 const REAL_BLOCK_TEX_KEY: Partial<Record<BlockTexKind, string>> = {
   stone_bricks: 'stone_bricks',
@@ -178,6 +191,10 @@ const REAL_BLOCK_TEX_KEY: Partial<Record<BlockTexKind, string>> = {
   emerald_block: 'emerald_block',
   deepslate_tiles: 'deepslate_tiles',
   grass_trim: 'grass_side',
+  grass_top: 'grass_top',
+  dirt: 'dirt',
+  sand: 'sand',
+  glowstone: 'glowstone',
   oak_leaves: 'oak_leaves',
   hay_block_side: 'hay_block_side',
   hay_block_top: 'hay_block_top',
@@ -432,11 +449,23 @@ export function createPixelBlockTexture(
         if (h > 0.18) {
           put(x, y, h > 0.72 ? '#4d7c47' : h > 0.42 ? '#3d6838' : '#2e512b');
         }
+      } else if (kind === 'sand') {
+        const g = hash2(x, y, 223);
+        put(x, y, g > 0.78 ? '#e3d8ab' : g < 0.2 ? '#c9bc8d' : h > 0.5 ? '#dbcf9e' : '#d2c595');
+      } else if (kind === 'dirt') {
+        const p = hash2(x, y, 239);
+        put(x, y, p > 0.8 ? '#9c734e' : p < 0.2 ? '#61432a' : h > 0.5 ? '#855d3c' : '#734f32');
+      } else if (kind === 'grass_top') {
+        const t = hash2(Math.floor(x / 2), Math.floor(y / 2), 251);
+        put(x, y, t > 0.75 || h > 0.85 ? '#86b54f' : t < 0.22 ? '#679438' : h > 0.5 ? '#79a845' : '#6f9c3e');
+      } else if (kind === 'glowstone') {
+        const c = hash2(Math.floor(x / 2), Math.floor(y / 2), 271);
+        put(x, y, c > 0.78 ? '#fff0a8' : c > 0.45 ? '#f5c75d' : c > 0.2 ? '#cf8c32' : '#9c6020');
       } else {
         // grass_trim
-        if (y < 4) put(x, y, h > 0.5 ? '#4da332' : '#3d8726');
-        else if (y === 4 && h > 0.35) put(x, y, '#45942d');
-        else put(x, y, h > 0.5 ? '#7c5737' : '#6b4a2e');
+        if (y < 4) put(x, y, h > 0.5 ? '#79a845' : '#669137');
+        else if (y === 4 && h > 0.35) put(x, y, '#6f9c3e');
+        else put(x, y, h > 0.5 ? '#855d3c' : '#6f4c30');
       }
     }
   }
@@ -570,11 +599,13 @@ export function createOperatorCharacter(
   });
   root.add(humanoid.root);
 
-  // Mount selected primary weapon diagonally slung across the player's back (proportional to held weapon size relative to torso)
+  // Mount selected primary weapon diagonally slung across the player's back (true-to-life scale matching held weapon)
   const isAwp = weaponId === 'awp';
   const isM870 = weaponId === 'm870';
-  const WEAPON_SCALE_MULTIPLIER = isAwp ? 7.8 : isM870 ? 8.4 : 9.2;
-  const baseMountZ = isAwp ? 3.43 : isM870 ? 3.36 : 3.30;
+  const oldPreviewScale = isAwp ? 7.8 : isM870 ? 8.4 : 9.2;
+  const WEAPON_SCALE_MULTIPLIER = isAwp ? 11.4 : isM870 ? 12.6 : 12.2;
+  const previewScaleRatio = WEAPON_SCALE_MULTIPLIER / oldPreviewScale;
+  const baseMountZ = isAwp ? 3.55 : isM870 ? 3.48 : 3.42;
   const weaponMount = new THREE.Group();
   weaponMount.rotation.order = 'ZYX';
   const baseMountPos = isAwp
@@ -616,9 +647,9 @@ export function createOperatorCharacter(
       }
       // Center Bedrock rig bounding box onto the back-sling pivot so it rests flush on the torso back
       rig.root.position.set(
-        isAwp ? -1.88 : isM870 ? -1.59 : -1.99,
-        isAwp ? -10.99 : isM870 ? -12.36 : -11.74,
-        isAwp ? 10.10 : isM870 ? 5.43 : 7.40,
+        (isAwp ? -1.88 : isM870 ? -1.59 : -1.99) * previewScaleRatio,
+        (isAwp ? -10.99 : isM870 ? -12.36 : -11.74) * previewScaleRatio,
+        (isAwp ? 10.10 : isM870 ? 5.43 : 7.40) * previewScaleRatio,
       );
       loadedWeapon = rig;
       weaponMount.add(rig.root);
@@ -762,14 +793,789 @@ export function createOperatorCharacter(
   };
 }
 
+// Pre-allocated scratch math helpers (zero GC inside animation loop)
+const _ikBasisX = new THREE.Vector3();
+const _ikBasisY = new THREE.Vector3();
+const _ikBasisZ = new THREE.Vector3();
+const _ikRightHint = new THREE.Vector3();
+const _ikMat = new THREE.Matrix4();
+const _ikTargetR = new THREE.Vector3();
+const _ikTargetL = new THREE.Vector3();
+const _ikShoulderR = new THREE.Vector3();
+const _ikShoulderL = new THREE.Vector3();
+const _ikQuatR = new THREE.Quaternion();
+const _ikQuatL = new THREE.Quaternion();
+
+interface WeaponHoldPreset {
+  scaleMultiplier: number;
+  rootOffset: [number, number, number];
+  /** Pistol grip target in weaponSocket local space */
+  gripR: [number, number, number];
+  /** Foregrip / handguard / pump target in weaponSocket local space */
+  gripL: [number, number, number];
+  /** Distance pistol grip sits ahead of right-shoulder buttstock pivot */
+  pocketDepth: number;
+  /** Subtle cant/roll when shouldered */
+  hipOffsetY: number;
+  /** Cross-chest yaw during low-ready sprint */
+  sprintYaw: number;
+}
+
+const WEAPON_HOLD_PRESETS: Record<PrimaryWeaponId, WeaponHoldPreset> = {
+  ak47: {
+    scaleMultiplier: 12.2,
+    rootOffset: [-2.291, -16.641, 4.788],
+    gripR: [0.0, -0.35, 0.25],
+    gripL: [-0.074, 0.096, -6.891],
+    pocketDepth: 5.2,
+    hipOffsetY: -0.5,
+    sprintYaw: 0.42,
+  },
+  awp: {
+    scaleMultiplier: 11.4,
+    rootOffset: [-2.175, -16.05, 6.45],
+    gripR: [0.0, -0.3, 0.3],
+    gripL: [-0.075, 0.12, -7.575],
+    pocketDepth: 5.1,
+    hipOffsetY: -0.45,
+    sprintYaw: 0.36,
+  },
+  m870: {
+    scaleMultiplier: 12.6,
+    rootOffset: [-2.392, -18.341, 8.001],
+    gripR: [0.0, -0.35, 0.25],
+    gripL: [-0.08, -0.079, -7.087],
+    pocketDepth: 5.4,
+    hipOffsetY: -0.52,
+    sprintYaw: 0.40,
+  },
+};
+
+interface TacticalAnimState {
+  smoothFwd: number;
+  smoothStrafe: number;
+  smoothSpeed: number;
+  smoothPitch: number;
+  smoothCrouch: number;
+  smoothSprint: number;
+  smoothGrounded: number;
+  smoothLowReady: number;
+  smoothAccelFwd: number;
+  smoothAccelStrafe: number;
+  smoothTurnRate: number;
+  prevX: number;
+  prevZ: number;
+  prevYaw: number;
+  prevElapsedSec: number;
+  hasPrev: boolean;
+  walkPhase: number;
+  breathTime: number;
+  recoilAmt: number;
+}
+
+function createTacticalAnimState(): TacticalAnimState {
+  return {
+    smoothFwd: 0,
+    smoothStrafe: 0,
+    smoothSpeed: 0,
+    smoothPitch: 0,
+    smoothCrouch: 0,
+    smoothSprint: 0,
+    smoothGrounded: 1,
+    smoothLowReady: 0,
+    smoothAccelFwd: 0,
+    smoothAccelStrafe: 0,
+    smoothTurnRate: 0,
+    prevX: 0,
+    prevZ: 0,
+    prevYaw: 0,
+    prevElapsedSec: -1,
+    hasPrev: false,
+    walkPhase: 0,
+    breathTime: 0,
+    recoilAmt: 0,
+  };
+}
+
+function wrapAngleDelta(delta: number): number {
+  let d = delta;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/**
+ * Speed-locked temporal locomotion integrator: smoothly damps velocities/posture,
+ * synchronizes gait phase to physical step arc length (zero foot-skating),
+ * adds pivot-turn shuffle when spinning in place, and glides to a planted stance on stop.
+ */
+function stepTacticalLocomotion(
+  anim: TacticalAnimState,
+  params: {
+    rawSpeed: number;
+    rawFwd: number;
+    rawStrafe: number;
+    turnRate: number;
+    aimPitch: number;
+    crouch: number;
+    grounded: boolean;
+    lowReady: number;
+    recoilDecay?: number;
+    dt: number;
+  },
+) {
+  const dt = Math.max(params.dt, 1e-4);
+  const prevSmoothFwd = anim.smoothFwd;
+  const prevSmoothStrafe = anim.smoothStrafe;
+
+  const speedDamp = params.rawSpeed > anim.smoothSpeed ? 12 : 9.5;
+  anim.smoothSpeed = THREE.MathUtils.damp(anim.smoothSpeed, params.rawSpeed, speedDamp, dt);
+  anim.smoothFwd = THREE.MathUtils.damp(anim.smoothFwd, params.rawFwd, 11, dt);
+  anim.smoothStrafe = THREE.MathUtils.damp(anim.smoothStrafe, params.rawStrafe, 11, dt);
+  anim.smoothAccelFwd = THREE.MathUtils.damp(
+    anim.smoothAccelFwd,
+    THREE.MathUtils.clamp((anim.smoothFwd - prevSmoothFwd) / dt, -14, 14),
+    8,
+    dt,
+  );
+  anim.smoothAccelStrafe = THREE.MathUtils.damp(
+    anim.smoothAccelStrafe,
+    THREE.MathUtils.clamp((anim.smoothStrafe - prevSmoothStrafe) / dt, -14, 14),
+    8,
+    dt,
+  );
+  anim.smoothTurnRate = THREE.MathUtils.damp(anim.smoothTurnRate, params.turnRate, 10, dt);
+  anim.smoothCrouch = THREE.MathUtils.damp(anim.smoothCrouch, params.crouch, 13, dt);
+  anim.smoothGrounded = THREE.MathUtils.damp(anim.smoothGrounded, params.grounded ? 1 : 0, 14, dt);
+  anim.smoothLowReady = THREE.MathUtils.damp(anim.smoothLowReady, params.lowReady, 10, dt);
+  anim.smoothPitch = THREE.MathUtils.damp(anim.smoothPitch, params.aimPitch, 15, dt);
+  anim.recoilAmt = THREE.MathUtils.damp(anim.recoilAmt, 0, params.recoilDecay ?? 14, dt);
+
+  const speedDenom = Math.max(anim.smoothSpeed, 0.75);
+  const fwdNorm = THREE.MathUtils.clamp(anim.smoothFwd / speedDenom, -1, 1);
+  const strafeNorm = THREE.MathUtils.clamp(anim.smoothStrafe / speedDenom, -1, 1);
+
+  const targetSprint = THREE.MathUtils.smoothstep(anim.smoothSpeed, 3.4, 5.9) * Math.max(0, fwdNorm);
+  anim.smoothSprint = THREE.MathUtils.damp(anim.smoothSprint, targetSprint, 9, dt);
+
+  // Advance gait phase locked to physical step arc length (~1.08m walk .. ~1.48m sprint per half-cycle)
+  const stepLen = THREE.MathUtils.lerp(1.08, 1.48, anim.smoothSprint) * (1 - anim.smoothCrouch * 0.22);
+  const absTurn = Math.abs(anim.smoothTurnRate);
+  if (anim.smoothSpeed > 0.14) {
+    anim.walkPhase += (dt * anim.smoothSpeed * Math.PI) / Math.max(0.55, stepLen);
+  } else if (absTurn > 0.55) {
+    // Subtle pivot shuffle when turning rapidly in place
+    anim.walkPhase += dt * Math.min(absTurn, 4.0) * 2.2;
+  } else {
+    // Smoothly settle phase to nearest resting double-support plant (never freeze mid-air!)
+    const nearestPlant = Math.round(anim.walkPhase / Math.PI) * Math.PI;
+    anim.walkPhase = THREE.MathUtils.damp(anim.walkPhase, nearestPlant, 8.5, dt);
+  }
+
+  return { fwdNorm, strafeNorm };
+}
+
+/**
+ * Orients a Minecraft arm bone so its down-axis (-Y) points exactly from `shoulderPos`
+ * toward `gripTarget` in `body` local space, with natural outward shoulder/elbow roll.
+ */
+function aimHumanoidArmToTarget(
+  arm: THREE.Group,
+  shoulderPos: THREE.Vector3,
+  gripTarget: THREE.Vector3,
+  outQuat: THREE.Quaternion,
+  rollHintX: number,
+  rollHintY: number,
+  rollHintZ: number,
+) {
+  arm.position.copy(shoulderPos);
+  // Arm's local +Y points back from fist toward shoulder
+  _ikBasisY.subVectors(shoulderPos, gripTarget);
+  const reachDist = _ikBasisY.length();
+  if (reachDist < 1e-4) return;
+  _ikBasisY.multiplyScalar(1 / reachDist);
+
+  _ikRightHint.set(rollHintX, rollHintY, rollHintZ).normalize();
+  // Guard against collinearity with vertical arm
+  if (Math.abs(_ikRightHint.dot(_ikBasisY)) > 0.96) {
+    _ikRightHint.set(rollHintX, 0, rollHintZ >= 0 ? 1 : -1).normalize();
+  }
+  _ikBasisZ.crossVectors(_ikRightHint, _ikBasisY).normalize();
+  _ikBasisX.crossVectors(_ikBasisY, _ikBasisZ).normalize();
+
+  _ikMat.makeBasis(_ikBasisX, _ikBasisY, _ikBasisZ);
+  outQuat.setFromRotationMatrix(_ikMat);
+  arm.quaternion.copy(outQuat);
+  // Normalize arm length cleanly so the fist (-10.5 along arm) sits flush on grip & foregrip/pump
+  arm.scale.set(1, THREE.MathUtils.clamp(reachDist / 10.5, 0.86, 1.24), 1);
+}
+
+interface TacticalPoseParams {
+  humanoid: MinecraftHumanoidRig;
+  phase: number;
+  walkSpeed: number;
+  groundedBlend?: number;
+  sprintBlendOverride?: number;
+  crouchBlend?: number;
+  fwdNorm?: number;
+  strafeNorm?: number;
+  accelFwd?: number;
+  accelStrafe?: number;
+  turnRate?: number;
+  breathTime: number;
+  aimPitch?: number;
+  recoilAmt?: number;
+  lowReady?: number;
+  weaponPivot?: THREE.Group;
+  weaponSocket?: THREE.Group;
+  weaponPreset?: WeaponHoldPreset;
+  bladeYaw?: number;
+  torsoPitchLean?: number;
+}
+
+/**
+ * Evaluates biomechanical hip flexion and 3-lobe knee flexion at cycle angle `p`
+ * (p=0: heel strike, p=0.6 rad: loading-response cushion, p=PI: toe push-off,
+ * p=1.26*PI: high swing-through tuck, then brisk terminal shin extension).
+ */
+function evaluateBiomechanicalLegCycle(
+  p: number,
+  strideAmp: number,
+  sprintFactor: number,
+  crouchAmount: number,
+  moveActivity: number,
+): [number, number] {
+  const hip =
+    strideAmp * (Math.cos(p) * 0.90 + Math.cos(2 * p - 0.45) * 0.10 + 0.07 * sprintFactor);
+
+  const swingBell = Math.pow(0.5 + 0.5 * Math.cos(p - 3.95), 2.4);
+  const loadCushion = Math.pow(0.5 + 0.5 * Math.cos(p - 0.62), 5.0);
+  const pushOff = Math.pow(0.5 + 0.5 * Math.cos(p - 2.65), 4.0);
+
+  const flexSwing = (0.98 + sprintFactor * 0.52) * swingBell * moveActivity;
+  const flexLoad = (0.24 + sprintFactor * 0.15) * loadCushion * moveActivity;
+  const flexPush = (0.34 + sprintFactor * 0.18) * pushOff * moveActivity;
+
+  const knee = -(0.06 + flexSwing + flexLoad + flexPush + crouchAmount * 0.92);
+  return [hip, THREE.MathUtils.clamp(knee, -1.58, -0.03)];
+}
+
+/**
+ * Unified biomechanical locomotion, asymmetric Fourier leg/knee gait,
+ * smooth-max pelvic weight transfer, multi-directional strafing,
+ * phase-lagged upper-body & weapon inertia, and analytical two-hand weapon-grip IK.
+ */
+function applyTacticalHumanoidPose({
+  humanoid,
+  phase,
+  walkSpeed,
+  groundedBlend = 1,
+  sprintBlendOverride,
+  crouchBlend = 0,
+  fwdNorm = 1,
+  strafeNorm = 0,
+  accelFwd = 0,
+  accelStrafe = 0,
+  turnRate = 0,
+  breathTime,
+  aimPitch = 0,
+  recoilAmt = 0,
+  lowReady = 0,
+  weaponPivot,
+  weaponSocket,
+  weaponPreset,
+  bladeYaw = -0.36,
+  torsoPitchLean = 0,
+}: TacticalPoseParams) {
+  const pivotShuffle = THREE.MathUtils.smoothstep(Math.abs(turnRate), 0.65, 2.8) * 0.42;
+  const speedBlend = THREE.MathUtils.smoothstep(walkSpeed, 0.08, 1.55);
+  const moveBlend = Math.min(1, Math.max(speedBlend, pivotShuffle * (1 - speedBlend * 0.7)));
+  const sprintBlend =
+    sprintBlendOverride ??
+    THREE.MathUtils.smoothstep(walkSpeed, 3.4, 5.9) * Math.max(0, fwdNorm);
+  const airBlend = 1 - THREE.MathUtils.clamp(groundedBlend, 0, 1);
+  const groundMove = moveBlend * (1 - airBlend * 0.75);
+  const breath = Math.sin(breathTime * 2.15);
+  const breathSlow = Math.sin(breathTime * 1.07 + 0.8);
+
+  // Reverse stride direction naturally when backpedaling
+  const backSign = fwdNorm < -0.18 ? -1 : 1;
+  const backScale = fwdNorm < -0.18 ? 0.80 : 1.0;
+  const effPhase = phase * backSign;
+
+  // Directional weights: clean transition between forward/back stride, lateral crossover strafe, and pivot shuffle
+  const absFwd = Math.abs(fwdNorm);
+  const absStrafe = Math.abs(strafeNorm);
+  const dirMag = absFwd + absStrafe + 0.001;
+  const fwdWeight = THREE.MathUtils.clamp((absFwd + 0.12) / dirMag, 0.18, 1.0);
+  const sideWeight = THREE.MathUtils.clamp(absStrafe / dirMag, 0, 1) * groundMove;
+
+  // Compute left/right ground gait (p = 0 -> Left heel strike, p + PI -> Right heel strike)
+  const baseStrideAmp =
+    (THREE.MathUtils.lerp(0.0, 0.56, speedBlend) * backScale + sprintBlend * 0.34) *
+    (0.32 + 0.68 * fwdWeight) +
+    pivotShuffle * 0.22 * (1 - speedBlend);
+  const gaitActivity = Math.max(speedBlend * (0.45 + 0.55 * fwdWeight), sideWeight * 0.68, pivotShuffle * 0.55);
+
+  const [gaitThighL, gaitKneeL] = evaluateBiomechanicalLegCycle(
+    effPhase,
+    baseStrideAmp,
+    sprintBlend,
+    crouchBlend,
+    gaitActivity,
+  );
+  const [gaitThighR, gaitKneeR] = evaluateBiomechanicalLegCycle(
+    effPhase + Math.PI,
+    baseStrideAmp,
+    sprintBlend,
+    crouchBlend,
+    gaitActivity,
+  );
+
+  // Athletic grounded combat stagger & subtle crouch tuck
+  const idleWeight = 1 - groundMove;
+  const idleThighL = 0.12 * idleWeight + crouchBlend * 0.58 * idleWeight;
+  const idleThighR = -0.10 * idleWeight + crouchBlend * 0.58 * idleWeight;
+  const idleKneeL = -(0.10 * idleWeight + crouchBlend * 0.96 * idleWeight);
+  const idleKneeR = -(0.14 * idleWeight + crouchBlend * 0.96 * idleWeight);
+
+  const groundThighL = THREE.MathUtils.lerp(idleThighL, gaitThighL, groundMove);
+  const groundThighR = THREE.MathUtils.lerp(idleThighR, gaitThighR, groundMove);
+  const groundKneeL = THREE.MathUtils.lerp(idleKneeL, gaitKneeL, groundMove);
+  const groundKneeR = THREE.MathUtils.lerp(idleKneeR, gaitKneeR, groundMove);
+
+  // Dynamic airborne leap / fall pose blended cleanly via airBlend
+  const airThighL = 0.58 + crouchBlend * 0.22;
+  const airKneeL = -0.96;
+  const airThighR = -0.24 + crouchBlend * 0.18;
+  const airKneeR = -0.36;
+
+  const thighL = THREE.MathUtils.lerp(groundThighL, airThighL, airBlend);
+  const thighR = THREE.MathUtils.lerp(groundThighR, airThighR, airBlend);
+  const kneeL = THREE.MathUtils.lerp(groundKneeL, airKneeL, airBlend);
+  const kneeR = THREE.MathUtils.lerp(groundKneeR, airKneeR, airBlend);
+
+  // C∞ smooth-max foot-to-ground hip height: stance foot stays planted 100% flush with zero V-cusp snap!
+  const dropL = 6 * Math.cos(thighL) + 6 * Math.cos(thighL + kneeL);
+  const dropR = 6 * Math.cos(thighR) + 6 * Math.cos(thighR + kneeR);
+  const groundDrop = THREE.MathUtils.clamp(
+    0.5 * (dropL + dropR + Math.hypot(dropL - dropR, 0.72)),
+    8.0,
+    12.0,
+  );
+  const stanceDrop = THREE.MathUtils.lerp(groundDrop, 12.0 - crouchBlend * 1.4, airBlend);
+
+  // Tactical strafe scissoring, hip turnout into travel, and athletic idle stance width
+  const sinP = Math.sin(effPhase);
+  const cosP = Math.cos(effPhase);
+  const strafeStep = cosP * (0.24 * sideWeight);
+  const idleSpread = idleWeight * 0.055;
+  const strafeTurnYaw = -strafeNorm * 0.24 * groundMove;
+
+  humanoid.leftLeg.rotation.order = 'YXZ';
+  humanoid.rightLeg.rotation.order = 'YXZ';
+  humanoid.leftLeg.position.y = stanceDrop;
+  humanoid.rightLeg.position.y = stanceDrop;
+  humanoid.leftLeg.rotation.set(
+    thighL,
+    -0.07 * idleWeight + strafeTurnYaw,
+    strafeNorm * 0.11 * groundMove - strafeStep - idleSpread,
+  );
+  humanoid.rightLeg.rotation.set(
+    thighR,
+    0.07 * idleWeight + strafeTurnYaw,
+    strafeNorm * 0.11 * groundMove + strafeStep + idleSpread,
+  );
+
+  if (humanoid.leftKnee && humanoid.rightKnee) {
+    humanoid.leftKnee.rotation.set(kneeL, 0, 0);
+    humanoid.rightKnee.rotation.set(kneeR, 0, 0);
+  }
+
+  // --- Biomechanical Pelvis & Spine Kinematics ---
+  // Notice exact phase alignment:
+  // - At effPhase = PI/2 (sinP = +1): Left leg (-X) is directly under center -> pelvis shifts LEFT (-X),
+  //   unsupported right hip (+X) dips slightly (-Z roll).
+  // - At effPhase = 0 (cosP = +1): Left leg (-X) reaches forward -> torso counter-twists RIGHT (+Y).
+  const hasWeapon = !!(weaponPivot && weaponSocket && weaponPreset);
+  const effBladeYaw =
+    hasWeapon || Math.abs(bladeYaw) > 1e-4
+      ? THREE.MathUtils.lerp(bladeYaw, bladeYaw * 0.36, sprintBlend * (1 - airBlend * 0.5))
+      : 0;
+
+  const weightAmp = 0.42 * groundMove + 0.32 * sprintBlend;
+  const twistAmp = 0.115 * groundMove + 0.095 * sprintBlend;
+  const rollAmp = 0.048 * groundMove + 0.036 * sprintBlend;
+
+  const pelvisSwayX = -sinP * weightAmp + strafeNorm * 0.16 * groundMove;
+  const counterTwist = cosP * twistAmp;
+  const pelvisRoll = -sinP * rollAmp;
+  // Double-frequency cushion dip at heel strike (cos(2*effPhase) < 0 at 0/PI) + lift at mid-stance
+  const strideBounceY = -Math.cos(effPhase * 2 - 0.35) * (0.20 * groundMove + 0.32 * sprintBlend);
+
+  const forwardLean =
+    crouchBlend * 0.32 +
+    groundMove * fwdNorm * 0.085 +
+    sprintBlend * 0.22 +
+    THREE.MathUtils.clamp(accelFwd * 0.025, -0.10, 0.14) -
+    recoilAmt * 0.08 +
+    torsoPitchLean;
+  const sideLean =
+    -strafeNorm * 0.11 * groundMove -
+    THREE.MathUtils.clamp(accelStrafe * 0.022, -0.09, 0.09) +
+    THREE.MathUtils.clamp(turnRate * 0.042, -0.12, 0.12);
+
+  humanoid.waist.rotation.order = 'YXZ';
+  humanoid.waist.position.set(
+    pelvisSwayX,
+    stanceDrop + strideBounceY + breath * 0.065,
+    -crouchBlend * 0.48 + Math.sin(effPhase * 2) * (0.08 * groundMove + 0.12 * sprintBlend),
+  );
+  humanoid.waist.rotation.set(
+    -forwardLean - breathSlow * 0.015,
+    effBladeYaw + counterTwist - strafeNorm * 0.13 * groundMove + THREE.MathUtils.clamp(turnRate * 0.035, -0.12, 0.12),
+    pelvisRoll + sideLean,
+  );
+
+  // --- Head Stabilization with subtle inertial counter-follow ---
+  const clampedPitch = THREE.MathUtils.clamp(aimPitch, -0.9, 0.9);
+  const headLagP = effPhase - 0.32;
+  humanoid.head.rotation.order = 'YXZ';
+  humanoid.head.rotation.set(
+    clampedPitch * 0.9 + forwardLean * 0.72 + Math.cos(headLagP * 2) * (0.014 * groundMove + 0.024 * sprintBlend) + breath * 0.014 + recoilAmt * 0.045,
+    -humanoid.waist.rotation.y * 0.94 - THREE.MathUtils.clamp(turnRate * 0.028, -0.10, 0.10),
+    -pelvisRoll * 0.62 - sideLean * 0.42,
+  );
+
+  // --- Two-handed FPS shouldered weapon rig + phase-lagged inertial swing & analytical IK ---
+  if (hasWeapon) {
+    // 1. Place weaponPivot in the right shoulder pocket with natural phase-lagged muscular follow-through
+    const lagP = effPhase - 0.42;
+    const bobX = Math.sin(lagP) * (0.24 * groundMove + 0.42 * sprintBlend);
+    const bobY = Math.cos(lagP * 2) * (0.22 * groundMove + 0.38 * sprintBlend) + breath * 0.11;
+    const bobZ = Math.cos(lagP) * (0.12 * groundMove + 0.22 * sprintBlend);
+
+    // Low-ready tactical sprint/patrol carry + firing recoil
+    const carryBlend = Math.min(1, Math.max(sprintBlend, lowReady));
+    const sprintPitch = -carryBlend * 0.28;
+    const sprintRoll = carryBlend * 0.26;
+    const sprintYaw = carryBlend * weaponPreset.sprintYaw;
+    const crouchPullZ = crouchBlend * 0.32;
+    const recoilBack = recoilAmt * 0.72;
+    const recoilRise = recoilAmt * 0.16;
+    const recoilRoll = recoilAmt * 0.055;
+
+    weaponPivot.position.set(
+      1.35 - crouchBlend * 0.18 - carryBlend * 0.30 + bobX * 0.42,
+      -3.55 - crouchBlend * 0.30 - carryBlend * 0.74 + bobY * 0.52,
+      -1.95 + crouchPullZ + recoilBack + bobZ,
+    );
+    weaponPivot.rotation.order = 'YXZ';
+    weaponPivot.rotation.set(
+      clampedPitch * (0.96 - carryBlend * 0.5) + forwardLean * 0.70 + sprintPitch + recoilRise + Math.cos(lagP * 2) * (0.022 * groundMove + 0.048 * sprintBlend) + breath * 0.010,
+      -effBladeYaw - counterTwist * 0.45 + sprintYaw + Math.sin(lagP) * (0.032 * groundMove + 0.068 * sprintBlend) - strafeNorm * 0.05 * groundMove,
+      sprintRoll + recoilRoll + Math.cos(lagP) * (0.024 * groundMove + 0.045 * sprintBlend) - sideLean * 0.45,
+    );
+
+    weaponSocket.position.set(0, weaponPreset.hipOffsetY, -weaponPreset.pocketDepth);
+
+    // 2. Transform pistol grip & foregrip/handguard targets from weaponSocket -> body space
+    weaponPivot.updateMatrix();
+    weaponSocket.updateMatrix();
+
+    _ikTargetR.set(weaponPreset.gripR[0], weaponPreset.gripR[1], weaponPreset.gripR[2]);
+    _ikTargetR.applyMatrix4(weaponSocket.matrix);
+    _ikTargetR.applyMatrix4(weaponPivot.matrix);
+
+    _ikTargetL.set(weaponPreset.gripL[0], weaponPreset.gripL[1], weaponPreset.gripL[2]);
+    _ikTargetL.applyMatrix4(weaponSocket.matrix);
+    _ikTargetL.applyMatrix4(weaponPivot.matrix);
+
+    // 3. Natural shoulder pocket breathing + subtle stride pump
+    _ikShoulderR.set(
+      4.75 - sprintBlend * 0.14,
+      -2.15 - crouchBlend * 0.2 + recoilAmt * 0.08 + breath * 0.05 + bobY * 0.12,
+      0.85 + recoilAmt * 0.28 + Math.cos(effPhase) * 0.18 * groundMove,
+    );
+    _ikShoulderL.set(
+      -4.15 + sprintBlend * 0.18,
+      -2.15 - crouchBlend * 0.2 + breath * 0.05 + bobY * 0.12,
+      -2.25 - Math.max(0, clampedPitch) * 0.35 - Math.cos(effPhase) * 0.18 * groundMove,
+    );
+
+    // 4. Solve exact arm orientations so BOTH hands stay 100% locked onto the rifle in every pose
+    aimHumanoidArmToTarget(humanoid.rightArm, _ikShoulderR, _ikTargetR, _ikQuatR, 0.94, 0.22, 0.24);
+    aimHumanoidArmToTarget(humanoid.leftArm, _ikShoulderL, _ikTargetL, _ikQuatL, 0.92, -0.26, -0.26);
+  }
+}
+
+export interface FirstPersonBodyRig {
+  group: THREE.Group;
+  update: (params: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+    walkSpeed: number;
+    stridePhase: number;
+    grounded: boolean;
+    crouchBlend: number;
+    adsBlend?: number;
+    cameraMode?: 'fps' | 'tpp';
+    reloading?: boolean;
+    firing?: boolean;
+    fwdNorm?: number;
+    strafeNorm: number;
+    elapsedSec: number;
+    visible: boolean;
+  }) => void;
+  triggerRecoil: () => void;
+  getMuzzleWorldPosition: (out: THREE.Vector3) => boolean;
+  playAction: (clipName: string, opts?: any) => void;
+  dispose: () => void;
+}
+
+/**
+ * Creates the player's humanoid rig supporting both:
+ * - `'fps'`: Layer 2 shadow-only silhouette (invisible to FPS camera Layers 0 & 1, casts grounded shadow)
+ * - `'tpp'`: Full Layer 0 over-the-shoulder operator with equipped armor, helmet, held weapon IK & recoil
+ */
+export function createFirstPersonBodyRig(
+  wardrobe: WardrobeConfig,
+  gear: Partial<EquippedArmorGear> = {},
+  weaponId: PrimaryWeaponId = 'ak47',
+): FirstPersonBodyRig {
+  const group = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+
+  const skinTex = createPlayerSkinTexture(getSkinSpec(wardrobe.skin));
+  const humanoid = createMinecraftHumanoid(skinTex, {
+    castShadow: true,
+    receiveShadow: true,
+    scaleMultiplier: 1.0,
+    articulatedLegs: true,
+  });
+
+  humanoid.head.visible = true;
+  humanoid.hat.visible = true;
+  humanoid.rightArm.visible = true;
+  humanoid.leftArm.visible = true;
+
+  // Keep local -Z facing forward so group.rotation.y = camera yaw aligns torso & toes cleanly with look direction
+  group.add(humanoid.root);
+  attachHeadgearMeshes(humanoid.head, wardrobe.headgear, geos, mats);
+
+  const preset = WEAPON_HOLD_PRESETS[weaponId];
+  const weaponPivot = new THREE.Group();
+  weaponPivot.name = 'player_tpp_weapon_pivot';
+  humanoid.body.add(weaponPivot);
+
+  const weaponSocket = new THREE.Group();
+  weaponSocket.name = 'player_tpp_weapon_socket';
+  weaponSocket.position.set(0, preset.hipOffsetY, -preset.pocketDepth);
+  weaponPivot.add(weaponSocket);
+
+  let activeLayer = 2;
+  const applyLayer = (layer: number) => {
+    activeLayer = layer;
+    group.traverse((obj) => {
+      obj.layers.set(layer);
+    });
+  };
+  applyLayer(2);
+
+  const armorHandle = attachArmorToHumanoid(
+    humanoid,
+    { armor: gear.armor ?? 'none', helmet: gear.helmet ?? 'none' },
+    {
+      castShadow: true,
+      receiveShadow: true,
+      onMounted: () => applyLayer(activeLayer),
+    },
+  );
+
+  let disposed = false;
+  let loadedWeapon: Ak47Rig | null = null;
+  void loadWeaponRig(weaponId, {
+    showHands: true,
+    scaleMultiplier: preset.scaleMultiplier,
+    castShadow: true,
+    receiveShadow: false,
+  })
+    .then((rig) => {
+      if (disposed) {
+        rig.dispose();
+        return;
+      }
+      rig.root.position.set(preset.rootOffset[0], preset.rootOffset[1], preset.rootOffset[2]);
+      loadedWeapon = rig;
+      weaponSocket.add(rig.root);
+      applyLayer(activeLayer);
+    })
+    .catch(() => {
+      // Ignore asset load failure gracefully
+    });
+
+  applyLayer(2);
+
+  const anim = createTacticalAnimState();
+
+  const update: FirstPersonBodyRig['update'] = ({
+    x,
+    y,
+    z,
+    yaw,
+    pitch,
+    walkSpeed,
+    stridePhase,
+    grounded,
+    crouchBlend,
+    adsBlend = 0,
+    cameraMode = 'fps',
+    reloading = false,
+    firing = false,
+    fwdNorm = 1,
+    strafeNorm,
+    elapsedSec,
+    visible,
+  }) => {
+    const desiredLayer = cameraMode === 'tpp' ? 0 : 2;
+    if (desiredLayer !== activeLayer) {
+      applyLayer(desiredLayer);
+    }
+
+    group.visible = visible;
+    if (!visible) {
+      anim.hasPrev = false;
+      anim.prevElapsedSec = elapsedSec;
+      return;
+    }
+
+    const dt =
+      anim.prevElapsedSec >= 0
+        ? THREE.MathUtils.clamp(elapsedSec - anim.prevElapsedSec, 0.001, 0.05)
+        : 1 / 60;
+    anim.prevElapsedSec = elapsedSec;
+
+    let turnRate = 0;
+    if (anim.hasPrev) {
+      turnRate = THREE.MathUtils.clamp(wrapAngleDelta(yaw - anim.prevYaw) / dt, -6, 6);
+    }
+    anim.prevYaw = yaw;
+    anim.hasPrev = true;
+
+    const isLowReady =
+      cameraMode === 'tpp' &&
+      (reloading || (!firing && adsBlend < 0.12 && walkSpeed > 3.7 && fwdNorm > 0.25));
+
+    const dir = stepTacticalLocomotion(anim, {
+      rawSpeed: walkSpeed,
+      rawFwd: walkSpeed * fwdNorm,
+      rawStrafe: walkSpeed * strafeNorm,
+      turnRate,
+      aimPitch: pitch,
+      crouch: crouchBlend,
+      grounded,
+      lowReady: reloading ? 0.65 : isLowReady ? 0.72 : 0,
+      recoilDecay: 15,
+      dt,
+    });
+
+    group.position.set(x, y, z);
+    group.rotation.y = yaw;
+
+    applyTacticalHumanoidPose({
+      humanoid,
+      phase: stridePhase + Math.PI,
+      walkSpeed: anim.smoothSpeed,
+      groundedBlend: anim.smoothGrounded,
+      sprintBlendOverride: anim.smoothSprint,
+      crouchBlend: anim.smoothCrouch,
+      fwdNorm: dir.fwdNorm,
+      strafeNorm: dir.strafeNorm,
+      accelFwd: anim.smoothAccelFwd,
+      accelStrafe: anim.smoothAccelStrafe,
+      turnRate: anim.smoothTurnRate,
+      breathTime: elapsedSec,
+      aimPitch: cameraMode === 'tpp' ? anim.smoothPitch : 0,
+      recoilAmt: anim.recoilAmt,
+      lowReady: cameraMode === 'tpp' ? anim.smoothLowReady : 0,
+      weaponPivot,
+      weaponSocket,
+      weaponPreset: preset,
+      bladeYaw: cameraMode === 'tpp' ? THREE.MathUtils.lerp(-0.34, -0.18, adsBlend) : -0.18,
+    });
+
+    if (loadedWeapon) {
+      loadedWeapon.update(dt);
+    }
+  };
+
+  return {
+    group,
+    update,
+    triggerRecoil: () => {
+      anim.recoilAmt = 1;
+    },
+    getMuzzleWorldPosition: (out: THREE.Vector3) => {
+      if (!loadedWeapon) return false;
+      loadedWeapon.getMuzzleWorldPosition(out);
+      return true;
+    },
+    playAction: (clipName: string, opts?: any) => {
+      loadedWeapon?.playAction(clipName, opts);
+    },
+    dispose: () => {
+      disposed = true;
+      armorHandle.dispose();
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+      if (loadedWeapon) {
+        weaponSocket.remove(loadedWeapon.root);
+        loadedWeapon.dispose();
+        loadedWeapon = null;
+      }
+      humanoid.dispose();
+      skinTex.dispose();
+    },
+  };
+}
+
+export interface DetachedWeaponDrop {
+  pivot: THREE.Group;
+  worldPos: THREE.Vector3;
+  worldQuat: THREE.Quaternion;
+  dispose: () => void;
+}
+
 export interface EnemyBotRig {
   group: THREE.Group;
   humanoid: MinecraftHumanoidRig;
+  weaponId: 'ak47' | 'm870';
   scaleMultiplier: number;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
   arm: THREE.Group;
   bodyMeshes: THREE.Mesh[];
+  setPose: (params: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    aimPitch: number;
+    walkSpeed: number;
+    velX?: number;
+    velZ?: number;
+    crouch?: boolean;
+    lowReady?: number;
+    phase: number;
+    elapsedSec: number;
+    dt: number;
+  }) => void;
+  triggerRecoil: () => void;
+  detachWeapon: () => DetachedWeaponDrop | null;
   dispose: () => void;
 }
 
@@ -777,6 +1583,7 @@ export function createEnemyBot(
   variant: 'raider' | 'heavy' = 'raider',
   gearOverride?: Partial<EquippedArmorGear>,
   armorSeed = 0,
+  weaponId: 'ak47' | 'm870' = 'ak47',
 ): EnemyBotRig {
   const group = new THREE.Group();
   const scaleMultiplier = variant === 'heavy' ? 1.12 : 1.0;
@@ -785,6 +1592,7 @@ export function createEnemyBot(
     castShadow: true,
     receiveShadow: true,
     scaleMultiplier,
+    articulatedLegs: true,
   });
 
   // Equip bots with the exact provided Bedrock armor & helmet models matched directly to their body/head/arms
@@ -801,35 +1609,34 @@ export function createEnemyBot(
   humanoid.root.rotation.y = Math.PI;
   group.add(humanoid.root);
 
-  // Authentic Minecraft two-handed rifle-aiming pose ('YXZ' so yaw swings inward after forward raise)
-  const enemyRightArmX = Math.PI / 2 - 0.08;
-  const enemyRightArmY = 0.12;
-  humanoid.rightArm.rotation.order = 'YXZ';
-  humanoid.leftArm.rotation.order = 'YXZ';
-  humanoid.rightArm.rotation.set(enemyRightArmX, enemyRightArmY, 0);
-  humanoid.leftArm.rotation.set(Math.PI / 2 - 0.16, -0.58, 0);
+  // Mount body-parented FPS shouldered weapon pivot so both hands stay 100% locked on grip & handguard/pump
+  const preset = WEAPON_HOLD_PRESETS[weaponId];
+  const weaponPivot = new THREE.Group();
+  weaponPivot.name = 'fps_weapon_pivot';
+  humanoid.body.add(weaponPivot);
 
-  // Mount real AK-47 Bedrock model on enemy rightItem bone, counter-rotated so barrel aims straight ahead
   const weaponSocket = new THREE.Group();
-  weaponSocket.rotation.order = 'XYZ';
-  weaponSocket.rotation.set(-enemyRightArmX, -enemyRightArmY, 0);
-  weaponSocket.position.set(-0.6, -1.0, -0.5);
-  humanoid.rightItem.add(weaponSocket);
+  weaponSocket.name = 'fps_weapon_socket';
+  weaponSocket.position.set(0, preset.hipOffsetY, -preset.pocketDepth);
+  weaponPivot.add(weaponSocket);
 
   let disposed = false;
+  let weaponDetached = false;
   let loadedWeapon: Ak47Rig | null = null;
-  void loadWeaponRig('ak47', {
+  let smoothLowReady = 0;
+  const anim = createTacticalAnimState();
+  void loadWeaponRig(weaponId, {
     showHands: false,
-    scaleMultiplier: 8.2,
-    castShadow: false,
+    scaleMultiplier: preset.scaleMultiplier,
+    castShadow: true,
     receiveShadow: false,
   })
     .then((rig) => {
-      if (disposed) {
+      if (disposed || weaponDetached) {
         rig.dispose();
         return;
       }
-      rig.root.position.set(-1.54, -11.3, 3.3);
+      rig.root.position.set(preset.rootOffset[0], preset.rootOffset[1], preset.rootOffset[2]);
       loadedWeapon = rig;
       weaponSocket.add(rig.root);
     })
@@ -837,14 +1644,159 @@ export function createEnemyBot(
       // Ignore asset load failure gracefully
     });
 
+  // Apply initial idle tactical FPS stance immediately so frame 0 looks crisp
+  applyTacticalHumanoidPose({
+    humanoid,
+    phase: 0,
+    walkSpeed: 0,
+    groundedBlend: 1,
+    breathTime: 0,
+    aimPitch: 0,
+    weaponPivot,
+    weaponSocket,
+    weaponPreset: preset,
+  });
+
+  const setPose: EnemyBotRig['setPose'] = ({
+    x,
+    y,
+    z,
+    yaw,
+    aimPitch,
+    walkSpeed,
+    velX,
+    velZ,
+    crouch = false,
+    lowReady = 0,
+    elapsedSec,
+    dt,
+  }) => {
+    const safeDt = Math.max(dt, 1e-4);
+    let vx = velX ?? 0;
+    let vz = velZ ?? 0;
+    let turnRate = 0;
+    if (anim.hasPrev) {
+      if (velX === undefined || velZ === undefined) {
+        vx = (x - anim.prevX) / safeDt;
+        vz = (z - anim.prevZ) / safeDt;
+      }
+      turnRate = THREE.MathUtils.clamp(wrapAngleDelta(yaw - anim.prevYaw) / safeDt, -5, 5);
+    }
+    anim.prevX = x;
+    anim.prevZ = z;
+    anim.prevYaw = yaw;
+    anim.hasPrev = true;
+
+    // Project world velocity onto bot facing axes (bot forward = (sin(yaw), cos(yaw)), right = (-cos(yaw), sin(yaw)))
+    const rawFwd = vx * Math.sin(yaw) + vz * Math.cos(yaw);
+    const rawStrafe = -vx * Math.cos(yaw) + vz * Math.sin(yaw);
+    const rawSpeed = Math.max(walkSpeed, Math.hypot(vx, vz));
+
+    const dir = stepTacticalLocomotion(anim, {
+      rawSpeed,
+      rawFwd,
+      rawStrafe,
+      turnRate,
+      aimPitch,
+      crouch: crouch ? 1 : 0,
+      grounded: true,
+      lowReady,
+      recoilDecay: variant === 'heavy' ? 11 : 15,
+      dt: safeDt,
+    });
+    smoothLowReady = anim.smoothLowReady;
+
+    group.position.set(x, y, z);
+    group.rotation.y = yaw;
+
+    applyTacticalHumanoidPose({
+      humanoid,
+      phase: anim.walkPhase,
+      walkSpeed: anim.smoothSpeed,
+      groundedBlend: anim.smoothGrounded,
+      sprintBlendOverride: anim.smoothSprint,
+      crouchBlend: anim.smoothCrouch,
+      fwdNorm: dir.fwdNorm,
+      strafeNorm: dir.strafeNorm,
+      accelFwd: anim.smoothAccelFwd,
+      accelStrafe: anim.smoothAccelStrafe,
+      turnRate: anim.smoothTurnRate,
+      breathTime: elapsedSec,
+      aimPitch: anim.smoothPitch,
+      recoilAmt: anim.recoilAmt,
+      lowReady: smoothLowReady,
+      weaponPivot,
+      weaponSocket,
+      weaponPreset: preset,
+    });
+
+    if (loadedWeapon) {
+      loadedWeapon.update(dt);
+    }
+  };
+
+  const triggerRecoil = () => {
+    anim.recoilAmt = 1;
+  };
+
+  const detachWeapon = (): DetachedWeaponDrop | null => {
+    weaponDetached = true;
+    if (!loadedWeapon) return null;
+    const weapon = loadedWeapon;
+    loadedWeapon = null;
+
+    group.updateMatrixWorld(true);
+    const worldPos = new THREE.Vector3();
+    const worldQuat = new THREE.Quaternion();
+    const worldScale = new THREE.Vector3();
+    weapon.root.getWorldPosition(worldPos);
+    weapon.root.getWorldQuaternion(worldQuat);
+    weapon.root.getWorldScale(worldScale);
+
+    // Compute weaponSocket center so the dropped gun tumbles naturally around its receiver/center of mass
+    const socketPos = new THREE.Vector3();
+    const socketQuat = new THREE.Quaternion();
+    const socketScale = new THREE.Vector3();
+    weaponSocket.getWorldPosition(socketPos);
+    weaponSocket.getWorldQuaternion(socketQuat);
+    weaponSocket.getWorldScale(socketScale);
+
+    weaponSocket.remove(weapon.root);
+
+    const pivot = new THREE.Group();
+    pivot.name = 'dropped_weapon_pivot';
+    pivot.scale.copy(socketScale);
+    pivot.position.copy(socketPos);
+    pivot.quaternion.copy(socketQuat);
+    // Keep exact rootOffset inside pivot so frame 0 matches the bot's hand seamlessly
+    weapon.root.position.set(preset.rootOffset[0], preset.rootOffset[1], preset.rootOffset[2]);
+    weapon.root.rotation.set(0, 0, 0);
+    weapon.root.scale.set(1, 1, 1);
+    pivot.add(weapon.root);
+
+    return {
+      pivot,
+      worldPos: socketPos,
+      worldQuat: socketQuat,
+      dispose: () => {
+        pivot.remove(weapon.root);
+        weapon.dispose();
+      },
+    };
+  };
+
   return {
     group,
     humanoid,
+    weaponId,
     scaleMultiplier,
     leftLeg: humanoid.leftLeg,
     rightLeg: humanoid.rightLeg,
     arm: humanoid.rightArm,
     bodyMeshes: humanoid.bodyMeshes,
+    setPose,
+    triggerRecoil,
+    detachWeapon,
     dispose: () => {
       disposed = true;
       armorHandle.dispose();
@@ -891,6 +1843,7 @@ export function createDuelOpponentRig(
     castShadow: true,
     receiveShadow: true,
     scaleMultiplier: 1.0,
+    articulatedLegs: true,
   });
 
   // Rotate humanoid so its local -Z front turns into +Z, matching game yaw (+PI)
@@ -902,28 +1855,21 @@ export function createDuelOpponentRig(
     receiveShadow: false,
   });
 
-  const isAwp = weaponId === 'awp';
-  const isM870 = weaponId === 'm870';
-  const baseRightArmX = Math.PI / 2 - 0.08;
-  const baseRightArmY = 0.12;
-  const baseLeftArmX = Math.PI / 2 - 0.16;
-  humanoid.rightArm.rotation.order = 'YXZ';
-  humanoid.leftArm.rotation.order = 'YXZ';
-  humanoid.head.rotation.order = 'YXZ';
-  humanoid.rightArm.rotation.set(baseRightArmX, baseRightArmY, 0);
-  humanoid.leftArm.rotation.set(baseLeftArmX, -0.58, 0);
+  const preset = WEAPON_HOLD_PRESETS[weaponId];
+  const weaponPivot = new THREE.Group();
+  weaponPivot.name = 'fps_weapon_pivot';
+  humanoid.body.add(weaponPivot);
 
   const weaponSocket = new THREE.Group();
-  weaponSocket.rotation.order = 'XYZ';
-  weaponSocket.rotation.set(-baseRightArmX, -baseRightArmY, 0);
-  weaponSocket.position.set(isAwp ? -0.45 : isM870 ? -0.52 : -0.6, -1.0, isAwp ? -0.8 : isM870 ? -0.6 : -0.5);
-  humanoid.rightItem.add(weaponSocket);
+  weaponSocket.name = 'fps_weapon_socket';
+  weaponSocket.position.set(0, preset.hipOffsetY, -preset.pocketDepth);
+  weaponPivot.add(weaponSocket);
 
   let disposed = false;
   let loadedWeapon: Ak47Rig | null = null;
   void loadWeaponRig(weaponId, {
     showHands: false,
-    scaleMultiplier: isAwp ? 7.6 : isM870 ? 7.9 : 8.2,
+    scaleMultiplier: preset.scaleMultiplier,
     castShadow: true,
     receiveShadow: false,
   })
@@ -932,11 +1878,7 @@ export function createDuelOpponentRig(
         rig.dispose();
         return;
       }
-      rig.root.position.set(
-        isAwp ? -1.45 : isM870 ? -1.50 : -1.54,
-        isAwp ? -10.8 : isM870 ? -11.63 : -11.3,
-        isAwp ? 4.4 : isM870 ? 5.11 : 3.3,
-      );
+      rig.root.position.set(preset.rootOffset[0], preset.rootOffset[1], preset.rootOffset[2]);
       loadedWeapon = rig;
       weaponSocket.add(rig.root);
     })
@@ -944,9 +1886,18 @@ export function createDuelOpponentRig(
       // Ignore asset load failure gracefully
     });
 
-  let walkPhase = 0;
-  let crouchBlend = 0;
-  let recoilAmt = 0;
+  const anim = createTacticalAnimState();
+  applyTacticalHumanoidPose({
+    humanoid,
+    phase: 0,
+    walkSpeed: 0,
+    groundedBlend: 1,
+    breathTime: 0,
+    aimPitch: 0,
+    weaponPivot,
+    weaponSocket,
+    weaponPreset: preset,
+  });
 
   const setPose: DuelOpponentRig['setPose'] = ({
     x,
@@ -958,37 +1909,69 @@ export function createDuelOpponentRig(
     walkSpeed,
     dt,
   }) => {
-    crouchBlend = THREE.MathUtils.damp(crouchBlend, crouch ? 1 : 0, 14, dt);
-    recoilAmt = THREE.MathUtils.damp(recoilAmt, 0, 16, dt);
+    const safeDt = Math.max(dt, 1e-4);
+    anim.breathTime += dt;
+    let vx = 0;
+    let vz = 0;
+    let turnRate = 0;
+    if (anim.hasPrev) {
+      vx = (x - anim.prevX) / safeDt;
+      vz = (z - anim.prevZ) / safeDt;
+      turnRate = THREE.MathUtils.clamp(wrapAngleDelta(yaw - anim.prevYaw) / safeDt, -5, 5);
+    }
+    anim.prevX = x;
+    anim.prevZ = z;
+    anim.prevYaw = yaw;
+    anim.hasPrev = true;
+
+    // Opponent camera forward in Three.js yaw is (-sin(yaw), -cos(yaw)); right is (cos(yaw), -sin(yaw))
+    const rawFwd = -vx * Math.sin(yaw) - vz * Math.cos(yaw);
+    const rawStrafe = vx * Math.cos(yaw) - vz * Math.sin(yaw);
+    const rawSpeed = Math.max(walkSpeed, Math.hypot(vx, vz));
+
+    const dir = stepTacticalLocomotion(anim, {
+      rawSpeed,
+      rawFwd,
+      rawStrafe,
+      turnRate,
+      aimPitch: pitch,
+      crouch: crouch ? 1 : 0,
+      grounded: true,
+      lowReady: 0,
+      recoilDecay: 15,
+      dt: safeDt,
+    });
 
     group.position.set(x, y, z);
     group.rotation.y = yaw + Math.PI;
 
-    // Subtle Minecraft-style crouch drop on torso & legs
-    humanoid.waist.position.y = 12 - crouchBlend * 3.4;
-    humanoid.waist.rotation.x = crouchBlend * 0.38;
-    humanoid.leftLeg.position.y = 12 - crouchBlend * 1.6;
-    humanoid.rightLeg.position.y = 12 - crouchBlend * 1.6;
+    applyTacticalHumanoidPose({
+      humanoid,
+      phase: anim.walkPhase,
+      walkSpeed: anim.smoothSpeed,
+      groundedBlend: anim.smoothGrounded,
+      sprintBlendOverride: anim.smoothSprint,
+      crouchBlend: anim.smoothCrouch,
+      fwdNorm: dir.fwdNorm,
+      strafeNorm: dir.strafeNorm,
+      accelFwd: anim.smoothAccelFwd,
+      accelStrafe: anim.smoothAccelStrafe,
+      turnRate: anim.smoothTurnRate,
+      breathTime: anim.breathTime,
+      aimPitch: anim.smoothPitch,
+      recoilAmt: anim.recoilAmt,
+      weaponPivot,
+      weaponSocket,
+      weaponPreset: preset,
+    });
 
-    if (walkSpeed > 0.15) {
-      walkPhase += dt * Math.min(2.4, walkSpeed / 5.2) * 8.5;
-    }
-    const legAmp = Math.min(0.55, (walkSpeed / 7.5) * 0.55);
-    const swing = Math.sin(walkPhase) * legAmp;
-    humanoid.leftLeg.rotation.x = swing;
-    humanoid.rightLeg.rotation.x = -swing;
-
-    const clampedPitch = THREE.MathUtils.clamp(pitch, -0.85, 0.85);
-    humanoid.head.rotation.x = -clampedPitch * 0.85;
-    humanoid.rightArm.rotation.x = baseRightArmX - clampedPitch * 0.75 + recoilAmt * 0.14;
-    humanoid.leftArm.rotation.x = baseLeftArmX - clampedPitch * 0.75 + recoilAmt * 0.14;
     if (loadedWeapon) {
       loadedWeapon.update(dt);
     }
   };
 
   const triggerRecoil = () => {
-    recoilAmt = 1;
+    anim.recoilAmt = 1;
   };
 
   const dispose = () => {
@@ -1070,19 +2053,18 @@ export function createDuelRagdollRig(
   group.position.set(pose.x, pose.y, pose.z);
   group.rotation.y = pose.yaw + Math.PI;
 
-  const isAwp = weaponId === 'awp';
-  const isM870 = weaponId === 'm870';
+  const preset = WEAPON_HOLD_PRESETS[weaponId];
   const weaponSocket = new THREE.Group();
   weaponSocket.rotation.order = 'XYZ';
   weaponSocket.rotation.set(-baseRightArmX, -0.12, 0);
-  weaponSocket.position.set(isAwp ? -0.45 : isM870 ? -0.52 : -0.6, -1.0, isAwp ? -0.8 : isM870 ? -0.6 : -0.5);
+  weaponSocket.position.set(weaponId === 'awp' ? -0.45 : weaponId === 'm870' ? -0.52 : -0.6, -1.0, weaponId === 'awp' ? -0.8 : weaponId === 'm870' ? -0.6 : -0.5);
   humanoid.rightItem.add(weaponSocket);
 
   let disposed = false;
   let loadedWeapon: Ak47Rig | null = null;
   void loadWeaponRig(weaponId, {
     showHands: false,
-    scaleMultiplier: isAwp ? 7.6 : isM870 ? 7.9 : 8.2,
+    scaleMultiplier: preset.scaleMultiplier,
     castShadow: true,
     receiveShadow: false,
   })
@@ -1092,9 +2074,9 @@ export function createDuelRagdollRig(
         return;
       }
       rig.root.position.set(
-        isAwp ? -1.45 : isM870 ? -1.50 : -1.54,
-        isAwp ? -10.8 : isM870 ? -11.63 : -11.3,
-        isAwp ? 4.4 : isM870 ? 5.11 : 3.3,
+        preset.rootOffset[0],
+        preset.rootOffset[1],
+        preset.rootOffset[2],
       );
       loadedWeapon = rig;
       weaponSocket.add(rig.root);
@@ -1433,7 +2415,7 @@ export function createMinecraftLeafTexture(variant = 0): THREE.CanvasTexture {
   return tex;
 }
 
-export const ARENA_HALF = 40;
+export { ARENA_HALF, PLAYABLE_BOUND, getArenaTerrainY };
 
 export interface ArenaBuild {
   group: THREE.Group;
@@ -1465,6 +2447,18 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
   const mossBlockMat = loadMat('moss_block', 0.96, 0.01);
   const oakMat = loadMat('oak_planks', 0.84, 0.02);
   const sprucePlanksMat = loadMat('spruce_planks', 0.86, 0.02);
+  const sandMat = loadMat('sand', 0.96, 0.01);
+  const dirtMat = loadMat('dirt', 0.96, 0.01);
+  const grassSideMat = loadMat('grass_trim', 0.93, 0.01);
+  const grassTopMat = loadMat('grass_top', 0.94, 0.01);
+  const grassBlockMats: THREE.Material[] = [
+    grassSideMat,
+    grassSideMat,
+    grassTopMat,
+    dirtMat,
+    grassSideMat,
+    grassSideMat,
+  ];
   const spruceSideMat = loadMat('spruce_log', 0.92, 0.02);
   const spruceTopMat = loadMat('spruce_log_top', 0.9, 0.02);
   const spruceMats: THREE.Material[] = [
@@ -1497,34 +2491,36 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
   ];
   const deepslateMat = loadMat('deepslate_tiles', 0.72, 0.14);
 
-  // Build static arena architecture as hollow Minecraft-style shells (only exposed exterior faces
-  // are generated; interior shared faces, overlapping corner faces, and floor-resting bottom faces
-  // are completely culled and merged per material into minimal draw calls).
-  const voxelGrid = new HollowVoxelGridBuilder({ cullFloorY: 0 });
-  const boxBatch = new HollowBoxBatchBuilder({ cullFloorY: 0 });
-  const foliageExcludeZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+  const glowTex = createPixelBlockTexture('glowstone', maxAnisotropy);
+  texs.push(glowTex);
+  const lanternMat = new THREE.MeshStandardMaterial({
+    map: glowTex,
+    emissive: new THREE.Color(ECLIPSE_CONSTANTS.COLORS.lanternEmissive),
+    emissiveIntensity: 1.55,
+    roughness: 0.48,
+    metalness: 0.04,
+  });
+  mats.push(lanternMat);
 
-  const registerCollider = (
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    d: number,
-    surface: BlockSurfaceKind = 'stone',
-    walkSolid = true,
-  ) => {
-    colliders.push({
-      minX: x - w / 2,
-      maxX: x + w / 2,
-      minY: Math.max(0, y),
-      maxY: y + h,
-      minZ: z - d / 2,
-      maxZ: z + d / 2,
-      surface,
-      walkSolid,
-    });
-  };
+  // Zero-overhead additive bloom halo sprites for glowing lanterns (replaces full-screen bloom pass)
+  const lanternHaloTex = createLanternHaloTexture(96);
+  texs.push(lanternHaloTex);
+  const lanternHaloMat = new THREE.SpriteMaterial({
+    map: lanternHaloTex,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  mats.push(lanternHaloMat);
+
+  // Terrain uses cullFloorY: 999 so hidden underside (-Y) faces inside hollow hills are never emitted.
+  const terrainGrid = new HollowVoxelGridBuilder({ cullFloorY: 999 });
+  // Structures & props use cullFloorY: -1 so porch overhangs and roof eaves keep crisp underside faces.
+  const voxelGrid = new HollowVoxelGridBuilder({ cullFloorY: -1 });
+  const boxBatch = new HollowBoxBatchBuilder({ cullFloorY: -1 });
+  const foliageExcludeZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
 
   const addRegionCollider = (
     minX: number,
@@ -1540,7 +2536,7 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     colliders.push({
       minX,
       maxX,
-      minY: Math.max(0, minY),
+      minY,
       maxY,
       minZ,
       maxZ,
@@ -1570,68 +2566,21 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     if (addCollider) {
       addRegionCollider(minX, minY, minZ, maxX, maxY, maxZ, surface, true);
     }
+    if (mat === lanternMat) {
+      const halo = new THREE.Sprite(lanternHaloMat);
+      halo.position.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+      halo.scale.set(3.4, 3.4, 1);
+      group.add(halo);
+    }
   };
 
-  const placeVoxelBox = (
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    d: number,
-    mat: THREE.Material | THREE.Material[],
-    surface: BlockSurfaceKind = 'stone',
-    castShadow = true,
-  ) => {
-    placeVoxelRegion(
-      x - w / 2,
-      y,
-      z - d / 2,
-      x + w / 2,
-      y + h,
-      z + d / 2,
-      mat,
-      surface,
-      castShadow,
-      true,
-    );
-  };
-
-  const placeHollowBox = (
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    d: number,
-    mat: THREE.Material | THREE.Material[],
-    uvMode: 'tile' | 'single' = 'tile',
-    surface: BlockSurfaceKind = 'stone',
-    castShadow = true,
-    skipFaces?: readonly [boolean, boolean, boolean, boolean, boolean, boolean],
-  ) => {
-    boxBatch.addBox({
-      x,
-      y,
-      z,
-      w,
-      h,
-      d,
-      mat,
-      uvMode,
-      castShadow,
-      receiveShadow: true,
-      skipFaces,
-    });
-    registerCollider(x, y, z, w, h, d, surface, true);
-  };
-
-  // Helper to build a single straight wall with crisp doorway/window cutouts (real colliders match holes)
+  // Helper to build a single straight wall at elevation baseY with crisp doorway/window cutouts
   const buildWallWithOpenings = (
     axis: 'x' | 'z',
     fixedCoord: number,
     start: number,
     end: number,
+    baseY: number,
     height: number,
     baseMat: THREE.Material | THREE.Material[],
     wallMat: THREE.Material | THREE.Material[],
@@ -1646,22 +2595,21 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
       }
     };
 
-    const isOpen = (u: number, y: number) =>
-      openings.some((o) => u >= o.from && u < o.to && y >= o.minY && y < o.maxY);
+    const isOpen = (u: number, relY: number) =>
+      openings.some((o) => u >= o.from && u < o.to && relY >= o.minY && relY < o.maxY);
 
     for (let u = start; u < end; u++) {
       let runStart = -1;
-      for (let y = 0; y <= height; y++) {
-        const solid = y < height && !isOpen(u, y);
+      for (let relY = 0; relY <= height; relY++) {
+        const solid = relY < height && !isOpen(u, relY);
         if (solid) {
-          placeCell(u, y, y === 0 ? baseMat : wallMat);
-          if (runStart === -1) runStart = y;
+          placeCell(u, baseY + relY, relY === 0 ? baseMat : wallMat);
+          if (runStart === -1) runStart = baseY + relY;
         } else if (runStart !== -1) {
-          // Merge contiguous vertical run into one tight collider
           if (axis === 'x') {
-            addRegionCollider(u, runStart, fixedCoord, u + 1, y, fixedCoord + 1, surface, true);
+            addRegionCollider(u, runStart, fixedCoord, u + 1, baseY + relY, fixedCoord + 1, surface, true);
           } else {
-            addRegionCollider(fixedCoord, runStart, u, fixedCoord + 1, y, u + 1, surface, true);
+            addRegionCollider(fixedCoord, runStart, u, fixedCoord + 1, baseY + relY, u + 1, surface, true);
           }
           runStart = -1;
         }
@@ -1669,7 +2617,28 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     }
   };
 
-  // Helper for classic pitched gable roof (along X or Z axis)
+  // Solid stone/cobble foundation plinth extending down into surrounding terrain slopes
+  const buildHouseFoundation = (minX: number, maxX: number, minZ: number, maxZ: number, padY: number) => {
+    const floorDepthY = Math.max(-1, padY - 2);
+    for (let ix = minX; ix < maxX; ix++) {
+      for (let iz = minZ; iz < maxZ; iz++) {
+        const isEdge = ix === minX || ix === maxX - 1 || iz === minZ || iz === maxZ - 1;
+        const h = hash2(ix, iz, 503);
+        const fMat = h > 0.65 ? mossyMat : h > 0.35 ? cobbleMat : rawStoneMat;
+        // Extend outer perimeter down into slopes; keep interior floor 1 block thick (hollow underneath)
+        const startY = isEdge ? floorDepthY : padY - 1;
+        for (let y = startY; y < padY; y++) {
+          voxelGrid.setVoxel(ix, y, iz, y === padY - 1 && !isEdge ? oakMat : fMat, {
+            opaque: true,
+            castShadow: true,
+            receiveShadow: true,
+          });
+        }
+      }
+    }
+  };
+
+  // Classic pitched gable roof (along X or Z axis)
   const buildGableRoof = (
     minX: number,
     maxX: number,
@@ -1689,15 +2658,12 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
         const z0 = minZ + step;
         const z1 = maxZ - step;
         if (z1 <= z0) break;
-        // Overhang roof shell
         placeVoxelRegion(minX - 1, y, z0 - (step === 0 ? 1 : 0), maxX + 1, y + 1, z0 + 1, roofMat, 'stone', true, false);
         placeVoxelRegion(minX - 1, y, z1 - 1, maxX + 1, y + 1, z1 + (step === 0 ? 1 : 0), roofMat, 'stone', true, false);
         if (step > 0 && z1 - z0 > 2) {
-          // Solid gable triangle end caps
           placeVoxelRegion(minX, y, z0 + 1, minX + 1, y + 1, z1 - 1, gableMat, gableSurface, true, false);
           placeVoxelRegion(maxX - 1, y, z0 + 1, maxX, y + 1, z1 - 1, gableMat, gableSurface, true, false);
         }
-        // Top cap at ridge
         if (z1 - z0 <= 2) {
           placeVoxelRegion(minX - 1, y, z0, maxX + 1, y + 1, z1, roofMat, 'stone', true, false);
         }
@@ -1716,11 +2682,270 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
         }
       }
     }
-    // Single overhead roof collider so players can walk smoothly underneath
     addRegionCollider(minX, baseY, minZ, maxX, baseY + layers, maxZ, 'stone', true);
   };
 
-  // Helper to build organic hollow mossy boulders from Stone, Moss Block, and Andesite
+  // Support post down to terrain surface so porch corners never float on sloped ground
+  const buildSupportPostToGround = (px: number, pz: number, topY: number, mat: THREE.Material | THREE.Material[]) => {
+    const gY = Math.max(-1, getArenaTerrainY(px, pz) - 1);
+    if (topY <= gY) return;
+    placeVoxelRegion(px, gY, pz, px + 1, topY, pz + 1, mat, 'wood', true, true);
+  };
+
+  // ────────── 1. SCULPTED 112×112 HOLLOW MINECRAFT ISLAND TERRAIN ──────────
+  for (let iz = -ARENA_HALF; iz <= ARENA_HALF; iz++) {
+    for (let ix = -ARENA_HALF; ix <= ARENA_HALF; ix++) {
+      const topY = getArenaTerrainY(ix, iz);
+      // Ocean floor outside the sandy coastline uses the environment's seabed plane
+      if (topY < 0) continue;
+
+      const nE = getArenaTerrainY(ix + 1, iz);
+      const nW = getArenaTerrainY(ix - 1, iz);
+      const nS = getArenaTerrainY(ix, iz + 1);
+      const nN = getArenaTerrainY(ix, iz - 1);
+      const minNeighbor = Math.min(nE, nW, nS, nN);
+
+      // Expose only the top surface voxel and vertical cliff strata facing lower neighbors
+      const startY = Math.max(-1, Math.min(topY - 1, minNeighbor));
+      const steepDrop = topY - minNeighbor >= 2;
+      const onTrail = topY >= 1 && isOnVillageTrail(ix + 0.5, iz + 0.5);
+      const h = hash2(ix, iz, 911);
+
+      for (let y = startY; y < topY; y++) {
+        const isTop = y === topY - 1;
+        let mat: THREE.Material | THREE.Material[];
+        if (topY === 0) {
+          mat = sandMat;
+        } else if (isTop) {
+          if (onTrail && h > 0.24) {
+            mat = h > 0.72 ? mossyMat : h > 0.48 ? cobbleMat : andesiteMat;
+          } else if (steepDrop && topY >= 4 && h > 0.42) {
+            mat = h > 0.74 ? andesiteMat : h > 0.58 ? mossBlockMat : rawStoneMat;
+          } else {
+            mat = grassBlockMats;
+          }
+        } else {
+          // Exposed hillside strata below top face
+          const d = topY - 1 - y;
+          if (d >= 2 || (topY >= 4 && h > 0.4)) {
+            mat = h > 0.65 ? andesiteMat : h > 0.85 ? mossBlockMat : rawStoneMat;
+          } else {
+            mat = dirtMat;
+          }
+        }
+        terrainGrid.setVoxel(ix, y, iz, mat, {
+          opaque: true,
+          castShadow: true,
+          receiveShadow: true,
+        });
+      }
+    }
+  }
+
+  // ────────── 2. FIVE NON-SYMMETRIC HANDCRAFTED HOUSES ON TERRAIN PADS ──────────
+  const padMap = new Map(HOUSE_PADS.map((p) => [p.id, p]));
+  const addWarmLight = (x: number, y: number, z: number, intensity = 1.6) => {
+    const pt = new THREE.PointLight('#ffbb66', intensity, 11, 2);
+    pt.position.set(x, y, z);
+    pt.castShadow = false;
+    group.add(pt);
+  };
+
+  // House 1: SW Oak Farmhouse (porch overhang, stone chimney, glowing lantern)
+  {
+    const pad = padMap.get('farmhouse_sw')!;
+    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, padY: py } = pad;
+    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 3.8, minZ: z0 - 2.5, maxZ: z1 + 2.5 });
+    buildHouseFoundation(x0, x1, z0, z1, py);
+    placeVoxelRegion(x0, py, z0, x0 + 1, py + 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, py, z0, x1, py + 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x0, py, z1 - 1, x0 + 1, py + 4, z1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, py, z1 - 1, x1, py + 4, z1, spruceMats, 'wood');
+    // East doorway facing trail [-17, 12], North doorway facing center clearing
+    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, py, 4, cobbleMat, oakMat, 'wood', [
+      { from: 11, to: 14, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, py, 4, cobbleMat, oakMat, 'wood', [
+      { from: -25, to: -22, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, py, 4, cobbleMat, oakMat, 'wood', [
+      { from: -25, to: -22, minY: 1, maxY: 3 },
+    ]);
+    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, py, 4, cobbleMat, oakMat, 'wood', [
+      { from: 11, to: 14, minY: 1, maxY: 3 },
+    ]);
+    buildGableRoof(x0, x1, z0, z1, py + 4, 'z', deepslateMat, oakMat, 'wood');
+    // Stone chimney rising past ridge on SW corner
+    placeVoxelRegion(x0 + 1, py, z1 - 3, x0 + 3, py + 11, z1 - 1, cobbleMat, 'stone', true, true);
+    placeVoxelRegion(x0 + 1, py + 11, z1 - 3, x0 + 3, py + 12, z1 - 1, rawStoneMat, 'stone', true, false);
+    // Front East porch overhang + posts down to slope + glowing lantern
+    placeVoxelRegion(x1, py + 3, z0 + 2, x1 + 3, py + 4, z1 - 2, oakMat, 'wood', true, false);
+    buildSupportPostToGround(x1 + 2, z0 + 2, py + 3, spruceMats);
+    buildSupportPostToGround(x1 + 2, z1 - 3, py + 3, spruceMats);
+    placeVoxelRegion(x1, py + 2, 10, x1 + 1, py + 3, 11, lanternMat, 'stone', false, false);
+    // Interior crates & hay bales
+    placeVoxelRegion(x0 + 1, py, z0 + 1, x0 + 3, py + 2, z0 + 3, hayMats, 'wood');
+    placeVoxelRegion(x0 + 2, py, z1 - 4, x0 + 4, py + 2, z1 - 2, crateMats, 'wood');
+    addWarmLight(x1 + 0.5, py + 2.5, 10.5, 1.8);
+  }
+
+  // House 2: NE Highland Stone Watchtower Keep (elevated bluff, turret, beacon lantern)
+  {
+    const pad = padMap.get('watchtower_ne')!;
+    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, padY: py } = pad;
+    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 2.5 });
+    buildHouseFoundation(x0, x1, z0, z1, py);
+    placeVoxelRegion(x0, py, z0, x0 + 1, py + 4, z0 + 1, andesiteMat, 'stone');
+    placeVoxelRegion(x1 - 1, py, z0, x1, py + 4, z0 + 1, andesiteMat, 'stone');
+    placeVoxelRegion(x0, py, z1 - 1, x0 + 1, py + 4, z1, andesiteMat, 'stone');
+    placeVoxelRegion(x1 - 1, py, z1 - 1, x1, py + 4, z1, andesiteMat, 'stone');
+    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, py, 4, mossyMat, stoneMat, 'stone', [
+      { from: -24, to: -21, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, py, 4, mossyMat, stoneMat, 'stone', [
+      { from: 23, to: 26, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, py, 4, mossyMat, stoneMat, 'stone', [
+      { from: 23, to: 26, minY: 1, maxY: 3 },
+    ]);
+    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, py, 4, mossyMat, stoneMat, 'stone', [
+      { from: -24, to: -21, minY: 1, maxY: 3 },
+    ]);
+    // Flat deepslate roof + stone crenellation merlons
+    placeVoxelRegion(x0, py + 4, z0, x1, py + 5, z1, deepslateMat, 'stone', true, true);
+    for (let mx = x0; mx < x1; mx += 2) {
+      placeVoxelRegion(mx, py + 5, z0, mx + 1, py + 6, z0 + 1, mossyMat, 'stone', true, false);
+      placeVoxelRegion(mx, py + 5, z1 - 1, mx + 1, py + 6, z1, mossyMat, 'stone', true, false);
+    }
+    for (let mz = z0 + 2; mz < z1 - 1; mz += 2) {
+      placeVoxelRegion(x0, py + 5, mz, x0 + 1, py + 6, mz + 1, stoneMat, 'stone', true, false);
+      placeVoxelRegion(x1 - 1, py + 5, mz, x1, py + 6, mz + 1, stoneMat, 'stone', true, false);
+    }
+    // Raised NE turret rising 3 blocks above main roof with glowing beacon
+    const tx0 = x1 - 4;
+    const tz1 = z0 + 4;
+    placeVoxelRegion(tx0, py + 5, z0, tx0 + 1, py + 8, z0 + 1, andesiteMat, 'stone', true, false);
+    placeVoxelRegion(x1 - 1, py + 5, z0, x1, py + 8, z0 + 1, andesiteMat, 'stone', true, false);
+    placeVoxelRegion(tx0, py + 5, tz1 - 1, tx0 + 1, py + 8, tz1, andesiteMat, 'stone', true, false);
+    placeVoxelRegion(x1 - 1, py + 5, tz1 - 1, x1, py + 8, tz1, andesiteMat, 'stone', true, false);
+    placeVoxelRegion(tx0, py + 8, z0, x1, py + 9, tz1, deepslateMat, 'stone', true, false);
+    placeVoxelRegion(tx0 + 1, py + 6, z0 + 1, tx0 + 2, py + 7, z0 + 2, lanternMat, 'stone', false, false);
+    // Entrance lantern & interior supply crate
+    placeVoxelRegion(x0 - 1, py + 2, -25, x0, py + 3, -24, lanternMat, 'stone', false, false);
+    placeVoxelRegion(x1 - 3, py, z0 + 1, x1 - 1, py + 2, z0 + 3, crateMats, 'wood');
+    placeVoxelRegion(x1 - 3, py, z1 - 3, x1 - 1, py + 1, z1 - 1, andesiteMat, 'stone');
+  }
+
+  // House 3: NW Cozy Lakeside Spruce Cabin
+  {
+    const pad = padMap.get('cabin_nw')!;
+    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, padY: py } = pad;
+    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 3.5 });
+    buildHouseFoundation(x0, x1, z0, z1, py);
+    placeVoxelRegion(x0, py, z0, x0 + 1, py + 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, py, z0, x1, py + 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x0, py, z1 - 1, x0 + 1, py + 4, z1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, py, z1 - 1, x1, py + 4, z1, spruceMats, 'wood');
+    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: -22, to: -19, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: -27, to: -24, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: -27, to: -24, minY: 1, maxY: 3 },
+    ]);
+    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: -22, to: -19, minY: 1, maxY: 3 },
+    ]);
+    buildGableRoof(x0, x1, z0, z1, py + 4, 'x', deepslateMat, oakMat, 'wood');
+    // Small stone chimney & South porch awning
+    placeVoxelRegion(x0 + 1, py, z0 + 1, x0 + 3, py + 10, z0 + 3, rawStoneMat, 'stone', true, true);
+    placeVoxelRegion(x0 + 2, py + 3, z1, x1 - 2, py + 4, z1 + 2, oakMat, 'wood', true, false);
+    buildSupportPostToGround(x0 + 2, z1 + 1, py + 3, spruceMats);
+    buildSupportPostToGround(x1 - 3, z1 + 1, py + 3, spruceMats);
+    placeVoxelRegion(-23, py + 2, z1, -22, py + 3, z1 + 1, lanternMat, 'stone', false, false);
+    placeVoxelRegion(x0 + 1, py, z1 - 3, x0 + 3, py + 1, z1 - 1, hayMats, 'wood');
+    placeVoxelRegion(x1 - 3, py, z0 + 1, x1 - 1, py + 2, z0 + 3, crateMats, 'wood');
+  }
+
+  // House 4: Off-Center Crossroads Village Tavern
+  {
+    const pad = padMap.get('tavern_center')!;
+    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, padY: py } = pad;
+    foliageExcludeZones.push({ minX: x0 - 3.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 2.5 });
+    buildHouseFoundation(x0, x1, z0, z1, py);
+    placeVoxelRegion(x0, py, z0, x0 + 1, py + 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, py, z0, x1, py + 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x0, py, z1 - 1, x0 + 1, py + 4, z1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, py, z1 - 1, x1, py + 4, z1, spruceMats, 'wood');
+    // West wide doorway facing center clearing trail [5, 3]; South doorway toward SE shed
+    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, py, 4, mossyMat, oakMat, 'wood', [
+      { from: 1, to: 4, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, py, 4, mossyMat, oakMat, 'wood', [
+      { from: 10, to: 13, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, py, 4, mossyMat, oakMat, 'wood', [
+      { from: 9, to: 13, minY: 1, maxY: 3 },
+    ]);
+    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, py, 4, mossyMat, oakMat, 'wood', [
+      { from: 1, to: 4, minY: 1, maxY: 3 },
+    ]);
+    buildGableRoof(x0, x1, z0, z1, py + 4, 'x', deepslateMat, sprucePlanksMat, 'wood');
+    // Chimney on NE edge
+    placeVoxelRegion(x1 - 3, py, z0 + 1, x1 - 1, py + 11, z0 + 3, cobbleMat, 'stone', true, true);
+    // Rustic outdoor lantern post beside West entrance
+    buildSupportPostToGround(x0 - 2, 0, py + 3, spruceMats);
+    placeVoxelRegion(x0 - 2, py + 3, 0, x0 - 1, py + 4, 1, oakMat, 'wood', true, false);
+    placeVoxelRegion(x0 - 1, py + 2, 0, x0, py + 3, 1, lanternMat, 'stone', false, false);
+    addWarmLight(x0 - 0.5, py + 2.5, 0.5, 1.9);
+    // Interior barrels & hay
+    placeVoxelRegion(x1 - 3, py, z1 - 3, x1 - 1, py + 2, z1 - 1, crateMats, 'wood');
+    placeVoxelRegion(x0 + 1, py, z0 + 1, x0 + 3, py + 1, z0 + 3, hayMats, 'wood');
+  }
+
+  // House 5: SE Forest Storage Shed (open-front timber shed)
+  {
+    const pad = padMap.get('shed_se')!;
+    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, padY: py } = pad;
+    foliageExcludeZones.push({ minX: x0 - 2.2, maxX: x1 + 2.2, minZ: z0 - 2.2, maxZ: z1 + 2.2 });
+    buildHouseFoundation(x0, x1, z0, z1, py);
+    placeVoxelRegion(x0, py, z0, x0 + 1, py + 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, py, z0, x1, py + 4, z0 + 1, spruceMats, 'wood');
+    placeVoxelRegion(x0, py, z1 - 1, x0 + 1, py + 4, z1, spruceMats, 'wood');
+    placeVoxelRegion(x1 - 1, py, z1 - 1, x1, py + 4, z1, spruceMats, 'wood');
+    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: 23, to: 27, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: 24, to: 27, minY: 0, maxY: 3 },
+    ]);
+    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: 24, to: 26, minY: 1, maxY: 3 },
+    ]);
+    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
+      { from: 24, to: 26, minY: 1, maxY: 3 },
+    ]);
+    buildGableRoof(x0, x1, z0, z1, py + 4, 'x', deepslateMat, oakMat, 'wood');
+    placeVoxelRegion(x0 - 1, py + 2, 22, x0, py + 3, 23, lanternMat, 'stone', false, false);
+    placeVoxelRegion(x1 - 3, py, z1 - 3, x1 - 1, py + 2, z1 - 1, crateMats, 'wood');
+    placeVoxelRegion(x1 - 3, py, z0 + 1, x1 - 1, py + 2, z0 + 3, hayMats, 'wood');
+  }
+
+  // ────────── 3. NATURAL CENTRAL CLEARING COVER CRATES (TERRAIN-SNAPPED) ──────────
+  const placeGroundCrate = (cx: number, cz: number, size: number, mat: THREE.Material | THREE.Material[], surf: BlockSurfaceKind) => {
+    const gy = getArenaTerrainY(cx, cz);
+    if (gy < 1) return;
+    placeVoxelRegion(cx, gy, cz, cx + size, gy + 2, cz + size, mat, surf, true, true);
+  };
+  placeGroundCrate(-11, 8, 2, crateMats, 'wood');
+  placeGroundCrate(-2, -9, 2, crateMats, 'wood');
+  placeGroundCrate(-12, -8, 2, hayMats, 'wood');
+  placeGroundCrate(1, 13, 2, crateMats, 'wood');
+  placeGroundCrate(14, 15, 2, hayMats, 'wood');
+
+  // ────────── 4. SCENIC MOSSY BOULDERS (STONE, MOSS BLOCK, ANDESITE) ──────────
   const buildMossyBoulder = (
     cx: number,
     cz: number,
@@ -1730,236 +2955,80 @@ export function createBlockForceArena(maxAnisotropy = 4): ArenaBuild {
     seed: number,
   ) => {
     foliageExcludeZones.push({
-      minX: cx - rx - 0.6,
-      maxX: cx + rx + 0.6,
-      minZ: cz - rz - 0.6,
-      maxZ: cz + rz + 0.6,
+      minX: cx - rx - 0.8,
+      maxX: cx + rx + 0.8,
+      minZ: cz - rz - 0.8,
+      maxZ: cz + rz + 0.8,
     });
     for (let dx = -rx; dx <= rx; dx++) {
       for (let dz = -rz; dz <= rz; dz++) {
+        const bx = cx + dx;
+        const bz = cz + dz;
+        const groundY = getArenaTerrainY(bx, bz);
+        if (groundY < 0) continue;
         const nx = dx / Math.max(1, rx + 0.35);
         const nz = dz / Math.max(1, rz + 0.35);
         const distSq = nx * nx + nz * nz;
-        const jitter = (hash2(cx + dx, cz + dz, seed) - 0.5) * 0.42;
+        const jitter = (hash2(bx, bz, seed) - 0.5) * 0.42;
         const score = 1 - distSq + jitter;
         if (score <= 0.14) continue;
         const colH = Math.max(1, Math.min(maxH, Math.ceil(score * maxH)));
-        for (let y = 0; y < colH; y++) {
-          const mHash = hash2(cx + dx, cz + dz + y * 11, seed + 37);
+        const startY = Math.max(-1, groundY - 1);
+        const topY = groundY + colH;
+        for (let y = startY; y < topY; y++) {
+          const mHash = hash2(bx, bz + y * 11, seed + 37);
           let mat: THREE.Material;
-          if (y === colH - 1 && mHash > 0.36) {
+          if (y === topY - 1 && mHash > 0.32) {
             mat = mossBlockMat;
-          } else if (mHash > 0.78 && y > 0) {
+          } else if (mHash > 0.78 && y >= groundY) {
             mat = mossBlockMat;
-          } else if (mHash > 0.42) {
+          } else if (mHash > 0.4) {
             mat = andesiteMat;
           } else {
             mat = rawStoneMat;
           }
-          voxelGrid.setVoxel(cx + dx, y, cz + dz, mat, {
+          voxelGrid.setVoxel(bx, y, bz, mat, {
             opaque: true,
             castShadow: true,
             receiveShadow: true,
           });
         }
-        addRegionCollider(cx + dx, 0, cz + dz, cx + dx + 1, colH, cz + dz + 1, 'stone', true);
+        addRegionCollider(bx, groundY, bz, bx + 1, topY, bz + 1, 'stone', true);
       }
     }
   };
 
-  // ────────── 1. EXPANDED 80×80 PERIMETER WALLS & CORNER WATCHTOWERS ──────────
-  placeVoxelRegion(-ARENA_HALF, 0, -ARENA_HALF, ARENA_HALF, 2, -ARENA_HALF + 2, stoneMat, 'stone', false);
-  placeVoxelRegion(-ARENA_HALF, 0, ARENA_HALF - 2, ARENA_HALF, 2, ARENA_HALF, stoneMat, 'stone', false);
-  placeVoxelRegion(-ARENA_HALF, 0, -ARENA_HALF, -ARENA_HALF + 2, 2, ARENA_HALF, stoneMat, 'stone', false);
-  placeVoxelRegion(ARENA_HALF - 2, 0, -ARENA_HALF, ARENA_HALF, 2, ARENA_HALF, stoneMat, 'stone', false);
+  buildMossyBoulder(-35, 19, 3, 2, 3, 101);
+  buildMossyBoulder(-17, 29, 2, 2, 2, 103);
+  buildMossyBoulder(-36, -12, 3, 2, 3, 107);
+  buildMossyBoulder(-13, -31, 3, 2, 3, 109);
+  buildMossyBoulder(12, -31, 2, 2, 2, 113);
+  buildMossyBoulder(36, -14, 3, 2, 3, 127);
+  buildMossyBoulder(36, 9, 2, 2, 3, 131);
+  buildMossyBoulder(13, 29, 3, 2, 2, 137);
+  buildMossyBoulder(-21, -2, 2, 2, 2, 139);
+  buildMossyBoulder(25, -4, 3, 2, 3, 149);
+  buildMossyBoulder(2, -36, 3, 2, 3, 151);
+  buildMossyBoulder(-6, 37, 2, 2, 2, 157);
+  buildMossyBoulder(35, 29, 2, 2, 2, 163);
+  buildMossyBoulder(-38, 4, 2, 2, 2, 167);
 
-  const corners = [
-    [-34, -34],
-    [34, -34],
-    [-34, 34],
-    [34, 34],
-  ];
-  for (const [cx, cz] of corners) {
-    placeHollowBox(cx, 0, cz, 5, 4, 5, mossyMat, 'tile', 'stone', true, [
-      false,
-      false,
-      true,
-      true,
-      false,
-      false,
-    ]);
-    placeVoxelBox(cx, 4, cz, 6, 1, 6, oakMat, 'wood', true);
-    placeVoxelBox(cx - 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats, 'wood', true);
-    placeVoxelBox(cx + 2.5, 5, cz - 2.5, 1, 3, 1, spruceMats, 'wood', true);
-    placeVoxelBox(cx - 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats, 'wood', true);
-    placeVoxelBox(cx + 2.5, 5, cz + 2.5, 1, 3, 1, spruceMats, 'wood', true);
-    placeVoxelBox(cx, 8, cz, 6, 1, 6, deepslateMat, 'stone', true);
-    foliageExcludeZones.push({ minX: cx - 4.2, maxX: cx + 4.2, minZ: cz - 4.2, maxZ: cz + 4.2 });
+  // Reserve clear player spawn corridors
+  for (const sp of SPAWN_ZONES) {
+    foliageExcludeZones.push({
+      minX: sp.x - sp.r * 0.72,
+      maxX: sp.x + sp.r * 0.72,
+      minZ: sp.z - sp.r * 0.72,
+      maxZ: sp.z + sp.r * 0.72,
+    });
   }
 
-  // ────────── 2. ENTERABLE MINECRAFT HOUSES (HOLLOW VOXEL SHELLS + DOORWAYS + WINDOWS) ──────────
-  // House 1: West Oak Farmhouse (X[-29..-18], Z[-6..5])
-  {
-    const x0 = -29, x1 = -18, z0 = -6, z1 = 5;
-    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 2.5 });
-    // Corner spruce pillars
-    placeVoxelRegion(x0, 0, z0, x0 + 1, 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, 0, z0, x1, 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x0, 0, z1 - 1, x0 + 1, 4, z1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, 0, z1 - 1, x1, 4, z1, spruceMats, 'wood');
-    // Walls with 3-wide 3-tall doorways (East & North) and open shooting windows (South & West)
-    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, 4, cobbleMat, oakMat, 'wood', [
-      { from: -2, to: 1, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, 4, cobbleMat, oakMat, 'wood', [
-      { from: -25, to: -22, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, 4, cobbleMat, oakMat, 'wood', [
-      { from: -25, to: -22, minY: 1, maxY: 3 },
-    ]);
-    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, 4, cobbleMat, oakMat, 'wood', [
-      { from: -2, to: 1, minY: 1, maxY: 3 },
-    ]);
-    buildGableRoof(x0, x1, z0, z1, 4, 'z', deepslateMat, oakMat, 'wood');
-    // Interior corner cover crates
-    placeVoxelRegion(-28, 0, 2, -26, 2, 4, crateMats, 'wood');
-    placeVoxelRegion(-28, 0, -5, -26, 1, -3, hayMats, 'wood');
-  }
-
-  // House 2: East Stone Guardhouse (X[18..29], Z[-7..4])
-  {
-    const x0 = 18, x1 = 29, z0 = -7, z1 = 4;
-    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 2.5 });
-    // Andesite corner buttresses
-    placeVoxelRegion(x0, 0, z0, x0 + 1, 4, z0 + 1, andesiteMat, 'stone');
-    placeVoxelRegion(x1 - 1, 0, z0, x1, 4, z0 + 1, andesiteMat, 'stone');
-    placeVoxelRegion(x0, 0, z1 - 1, x0 + 1, 4, z1, andesiteMat, 'stone');
-    placeVoxelRegion(x1 - 1, 0, z1 - 1, x1, 4, z1, andesiteMat, 'stone');
-    // West & South wide doorways; North & East windows
-    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, 4, mossyMat, stoneMat, 'stone', [
-      { from: -3, to: 0, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, 4, mossyMat, stoneMat, 'stone', [
-      { from: 22, to: 25, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, 4, mossyMat, stoneMat, 'stone', [
-      { from: 22, to: 25, minY: 1, maxY: 3 },
-    ]);
-    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, 4, mossyMat, stoneMat, 'stone', [
-      { from: -3, to: 0, minY: 1, maxY: 3 },
-    ]);
-    // Flat deepslate roof with stone battlement merlons
-    placeVoxelRegion(x0, 4, z0, x1, 5, z1, deepslateMat, 'stone', true, true);
-    for (let mx = x0; mx < x1; mx += 2) {
-      placeVoxelRegion(mx, 5, z0, mx + 1, 6, z0 + 1, mossyMat, 'stone', true, false);
-      placeVoxelRegion(mx, 5, z1 - 1, mx + 1, 6, z1, mossyMat, 'stone', true, false);
-    }
-    for (let mz = z0 + 2; mz < z1 - 1; mz += 2) {
-      placeVoxelRegion(x0, 5, mz, x0 + 1, 6, mz + 1, stoneMat, 'stone', true, false);
-      placeVoxelRegion(x1 - 1, 5, mz, x1, 6, mz + 1, stoneMat, 'stone', true, false);
-    }
-    placeVoxelRegion(26, 0, -6, 28, 2, -4, crateMats, 'wood');
-    placeVoxelRegion(26, 0, 1, 28, 1, 3, andesiteMat, 'stone');
-  }
-
-  // House 3: North Timber Supply Barn (X[-7..7], Z[-32..-22])
-  {
-    const x0 = -7, x1 = 7, z0 = -32, z1 = -22;
-    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 3.0 });
-    placeVoxelRegion(x0, 0, z0, x0 + 1, 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, 0, z0, x1, 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x0, 0, z1 - 1, x0 + 1, 4, z1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, 0, z1 - 1, x1, 4, z1, spruceMats, 'wood');
-    // Wide 4-block front barn doorway facing South; East side door; North & West windows
-    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: -2, to: 2, minY: 0, maxY: 3 },
-      { from: -5, to: -3, minY: 1, maxY: 3 },
-      { from: 3, to: 5, minY: 1, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: -2, to: 2, minY: 1, maxY: 3 },
-    ]);
-    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: -28, to: -25, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: -28, to: -25, minY: 1, maxY: 3 },
-    ]);
-    buildGableRoof(x0, x1, z0, z1, 4, 'x', deepslateMat, oakMat, 'wood');
-    // Interior hay & barrel supplies
-    placeVoxelRegion(-6, 0, -31, -4, 2, -29, hayMats, 'wood');
-    placeVoxelRegion(4, 0, -31, 6, 2, -29, crateMats, 'wood');
-  }
-
-  // House 4: South-East Outpost Cottage (X[18..27], Z[18..27])
-  {
-    const x0 = 18, x1 = 27, z0 = 18, z1 = 27;
-    foliageExcludeZones.push({ minX: x0 - 2.2, maxX: x1 + 2.2, minZ: z0 - 2.2, maxZ: z1 + 2.2 });
-    placeVoxelRegion(x0, 0, z0, x0 + 1, 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, 0, z0, x1, 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x0, 0, z1 - 1, x0 + 1, 4, z1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, 0, z1 - 1, x1, 4, z1, spruceMats, 'wood');
-    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, 4, cobbleMat, oakMat, 'wood', [
-      { from: 21, to: 24, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, 4, cobbleMat, oakMat, 'wood', [
-      { from: 21, to: 24, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, 4, cobbleMat, oakMat, 'wood', [
-      { from: 21, to: 24, minY: 1, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, 4, cobbleMat, oakMat, 'wood', [
-      { from: 21, to: 24, minY: 1, maxY: 3 },
-    ]);
-    buildGableRoof(x0, x1, z0, z1, 4, 'x', deepslateMat, sprucePlanksMat, 'wood');
-    placeVoxelRegion(24, 0, 24, 26, 2, 26, crateMats, 'wood');
-  }
-
-  // ────────── 3. CENTER TACTICAL PLAZA (SYMMETRIC COVER & BARREL CRATES) ──────────
-  placeHollowBox(-8, 0, -8, 4, 2, 1, cobbleMat, 'tile', 'cobble');
-  placeHollowBox(8, 0, -8, 4, 2, 1, cobbleMat, 'tile', 'cobble');
-  placeHollowBox(-8, 0, 8, 4, 2, 1, cobbleMat, 'tile', 'cobble');
-  placeHollowBox(8, 0, 8, 4, 2, 1, cobbleMat, 'tile', 'cobble');
-
-  placeVoxelBox(-12, 0, 0, 2, 2, 6, stoneMat, 'stone');
-  placeVoxelBox(12, 0, 0, 2, 2, 6, stoneMat, 'stone');
-
-  placeHollowBox(-4.5, 0, -14, 2, 2, 2, crateMats, 'single', 'wood');
-  placeHollowBox(4.5, 0, -14, 2, 2, 2, crateMats, 'single', 'wood');
-  placeHollowBox(-4.5, 0, 14, 2, 2, 2, crateMats, 'single', 'wood');
-  placeHollowBox(4.5, 0, 14, 2, 2, 2, crateMats, 'single', 'wood');
-
-  placeHollowBox(15, 0, -11, 2, 2, 2, crateMats, 'single', 'wood');
-  placeHollowBox(-15, 0, -11, 2, 2, 2, crateMats, 'single', 'wood');
-  placeHollowBox(15, 0, 11, 2, 2, 2, crateMats, 'single', 'wood');
-  placeHollowBox(-15, 0, 11, 2, 2, 2, crateMats, 'single', 'wood');
-
-  // ────────── 4. MOSSY BOULDER FORMATIONS (STONE, MOSS BLOCK, ANDESITE) ──────────
-  buildMossyBoulder(-24, 19, 3, 2, 3, 101);
-  buildMossyBoulder(-15, 25, 2, 2, 2, 103);
-  buildMossyBoulder(-23, -22, 3, 2, 3, 107);
-  buildMossyBoulder(-13, -25, 2, 2, 2, 109);
-  buildMossyBoulder(22, -22, 3, 2, 3, 113);
-  buildMossyBoulder(13, -25, 2, 2, 2, 127);
-  buildMossyBoulder(-33, -15, 2, 2, 2, 131);
-  buildMossyBoulder(-32, 13, 2, 2, 2, 137);
-  buildMossyBoulder(33, 11, 2, 2, 2, 139);
-  buildMossyBoulder(32, -16, 2, 2, 2, 149);
-  buildMossyBoulder(-9, 31, 2, 2, 2, 151);
-  buildMossyBoulder(10, 30, 2, 2, 2, 157);
-
-  // Reserve clear player spawn corridors (duel & wave spawns)
-  foliageExcludeZones.push(
-    { minX: -3, maxX: 3, minZ: 22, maxZ: 31 },
-    { minX: -3, maxX: 3, minZ: -21, maxZ: -15 },
-    { minX: -3, maxX: 3, minZ: -3, maxZ: 3 },
-  );
-
-  voxelGrid.build(group, geos);
+  terrainGrid.build(group, geos, mats);
+  voxelGrid.build(group, geos, mats);
   boxBatch.build(group, geos);
 
-  // Varied Minecraft trees (oak classic/tall/wide, birch, spruce pine), natural leafy shrubs,
-  // and wind-animated meadow grass patches across the entire expanded 80×80 island.
+  // Sparse, well-spaced natural trees across terrain elevations, shrubs near boulders/houses,
+  // and lush terrain-snapped wind-animated meadow grass.
   const nature = createArenaNatureLayer({
     colliders,
     maxAnisotropy,

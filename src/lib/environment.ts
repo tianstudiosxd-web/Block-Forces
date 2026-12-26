@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
+import { ECLIPSE_CONSTANTS, ECLIPSE_FOG_PHASE_GLSL } from './eclipseShaderUtils';
 
 function hashGround(x: number, y: number, seed: number): number {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
@@ -82,6 +83,8 @@ export interface EnvironmentOptions {
   fogDensity?: number;
   atmosphere?: 'day' | 'apocalyptic';
   isMobile?: boolean;
+  /** Skip the default flat square grass slab when the arena builds its own organic 3D island. */
+  skipGroundIsland?: boolean;
 }
 
 // Pre-allocated scratch math helpers so render-loop updates generate zero GC pressure
@@ -369,36 +372,57 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
 
   varying vec3 vWorldDir;
 
+  ${ECLIPSE_FOG_PHASE_GLSL}
+
   void main() {
     vec3 dir = normalize(vWorldDir);
+    vec3 L = normalize(uSunDir);
     float elev = dir.y;
+    float cosTheta = dot(dir, L);
+
+    // Eclipse V8.5.3 Rayleigh & Mie atmospheric scattering coefficients
+    const vec3 betaR = vec3(${ECLIPSE_CONSTANTS.RAYLEIGH_COEFF[0].toFixed(2)}, ${ECLIPSE_CONSTANTS.RAYLEIGH_COEFF[1].toFixed(2)}, ${ECLIPSE_CONSTANTS.RAYLEIGH_COEFF[2].toFixed(2)});
+    const float mieG = ${ECLIPSE_CONSTANTS.SKY_MIE_G.toFixed(2)};
 
     float tUp = clamp(elev, 0.0, 1.0);
-    float midFactor = pow(max(tUp, 0.0001), 0.42);
-    float zenithFactor = pow(max(tUp, 0.0001), 1.15);
+    float opticalAir = 1.0 / (max(tUp, 0.0) + 0.145);
+    float rayleighMix = clamp(exp(-opticalAir * 0.24), 0.0, 1.0);
 
-    vec3 sky = mix(uSkyHorizon, uSkyMid, midFactor);
-    sky = mix(sky, uSkyZenith, zenithFactor);
+    vec3 rayleighSky = mix(uSkyHorizon, uSkyMid, pow(max(tUp, 0.0001), 0.38));
+    rayleighSky = mix(rayleighSky, uSkyZenith, pow(max(tUp, 0.0001), 1.05));
+    // Subtle spectral Rayleigh tint matching Eclipse's luminous blue sky gradient
+    rayleighSky *= mix(vec3(1.06, 1.02, 0.99), vec3(0.88, 0.96, 1.12), rayleighMix * 0.55);
 
+    vec3 sky = rayleighSky;
     if (elev < 0.0) {
-      float tDown = pow(max(-elev, 0.0001), 0.65);
+      float tDown = pow(max(-elev, 0.0001), 0.62);
       sky = mix(uSkyHorizon, uSkyNadir, clamp(tDown, 0.0, 1.0));
     }
 
-    float horizonBand = exp(-abs(elev) * 9.5);
-    sky = mix(sky, uSkyHorizon * 1.05, horizonBand * 0.42);
+    // Crisp Eclipse horizon atmospheric haze band
+    float horizonBand = exp(-abs(elev) * 8.2);
+    float antiSunSoft = 0.85 + 0.15 * eclipsePhaseRayleigh(cosTheta) * 8.0;
+    sky = mix(sky, uSkyHorizon * (1.06 * antiSunSoft), horizonBand * 0.48);
 
-    float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);
-    float horizonWarmth = exp(-max(elev, 0.0) * 4.4);
-    float wideScatter = pow(max(sunCos, 0.0001), 2.8) * (0.16 + 0.30 * horizonWarmth);
-    float midCorona = pow(max(sunCos, 0.0001), 18.0) * 0.28;
-    float tightCorona = pow(max(sunCos, 0.0001), 96.0) * 0.34;
-    float innerSheen = pow(max(sunCos, 0.0001), 360.0) * 0.30;
+    // Exact Eclipse Mie forward scattering & crisp 6300K solar glow
+    float sunCos = max(cosTheta, 0.0);
+    float aboveHorizon = smoothstep(-0.20, 0.06, elev);
+    float horizonWarmth = exp(-max(elev, 0.0) * 4.2);
 
-    float aboveHorizon = smoothstep(-0.22, 0.08, elev);
-    float mistRim = horizonBand * pow(max(sunCos, 0.0001), 2.2) * 0.24;
-    sky += uSunGlowColor * ((wideScatter + midCorona + tightCorona) * aboveHorizon + mistRim);
-    sky += vec3(1.0, 0.97, 0.88) * innerSheen * aboveHorizon;
+    float rayleighPhase = eclipsePhaseRayleigh(cosTheta);
+    float miePhase = clamp(eclipseHgPhase(cosTheta, mieG) * 0.34, 0.0, 2.2);
+    float expHalo = eclipseFogPhase(cosTheta) * 0.18;
+
+    float tightCorona = pow(max(sunCos, 0.0001), 92.0) * 0.38;
+    float innerSheen = pow(max(sunCos, 0.0001), 380.0) * 0.42;
+    float mistRim = horizonBand * pow(max(sunCos, 0.0001), 2.0) * (0.20 + 0.12 * rayleighPhase * 4.0);
+
+    vec3 scatterTint = mix(uSunGlowColor, vec3(1.0, 0.98, 0.94), clamp(0.45 - horizonWarmth * 0.3, 0.0, 0.55));
+    // Weight subtle Rayleigh channel balance into distant haze
+    vec3 rayleighGlow = normalize(betaR + vec3(4.0)) * rayleighPhase * 0.28 * horizonBand;
+    sky += rayleighGlow * aboveHorizon;
+    sky += scatterTint * ((miePhase * (0.22 + 0.24 * horizonWarmth) + expHalo * 0.45 + tightCorona) * aboveHorizon + mistRim);
+    sky += vec3(1.0, 0.99, 0.95) * innerSheen * aboveHorizon;
 
     gl_FragColor = vec4(sky, 1.0);
     #include <tonemapping_fragment>
@@ -442,6 +466,7 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vWorldPos;
 
   ${SHORE_DIST_GLSL}
+  ${ECLIPSE_FOG_PHASE_GLSL}
 
   void main() {
     vec3 toCam = cameraPosition - vWorldPos;
@@ -455,84 +480,86 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     float shoreDist = islandShoreDist(vWorldPos.xz, uIslandBounds);
     float shoreCalm = mix(0.55, 1.0, smoothstep(0.0, 4.5, shoreDist));
 
-    // 3 rotated hardware-filtered wave texture reads replace 16 ALU quintic noise hashes (~5x faster on Android)
+    // 3 rotated hardware-filtered wave texture reads (zero lag on mobile/WebGL2)
     mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
     vec2 p = vWorldPos.xz;
 
-    vec4 w1 = texture2D(uWaterNormTex, p * 0.042 + vec2(uTime * 0.022, uTime * 0.014));
-    vec4 w2 = texture2D(uWaterNormTex, (rot * p) * 0.088 + vec2(-uTime * 0.028, uTime * 0.019));
+    vec4 w1 = texture2D(uWaterNormTex, p * 0.042 + vec2(uTime * 0.024, uTime * 0.015));
+    vec4 w2 = texture2D(uWaterNormTex, (rot * p) * 0.088 + vec2(-uTime * 0.029, uTime * 0.020));
     vec4 w3 = texture2D(uWaterNormTex, p * 0.21 + vec2(uTime * 0.036, -uTime * 0.031));
 
-    vec2 g1 = (w1.rg - 0.5) * (0.28 * (0.35 + 0.65 * swellAtten));
-    vec2 g2 = (w2.rg - 0.5) * (0.22 * (0.30 + 0.70 * swellAtten));
+    vec2 g1 = (w1.rg - 0.5) * (0.30 * (0.35 + 0.65 * swellAtten));
+    vec2 g2 = (w2.rg - 0.5) * (0.24 * (0.30 + 0.70 * swellAtten));
     vec2 g3 = (w3.rg - 0.5) * (0.14 * microAtten);
     vec2 grad = (g1 + g2 + g3) * shoreCalm;
     float waveH = w1.b * 0.50 + w2.b * 0.34 + w3.b * 0.16;
 
     vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
 
-    // Complementary Unbound depth-tinted crystal water body
-    float shallowFactor = exp(-shoreDist * 0.14);
-    vec3 shallowCol = vec3(0.08, 0.50, 0.60);
-    vec3 midCol = vec3(0.045, 0.27, 0.51);
-    vec3 deepCol = vec3(0.025, 0.12, 0.28);
-    vec3 waterBody = mix(deepCol, midCol, smoothstep(0.0, 0.55, shallowFactor + 0.28));
-    waterBody = mix(waterBody, shallowCol, shallowFactor * 0.85);
+    // Exact Eclipse V8.5.3 Beer-Lambert water absorption: luminous turquoise shallows -> deep sapphire
+    const vec3 waterAbsorb = vec3(${ECLIPSE_CONSTANTS.WATER_ABSORB[0]}, ${ECLIPSE_CONSTANTS.WATER_ABSORB[1]}, ${ECLIPSE_CONSTANTS.WATER_ABSORB[2]});
+    float estDepth = 0.55 + smoothstep(0.0, 26.0, shoreDist) * 14.5 + shoreDist * 0.18;
+    float shallowFactor = exp(-shoreDist * 0.13);
+    vec3 transmittance = exp(-estDepth * waterAbsorb);
+    vec3 deepScatter = vec3(0.018, 0.095, 0.235);
+    vec3 sunLitScatter = vec3(0.075, 0.49, 0.58);
+    vec3 waterBody = mix(deepScatter, sunLitScatter, clamp(transmittance * vec3(1.15, 1.05, 0.92), 0.0, 1.0));
+    waterBody = mix(waterBody, vec3(0.11, 0.59, 0.66), shallowFactor * 0.42);
 
     // Sunlit wave crest subsurface scattering
-    vec3 sssDir = normalize(-L + N * 0.55);
-    float sss = pow(max(dot(V, sssDir), 0.0001), 3.2);
-    float crestMask = smoothstep(0.45, 0.88, waveH);
-    waterBody += vec3(0.11, 0.62, 0.64) * (sss * 0.46 + 0.09) * crestMask * (0.35 + 0.65 * microAtten);
+    vec3 sssDir = normalize(-L + N * 0.52);
+    float sss = pow(max(dot(V, sssDir), 0.0001), 3.0);
+    float crestMask = smoothstep(0.42, 0.86, waveH);
+    waterBody += vec3(0.12, 0.66, 0.68) * (sss * 0.52 + 0.09) * crestMask * (0.35 + 0.65 * microAtten);
 
     // Fast pre-baked caustic shimmer in shallow water
-    float caust = (w1.a * 0.6 + w2.a * 0.4) * (0.18 + 0.38 * shallowFactor) * microAtten;
-    waterBody += vec3(0.16, 0.56, 0.68) * caust;
+    float caust = (w1.a * 0.6 + w2.a * 0.4) * (0.20 + 0.42 * shallowFactor) * microAtten;
+    waterBody += vec3(0.18, 0.62, 0.72) * caust;
 
     // Fresnel sky & volumetric cloud reflection
     float NdotV = clamp(dot(N, V), 0.001, 1.0);
-    float fresnel = clamp(0.035 + 0.94 * pow(max(1.0 - NdotV, 0.0001), 4.2), 0.06, 0.94);
+    float fresnel = clamp(0.032 + 0.95 * pow(max(1.0 - NdotV, 0.0001), 4.4), 0.06, 0.95);
 
     vec3 R = reflect(-V, N);
     float reflElev = clamp(R.y, 0.0, 1.0);
-    vec3 skyRefl = mix(uSkyHorizon, uSkyMid, pow(max(reflElev, 0.0001), 0.42));
-    skyRefl = mix(skyRefl, uSkyZenith, pow(max(reflElev, 0.0001), 1.18));
+    vec3 skyRefl = mix(uSkyHorizon, uSkyMid, pow(max(reflElev, 0.0001), 0.38));
+    skyRefl = mix(skyRefl, uSkyZenith, pow(max(reflElev, 0.0001), 1.08));
 
-    // Single fast texture read for reflected drifting volumetric clouds
+    // Single fast texture read for reflected drifting Eclipse clouds (Cloud_Speed = 1.2)
     float cloudProj = 48.0 / max(R.y, 0.09);
-    vec2 cloudUv = (vWorldPos.xz + R.xz * min(cloudProj, 340.0) - vec2(uTime * 1.15, uTime * 0.42)) * 0.0032;
+    vec2 cloudUv = (vWorldPos.xz + R.xz * min(cloudProj, 340.0) - vec2(uTime * 1.26, uTime * 0.46)) * 0.0032;
     vec4 cn = texture2D(uNoiseTex, cloudUv);
-    float cloudMask = smoothstep(0.48, 0.74, cn.r * 0.68 + cn.g * 0.32);
+    float cloudMask = smoothstep(0.47, 0.73, cn.r * 0.66 + cn.g * 0.34);
     float cloudFade = smoothstep(0.05, 0.24, R.y) * (1.0 - smoothstep(0.72, 0.98, R.y));
-    vec3 cloudReflColor = mix(vec3(0.88, 0.94, 1.0), vec3(1.0, 0.95, 0.86), 0.35);
-    skyRefl = mix(skyRefl, cloudReflColor, cloudMask * cloudFade * 0.50);
+    vec3 cloudReflColor = mix(vec3(0.86, 0.93, 1.0), vec3(1.0, 0.97, 0.90), 0.42);
+    skyRefl = mix(skyRefl, cloudReflColor, cloudMask * cloudFade * 0.56);
 
     float sunReflDot = max(dot(R, L), 0.0);
-    skyRefl += uSunGlowColor * (pow(max(sunReflDot, 0.0001), 4.0) * 0.32 + pow(max(sunReflDot, 0.0001), 22.0) * 0.34);
+    skyRefl += uSunGlowColor * (pow(max(sunReflDot, 0.0001), 4.0) * 0.34 + pow(max(sunReflDot, 0.0001), 24.0) * 0.36);
 
-    vec3 color = mix(waterBody, skyRefl, fresnel * 0.74);
+    vec3 color = mix(waterBody, skyRefl, fresnel * 0.78);
 
-    // Signature dual-lobe sun specular + dancing diamond sparkles
+    // Dual-lobe crisp 6300K sun specular + diamond sparkles
     vec3 H = normalize(L + V);
     float NdotH = max(dot(N, H), 0.0);
-    float sunTrail = pow(max(NdotH, 0.0001), 48.0) * 0.38;
-    float sunCore = pow(max(sunReflDot, 0.0001), 240.0) * 1.45;
+    float sunTrail = pow(max(NdotH, 0.0001), 52.0) * 0.40;
+    float sunCore = pow(max(sunReflDot, 0.0001), 240.0) * 1.55;
     float slopeSpark = smoothstep(0.025, 0.14, length(grad));
-    float diamondSpark = pow(max(sunReflDot, 0.0001), 680.0) * (1.55 + slopeSpark * 1.9);
-    vec3 specTint = mix(uSunGlowColor, vec3(1.0, 0.99, 0.94), 0.62);
+    float diamondSpark = pow(max(sunReflDot, 0.0001), 680.0) * (1.65 + slopeSpark * 2.0);
+    vec3 specTint = mix(uSunGlowColor, vec3(1.0, 0.99, 0.96), 0.68);
     color += specTint * (sunTrail + sunCore + diamondSpark) * (0.48 + 0.52 * microAtten);
 
-    // Fast organic frothy shoreline foam lace (only computed within 1.25 blocks of the island!)
+    // Fast organic frothy shoreline foam lace
     float foam = 0.0;
-    if (shoreDist < 1.25) {
+    if (shoreDist < 1.35) {
       vec2 foamSample = texture2D(uNoiseTex, vWorldPos.xz * 0.16 + vec2(uTime * 0.028, -uTime * 0.022)).gb;
       float lap = sin(shoreDist * 7.2 - uTime * 2.4 + foamSample.x * 2.6) * 0.5 + 0.5;
-      float edgeMask = 1.0 - smoothstep(0.04, 1.05, shoreDist);
-      float contactBand = 1.0 - smoothstep(0.02, 0.34, shoreDist);
+      float edgeMask = 1.0 - smoothstep(0.04, 1.15, shoreDist);
+      float contactBand = 1.0 - smoothstep(0.02, 0.36, shoreDist);
       foam = (edgeMask * (0.28 + 0.72 * lap) * smoothstep(0.32, 0.72, foamSample.x * 0.6 + foamSample.y * 0.4))
            + contactBand * (0.45 + 0.40 * foamSample.y);
       foam = clamp(foam, 0.0, 1.0);
-      color = mix(color, vec3(0.88, 0.96, 1.0), foam * 0.62);
+      color = mix(color, vec3(0.90, 0.97, 1.0), foam * 0.66);
     }
 
     vec3 viewDir = normalize(vWorldPos - cameraPosition);
@@ -540,7 +567,6 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     float fogFactor;
     vec3 dynamicFog;
     if (uFogDensity > 0.0) {
-      // Matched height-stratified optical depth with VolumetricFogSystem (low mist + aerial haze)
       float y0 = cameraPosition.y + 0.35;
       float y1 = vWorldPos.y + 0.35;
       float dy = y1 - y0;
@@ -552,33 +578,30 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
       heightInt = clamp(heightInt, 0.0, 2.2);
 
       float nearRamp = smoothstep(3.8, 22.0, dist);
-      float groundOptical = 0.0155 * dist * heightInt * nearRamp;
-      float aerialOptical = max(uFogDensity, 0.0052) * dist * smoothstep(10.0, 46.0, dist);
+      float groundOptical = 0.0145 * dist * heightInt * nearRamp;
+      float aerialOptical = max(uFogDensity, 0.0048) * dist * smoothstep(10.0, 46.0, dist);
       float opticalDepth = groundOptical + aerialOptical;
       fogFactor = clamp(1.0 - exp(-opticalDepth), 0.0, 0.96);
 
-      // Dual-lobe Henyey-Greenstein Mie forward scattering + golden sunlight reflection on fog
-      float hgTight = 0.4816 / pow(max(1.5184 - 1.44 * cosTheta, 0.045), 1.5);
-      float hgBroad = 0.8844 / pow(max(1.1156 - 0.68 * cosTheta, 0.10), 1.5);
-      float forwardScatter = clamp(hgTight * 0.14 + hgBroad * 0.28, 0.0, 2.1);
+      // Matched Eclipse V8.5.3 fogPhase + phaseRayleigh + BLOOMY_FOG = 0.5
+      float forwardPhase = eclipseFogPhase(cosTheta);
+      float rayleighLift = eclipsePhaseRayleigh(cosTheta) * 2.8;
       float skyLift = smoothstep(-0.22, 0.35, viewDir.y + 0.28);
 
-      dynamicFog = uFogColor * (0.92 + 0.16 * max(cosTheta, 0.0));
-      dynamicFog += uSunGlowColor * (forwardScatter * 0.86 * skyLift);
-      dynamicFog += vec3(1.0, 0.71, 0.43) * pow(max(cosTheta, 0.0), 2.4) * clamp(groundOptical * 1.25, 0.0, 0.52);
+      dynamicFog = uFogColor * (0.90 + 0.18 * rayleighLift);
+      dynamicFog += uSunGlowColor * (clamp(forwardPhase * 0.34, 0.0, 1.25) * skyLift);
+      dynamicFog += uSunGlowColor * ${ECLIPSE_CONSTANTS.BLOOMY_FOG.toFixed(2)} * pow(max(cosTheta, 0.0), 2.8) * clamp(groundOptical * 1.1, 0.0, 0.45);
     } else {
       fogFactor = smoothstep(uFogNear, uFogFar, dist);
-      float g = 0.52;
-      float hg = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cosTheta, 0.08), 1.5);
-      float fogSunGlow = min(hg * 0.08, 0.34);
+      float fogSunGlow = clamp(eclipseFogPhase(cosTheta) * 0.18, 0.0, 0.38);
       dynamicFog = uFogColor + uSunGlowColor * fogSunGlow;
     }
     color = mix(color, dynamicFog, clamp(fogFactor, 0.0, 0.96));
 
-    // Crystal-clear transparency straight down so seabed caustics shine through
-    float baseAlpha = mix(0.40, 0.60, smoothstep(0.0, 14.0, shoreDist));
-    float alpha = mix(baseAlpha, 0.93, clamp(fresnel * 0.76 + fogFactor * 0.48, 0.0, 1.0));
-    alpha = max(alpha, foam * 0.86);
+    // Crystal-clear shallows so sandy seabed caustics glow through
+    float baseAlpha = mix(0.36, 0.62, smoothstep(0.0, 16.0, shoreDist));
+    float alpha = mix(baseAlpha, 0.94, clamp(fresnel * 0.78 + fogFactor * 0.46, 0.0, 1.0));
+    alpha = max(alpha, foam * 0.88);
 
     gl_FragColor = vec4(color, alpha);
     #include <tonemapping_fragment>
@@ -601,6 +624,7 @@ const SEABED_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vWorldPos;
 
   ${SHORE_DIST_GLSL}
+  ${ECLIPSE_FOG_PHASE_GLSL}
 
   void main() {
     float dist = length(cameraPosition - vWorldPos);
@@ -621,21 +645,20 @@ const SEABED_FRAGMENT_SHADER = /* glsl */ `
       heightInt = clamp(heightInt, 0.0, 2.2);
 
       float nearRamp = smoothstep(3.8, 22.0, dist);
-      float groundOptical = 0.0155 * dist * heightInt * nearRamp;
-      float aerialOptical = max(uFogDensity, 0.0052) * dist * smoothstep(10.0, 46.0, dist);
+      float groundOptical = 0.0145 * dist * heightInt * nearRamp;
+      float aerialOptical = max(uFogDensity, 0.0048) * dist * smoothstep(10.0, 46.0, dist);
       fogFactor = clamp(1.0 - exp(-(groundOptical + aerialOptical)), 0.0, 0.96);
 
-      float hgTight = 0.4816 / pow(max(1.5184 - 1.44 * cosTheta, 0.045), 1.5);
-      float hgBroad = 0.8844 / pow(max(1.1156 - 0.68 * cosTheta, 0.10), 1.5);
-      float forwardScatter = clamp(hgTight * 0.14 + hgBroad * 0.28, 0.0, 2.1);
+      float forwardPhase = eclipseFogPhase(cosTheta);
+      float rayleighLift = eclipsePhaseRayleigh(cosTheta) * 2.8;
       float skyLift = smoothstep(-0.22, 0.35, viewDir.y + 0.28);
 
-      dynamicFog = uFogColor * (0.92 + 0.16 * max(cosTheta, 0.0));
-      dynamicFog += uSunGlowColor * (forwardScatter * 0.86 * skyLift);
-      dynamicFog += vec3(1.0, 0.71, 0.43) * pow(max(cosTheta, 0.0), 2.4) * clamp(groundOptical * 1.25, 0.0, 0.52);
+      dynamicFog = uFogColor * (0.90 + 0.18 * rayleighLift);
+      dynamicFog += uSunGlowColor * (clamp(forwardPhase * 0.34, 0.0, 1.25) * skyLift);
+      dynamicFog += uSunGlowColor * ${ECLIPSE_CONSTANTS.BLOOMY_FOG.toFixed(2)} * pow(max(cosTheta, 0.0), 2.8) * clamp(groundOptical * 1.1, 0.0, 0.45);
     } else {
       fogFactor = smoothstep(uFogNear, uFogFar, dist);
-      float fogSunGlow = pow(max(cosTheta, 0.0001), 3.2) * 0.29;
+      float fogSunGlow = clamp(eclipseFogPhase(cosTheta) * 0.18, 0.0, 0.38);
       dynamicFog = uFogColor + uSunGlowColor * fogSunGlow;
     }
 
@@ -702,28 +725,28 @@ function buildVolumetricCloudFragmentShader(steps: number): string {
       return (1.0 - g2) / (4.0 * 3.14159265 * pow(denom, 1.5));
     }
 
-    // Smooth 3D cumulus density with flat condensation base and rounded dome tops (zero wavy skew)
+    // Eclipse / Bliss cumulus density: clean flat base, towering sunlit domes (Cloud_Speed = 1.2)
     float cloudDensity(vec3 p, float timeSec, bool withDetail) {
-      float h = clamp((p.y - 58.0) / 26.0, 0.0, 1.0);
+      float h = clamp((p.y - 58.0) / 28.0, 0.0, 1.0);
       if (h <= 0.0 || h >= 1.0) return 0.0;
 
-      vec2 drift = vec2(timeSec * 1.05, timeSec * 0.38);
-      vec2 baseUv = (p.xz - drift) * 0.0026;
+      vec2 drift = vec2(timeSec * ${ECLIPSE_CONSTANTS.CLOUD_SPEED.toFixed(2)}, timeSec * 0.44);
+      vec2 baseUv = (p.xz - drift) * 0.00255;
 
       vec4 nMain = texture2D(uNoiseTex, baseUv);
-      float baseShape = nMain.r * 0.66 + nMain.g * 0.34;
-      float dome = clamp((baseShape - 0.44) / 0.42, 0.0, 1.0);
+      float baseShape = nMain.r * 0.64 + nMain.g * 0.36;
+      float dome = clamp((baseShape - 0.43) / 0.41, 0.0, 1.0);
       if (dome <= 0.001) return 0.0;
 
-      float baseFade = smoothstep(0.0, 0.16, h);
-      float topFade = 1.0 - smoothstep(dome * 0.48, dome * 0.96 + 0.05, h);
+      float baseFade = smoothstep(0.0, 0.14, h);
+      float topFade = 1.0 - smoothstep(dome * 0.46, dome * 0.96 + 0.05, h);
       float d = dome * baseFade * topFade;
 
       if (withDetail && d > 0.004) {
-        float wisp = texture2D(uNoiseTex, baseUv * 2.25 + vec2(timeSec * 0.004, -timeSec * 0.003)).b;
-        d = max(d - (1.0 - wisp) * 0.14 * (0.4 + 0.6 * h), 0.0);
+        float wisp = texture2D(uNoiseTex, baseUv * 2.3 + vec2(timeSec * 0.0045, -timeSec * 0.003)).b;
+        d = max(d - (1.0 - wisp) * 0.15 * (0.35 + 0.65 * h), 0.0);
       }
-      return d * 1.42;
+      return d * 1.48;
     }
 
     void main() {
@@ -733,25 +756,26 @@ function buildVolumetricCloudFragmentShader(steps: number): string {
       vec3 L = normalize(uSunDir);
 
       float t0 = (58.0 - cameraPosition.y) / dir.y;
-      float t1 = (84.0 - cameraPosition.y) / dir.y;
+      float t1 = (86.0 - cameraPosition.y) / dir.y;
       float tEnter = max(min(t0, t1), 0.0);
       float tExit = max(t0, t1);
       if (tExit <= tEnter || tEnter > 560.0) discard;
 
-      float marchLen = min(tExit - tEnter, 130.0);
+      float marchLen = min(tExit - tEnter, 136.0);
       if (marchLen <= 0.01) discard;
 
       const int STEPS = ${steps};
       float stepLen = marchLen / float(STEPS);
-      // Interleaved Gradient Noise breaks horizontal slice bands invisibly with zero stipple grain
+      // Interleaved Gradient Noise breaks horizontal slice bands invisibly
       float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
       float t = tEnter + stepLen * (0.1 + ign * 0.8);
 
       float cosTheta = dot(dir, L);
-      float phase = mix(0.75, clamp(hgPhase(cosTheta, 0.56) * 2.1, 0.0, 2.2), 0.55);
+      // Signature Eclipse/Bliss silver-lining forward scattering (sky_mieg = 0.80)
+      float phase = mix(0.72, clamp(hgPhase(cosTheta, 0.72) * 1.65, 0.0, 2.35), 0.62);
 
-      vec3 sunTint = mix(vec3(1.0, 0.96, 0.89), uSunGlowColor, 0.26);
-      vec3 shadowBase = mix(vec3(0.48, 0.63, 0.82), uSkyMid * 0.96, 0.36);
+      vec3 sunTint = mix(vec3(1.0, 0.98, 0.94), uSunGlowColor, 0.22);
+      vec3 shadowBase = mix(vec3(0.42, 0.56, 0.78), uSkyMid * 0.92, 0.34);
 
       vec3 accumLight = vec3(0.0);
       float transmittance = 1.0;
@@ -761,19 +785,19 @@ function buildVolumetricCloudFragmentShader(steps: number): string {
         float d = cloudDensity(p, uTime, true);
 
         if (d > 0.003) {
-          float h = clamp((p.y - 58.0) / 26.0, 0.0, 1.0);
+          float h = clamp((p.y - 58.0) / 28.0, 0.0, 1.0);
 
           // Single fast directional Beer-Lambert self-shadow offset toward the sun
-          float sunDepth = cloudDensity(p + L * 13.0, uTime, false) * 1.75;
-          float beer = exp(-sunDepth * 1.85);
-          float powder = 1.0 - exp(-d * 3.2);
-          float lightEnergy = mix(beer, beer * (0.52 + 0.48 * powder), 0.48);
+          float sunDepth = cloudDensity(p + L * 14.0, uTime, false) * 1.82;
+          float beer = exp(-sunDepth * 1.92);
+          float powder = 1.0 - exp(-d * 3.4);
+          float lightEnergy = mix(beer, beer * (0.50 + 0.50 * powder), 0.52);
 
-          vec3 ambient = mix(shadowBase, uSkyHorizon, 0.40) * (0.72 + 0.46 * h);
-          vec3 direct = sunTint * lightEnergy * (1.22 + phase * 0.90);
+          vec3 ambient = mix(shadowBase, uSkyHorizon, 0.36) * (0.68 + 0.50 * h);
+          vec3 direct = sunTint * lightEnergy * (1.28 + phase * 0.96);
           vec3 sampleCol = ambient + direct;
 
-          float alphaStep = 1.0 - exp(-d * stepLen * 0.058);
+          float alphaStep = 1.0 - exp(-d * stepLen * 0.060);
           accumLight += transmittance * sampleCol * alphaStep;
           transmittance *= (1.0 - alphaStep);
           if (transmittance < 0.035) break;
@@ -828,11 +852,11 @@ export function createMinecraftEnvironment(
   const isApocalyptic = options?.atmosphere === 'apocalyptic';
   const horizonColor = options?.horizonColor
     ? options.horizonColor.clone()
-    : new THREE.Color(isApocalyptic ? '#6f7c89' : '#a6cdf2');
-  const skyZenithColor = new THREE.Color(isApocalyptic ? '#2d3948' : '#2d67c9');
-  const skyMidColor = new THREE.Color(isApocalyptic ? '#4c5e70' : '#5f9fe8');
-  const skyNadirColor = new THREE.Color(isApocalyptic ? '#2f3944' : '#3b73b5');
-  const sunGlowColor = new THREE.Color(isApocalyptic ? '#dda16c' : '#ffd994');
+    : new THREE.Color(isApocalyptic ? '#6f7c89' : ECLIPSE_CONSTANTS.COLORS.horizon);
+  const skyZenithColor = new THREE.Color(isApocalyptic ? '#2d3948' : ECLIPSE_CONSTANTS.COLORS.skyZenith);
+  const skyMidColor = new THREE.Color(isApocalyptic ? '#4c5e70' : ECLIPSE_CONSTANTS.COLORS.skyMid);
+  const skyNadirColor = new THREE.Color(isApocalyptic ? '#2f3944' : ECLIPSE_CONSTANTS.COLORS.skyNadir);
+  const sunGlowColor = new THREE.Color(isApocalyptic ? '#dda16c' : ECLIPSE_CONSTANTS.COLORS.sunGlow);
   const fogNear = options?.fogNear ?? 68;
   const fogFar = options?.fogFar ?? 225;
   const fogDensity = options?.fogDensity ?? 0;
@@ -853,59 +877,64 @@ export function createMinecraftEnvironment(
 
   const waterY = -0.38;
   const seabedY = -0.99;
-  const oceanHalf = 240;
+  const oceanHalf = 290;
+  const skipGroundIsland = Boolean(options?.skipGroundIsland);
 
   // ── 1. Grass Block Build Island (matte Lambert, zero coplanar faces, zero glare) ──
-  const grassTopTex = createTiledTexture('grass_top', groundSize, groundSize, maxAnisotropy);
-  const grassSideTex = createTiledTexture('grass_side', groundSize, 1, maxAnisotropy);
-  grassSideTex.wrapT = THREE.ClampToEdgeWrapping;
-  const dirtTex = createTiledTexture('dirt', groundSize, groundSize, maxAnisotropy);
-  disposables.push(grassTopTex, grassSideTex, dirtTex);
-
+  const groundTopGeo = new THREE.PlaneGeometry(skipGroundIsland ? 0.01 : groundSize, skipGroundIsland ? 0.01 : groundSize);
+  groundTopGeo.rotateX(-Math.PI / 2);
   const groundTopMat = new THREE.MeshLambertMaterial({
-    map: grassTopTex,
     color: isApocalyptic ? '#b5bcb0' : '#d8e2ce',
   });
-  const grassSideMat = new THREE.MeshLambertMaterial({
-    map: grassSideTex,
-    color: isApocalyptic ? '#c8c6be' : '#ebede9',
-  });
-  const dirtMat = new THREE.MeshLambertMaterial({
-    map: dirtTex,
-    color: isApocalyptic ? '#c2bcb3' : '#e8e8e8',
-  });
-  disposables.push(groundTopMat, grassSideMat, dirtMat);
-
-  const groundTopGeo = new THREE.PlaneGeometry(groundSize, groundSize);
-  groundTopGeo.rotateX(-Math.PI / 2);
   const groundPlate = new THREE.Mesh(groundTopGeo, groundTopMat);
-  groundPlate.position.set(centerX, 0, centerZ);
-  groundPlate.receiveShadow = true;
-  group.add(groundPlate);
-  disposables.push(groundTopGeo);
+  groundPlate.position.set(centerX, skipGroundIsland ? -99 : 0, centerZ);
+  groundPlate.visible = !skipGroundIsland;
+  disposables.push(groundTopGeo, groundTopMat);
 
-  const wallGeo = new THREE.PlaneGeometry(groundSize, 1.0);
-  disposables.push(wallGeo);
-  const walls: Array<{ x: number; z: number; rotY: number }> = [
-    { x: centerX, z: maxZ, rotY: 0 },
-    { x: centerX, z: minZ, rotY: Math.PI },
-    { x: maxX, z: centerZ, rotY: Math.PI / 2 },
-    { x: minX, z: centerZ, rotY: -Math.PI / 2 },
-  ];
-  for (const w of walls) {
-    const wall = new THREE.Mesh(wallGeo, grassSideMat);
-    wall.position.set(w.x, -0.5, w.z);
-    wall.rotation.y = w.rotY;
-    wall.receiveShadow = true;
-    group.add(wall);
+  if (!skipGroundIsland) {
+    const grassTopTex = createTiledTexture('grass_top', groundSize, groundSize, maxAnisotropy);
+    const grassSideTex = createTiledTexture('grass_side', groundSize, 1, maxAnisotropy);
+    grassSideTex.wrapT = THREE.ClampToEdgeWrapping;
+    const dirtTex = createTiledTexture('dirt', groundSize, groundSize, maxAnisotropy);
+    disposables.push(grassTopTex, grassSideTex, dirtTex);
+
+    groundTopMat.map = grassTopTex;
+    const grassSideMat = new THREE.MeshLambertMaterial({
+      map: grassSideTex,
+      color: isApocalyptic ? '#c8c6be' : '#ebede9',
+    });
+    const dirtMat = new THREE.MeshLambertMaterial({
+      map: dirtTex,
+      color: isApocalyptic ? '#c2bcb3' : '#e8e8e8',
+    });
+    disposables.push(grassSideMat, dirtMat);
+
+    groundPlate.receiveShadow = true;
+    group.add(groundPlate);
+
+    const wallGeo = new THREE.PlaneGeometry(groundSize, 1.0);
+    disposables.push(wallGeo);
+    const walls: Array<{ x: number; z: number; rotY: number }> = [
+      { x: centerX, z: maxZ, rotY: 0 },
+      { x: centerX, z: minZ, rotY: Math.PI },
+      { x: maxX, z: centerZ, rotY: Math.PI / 2 },
+      { x: minX, z: centerZ, rotY: -Math.PI / 2 },
+    ];
+    for (const w of walls) {
+      const wall = new THREE.Mesh(wallGeo, grassSideMat);
+      wall.position.set(w.x, -0.5, w.z);
+      wall.rotation.y = w.rotY;
+      wall.receiveShadow = true;
+      group.add(wall);
+    }
+
+    const bottomGeo = new THREE.PlaneGeometry(groundSize, groundSize);
+    bottomGeo.rotateX(Math.PI / 2);
+    const bottomMesh = new THREE.Mesh(bottomGeo, dirtMat);
+    bottomMesh.position.set(centerX, -1.0, centerZ);
+    group.add(bottomMesh);
+    disposables.push(bottomGeo);
   }
-
-  const bottomGeo = new THREE.PlaneGeometry(groundSize, groundSize);
-  bottomGeo.rotateX(Math.PI / 2);
-  const bottomMesh = new THREE.Mesh(bottomGeo, dirtMat);
-  bottomMesh.position.set(centerX, -1.0, centerZ);
-  group.add(bottomMesh);
-  disposables.push(bottomGeo);
 
   // ── 2. Realistic Liquid Ocean Water & Caustic Seabed (texture-accelerated) ──
   const oceanMinX = centerX - oceanHalf;

@@ -93,6 +93,8 @@ interface QuadBatch {
   positions: number[];
   normals: number[];
   uvs: number[];
+  colors: number[];
+  hasColors: boolean;
   indices: number[];
   vertCount: number;
 }
@@ -122,6 +124,8 @@ class QuadBatchCollector {
         positions: [],
         normals: [],
         uvs: [],
+        colors: [],
+        hasColors: false,
         indices: [],
         vertCount: 0,
       };
@@ -141,6 +145,13 @@ class QuadBatchCollector {
     v1x: number, v1y: number, v1z: number, u1: number, uv1: number,
     v2x: number, v2y: number, v2z: number, u2: number, uv2: number,
     v3x: number, v3y: number, v3z: number, u3: number, uv3: number,
+    aoColors?: readonly [
+      readonly [number, number, number],
+      readonly [number, number, number],
+      readonly [number, number, number],
+      readonly [number, number, number],
+    ],
+    flipDiag = false,
   ) {
     const b = this.getBatch(material, castShadow, receiveShadow);
     const base = b.vertCount;
@@ -157,23 +168,55 @@ class QuadBatchCollector {
       nx, ny, nz,
     );
     b.uvs.push(u0, uv0, u1, uv1, u2, uv2, u3, uv3);
-    b.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    if (aoColors) {
+      b.hasColors = true;
+      b.colors.push(
+        aoColors[0][0], aoColors[0][1], aoColors[0][2],
+        aoColors[1][0], aoColors[1][1], aoColors[1][2],
+        aoColors[2][0], aoColors[2][1], aoColors[2][2],
+        aoColors[3][0], aoColors[3][1], aoColors[3][2],
+      );
+    }
+    if (flipDiag) {
+      b.indices.push(base + 1, base + 2, base + 3, base + 1, base + 3, base);
+    } else {
+      b.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
     b.vertCount += 4;
   }
 
-  buildInto(group: THREE.Group, geometriesOut: THREE.BufferGeometry[]): THREE.Mesh[] {
+  buildInto(
+    group: THREE.Group,
+    geometriesOut: THREE.BufferGeometry[],
+    materialsOut?: THREE.Material[],
+  ): THREE.Mesh[] {
     const meshes: THREE.Mesh[] = [];
+    const aoMatCache = new Map<THREE.Material, THREE.Material>();
+
     for (const batch of this.batches.values()) {
       if (batch.vertCount === 0) continue;
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(batch.positions, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(batch.normals, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(batch.uvs, 2));
+      let useMat = batch.material;
+      if (batch.hasColors && batch.colors.length === batch.vertCount * 3) {
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(batch.colors, 3));
+        let cached = aoMatCache.get(batch.material);
+        if (!cached) {
+          cached = batch.material.clone();
+          cached.vertexColors = true;
+          cached.shadowSide = THREE.DoubleSide;
+          aoMatCache.set(batch.material, cached);
+          if (materialsOut) materialsOut.push(cached);
+        }
+        useMat = cached;
+      }
       geo.setIndex(batch.indices);
       geo.computeBoundingSphere();
       geometriesOut.push(geo);
 
-      const mesh = new THREE.Mesh(geo, batch.material);
+      const mesh = new THREE.Mesh(geo, useMat);
       mesh.castShadow = batch.castShadow;
       mesh.receiveShadow = batch.receiveShadow;
       mesh.updateMatrix();
@@ -293,13 +336,33 @@ export class HollowVoxelGridBuilder {
     }
   }
 
+  private isOpaqueAt(x: number, y: number, z: number): number {
+    const n = this.cells.get(HollowVoxelGridBuilder.keyOf(x, y, z));
+    return n && n.opaque ? 1 : 0;
+  }
+
   build(
     targetGroup: THREE.Group,
     geometriesOut: THREE.BufferGeometry[],
+    materialsOut?: THREE.Material[],
   ): { meshes: THREE.Mesh[]; stats: VoxelGridStats } {
     const collector = new QuadBatchCollector();
     let emittedFaces = 0;
     let culledFaces = 0;
+
+    // Subtle cool sky-tinted Minecraft AO ramp matching Eclipse V8.5.3 crevice occlusion
+    const AO_RGB: readonly (readonly [number, number, number])[] = [
+      [0.42, 0.46, 0.55], // deep corner occlusion
+      [0.64, 0.67, 0.73],
+      [0.83, 0.85, 0.88],
+      [1.0, 1.0, 1.0],    // fully open corner
+    ];
+    const WHITE_QUAD: readonly [
+      readonly [number, number, number],
+      readonly [number, number, number],
+      readonly [number, number, number],
+      readonly [number, number, number],
+    ] = [AO_RGB[3], AO_RGB[3], AO_RGB[3], AO_RGB[3]];
 
     for (const cell of this.cells.values()) {
       const cx = cell.x + 0.5;
@@ -309,17 +372,17 @@ export class HollowVoxelGridBuilder {
       for (let fi = 0; fi < 6; fi++) {
         const face = VOXEL_FACES[fi];
         const [dx, dy, dz] = face.dir;
-        const ny = cell.y + dy;
+        const fx = cell.x + dx;
+        const fy = cell.y + dy;
+        const fz = cell.z + dz;
 
         // Skip bottom faces sitting flush on the ground plane
-        if (this.cullFloorY !== null && dy === -1 && ny < this.cullFloorY) {
+        if (this.cullFloorY !== null && dy === -1 && fy < this.cullFloorY) {
           culledFaces++;
           continue;
         }
 
-        const neighbor = this.cells.get(
-          HollowVoxelGridBuilder.keyOf(cell.x + dx, ny, cell.z + dz),
-        );
+        const neighbor = this.cells.get(HollowVoxelGridBuilder.keyOf(fx, fy, fz));
 
         // Opaque voxels cull faces touching another opaque voxel (leaving faces next to leaves/air visible).
         // Non-opaque voxels (e.g. cutout leaves) cull faces touching any leaf or opaque voxel to avoid Z-fighting.
@@ -330,6 +393,43 @@ export class HollowVoxelGridBuilder {
 
         const mat = pickFaceMaterial(cell.mat, fi);
         const [v0, v1, v2, v3] = face.verts;
+        const isEmissive =
+          mat instanceof THREE.MeshStandardMaterial && mat.emissiveIntensity > 0.3;
+
+        let aoQuad = WHITE_QUAD;
+        let flipDiag = false;
+        if (!isEmissive) {
+          const levels = [3, 3, 3, 3];
+          for (let vi = 0; vi < 4; vi++) {
+            const v = face.verts[vi];
+            let s1 = 0;
+            let s2 = 0;
+            let c = 0;
+            if (dx !== 0) {
+              const sy = v[1] > 0 ? 1 : -1;
+              const sz = v[2] > 0 ? 1 : -1;
+              s1 = this.isOpaqueAt(fx, fy + sy, fz);
+              s2 = this.isOpaqueAt(fx, fy, fz + sz);
+              c = this.isOpaqueAt(fx, fy + sy, fz + sz);
+            } else if (dy !== 0) {
+              const sx = v[0] > 0 ? 1 : -1;
+              const sz = v[2] > 0 ? 1 : -1;
+              s1 = this.isOpaqueAt(fx + sx, fy, fz);
+              s2 = this.isOpaqueAt(fx, fy, fz + sz);
+              c = this.isOpaqueAt(fx + sx, fy, fz + sz);
+            } else {
+              const sx = v[0] > 0 ? 1 : -1;
+              const sy = v[1] > 0 ? 1 : -1;
+              s1 = this.isOpaqueAt(fx + sx, fy, fz);
+              s2 = this.isOpaqueAt(fx, fy + sy, fz);
+              c = this.isOpaqueAt(fx + sx, fy + sy, fz);
+            }
+            levels[vi] = s1 && s2 ? 0 : 3 - (s1 + s2 + c);
+          }
+          aoQuad = [AO_RGB[levels[0]], AO_RGB[levels[1]], AO_RGB[levels[2]], AO_RGB[levels[3]]];
+          flipDiag = levels[0] + levels[2] < levels[1] + levels[3];
+        }
+
         collector.pushQuad(
           mat,
           cell.castShadow,
@@ -339,12 +439,14 @@ export class HollowVoxelGridBuilder {
           cx + v1[0], cy + v1[1], cz + v1[2], FACE_UNIT_UVS[1][0], FACE_UNIT_UVS[1][1],
           cx + v2[0], cy + v2[1], cz + v2[2], FACE_UNIT_UVS[2][0], FACE_UNIT_UVS[2][1],
           cx + v3[0], cy + v3[1], cz + v3[2], FACE_UNIT_UVS[3][0], FACE_UNIT_UVS[3][1],
+          aoQuad,
+          flipDiag,
         );
         emittedFaces++;
       }
     }
 
-    const meshes = collector.buildInto(targetGroup, geometriesOut);
+    const meshes = collector.buildInto(targetGroup, geometriesOut, materialsOut);
     return {
       meshes,
       stats: {

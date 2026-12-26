@@ -24,6 +24,8 @@ const REAL_TEX_MAP: Record<string, string> = {
   oak_log_top: 'oak_log_top',
   oak_planks: 'oak_planks',
   obsidian: 'obsidian',
+  sand: 'sand',
+  glowstone: 'glowstone',
   spruce_leaves: 'spruce_leaves',
   spruce_log_side: 'spruce_log',
   spruce_log_top: 'spruce_log_top',

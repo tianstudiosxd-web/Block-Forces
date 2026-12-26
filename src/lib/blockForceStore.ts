@@ -291,6 +291,7 @@ export function createDefaultSettings(): GameSettings {
     graphics: 'balanced',
     showFps: false,
     showKeybindGuide: true,
+    cameraMode: 'fps',
     fov: 74,
     touchHud: cloneDefaultTouchHudLayout(),
   };
@@ -438,6 +439,7 @@ export function loadAccount(): PlayerAccount | null {
       settings: {
         ...createDefaultSettings(),
         ...(parsed.settings ?? {}),
+        cameraMode: parsed.settings?.cameraMode === 'tpp' ? 'tpp' : 'fps',
         touchHud: sanitizeTouchHudLayout(parsed.settings?.touchHud),
       },
     };

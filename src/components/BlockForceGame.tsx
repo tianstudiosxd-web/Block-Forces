@@ -13,10 +13,12 @@ import {
 import type {
   ArmorHelmetId,
   ArmorVestId,
+  CameraViewMode,
   DuelRoomSnapshot,
   DuelTransformPacket,
   GameModeId,
   GameResult,
+  GameSettings,
   PlayerAccount,
   PrimaryWeaponId,
   WardrobeConfig,
@@ -30,6 +32,7 @@ import { createMinecraftEnvironment } from '../lib/environment';
 import { createVolumetricFogSystem } from '../lib/volumetricFog';
 import {
   ARENA_HALF,
+  PLAYABLE_BOUND,
   type ArenaCollider,
   type BlockSurfaceKind,
   type DuelOpponentRig,
@@ -40,10 +43,12 @@ import {
   createDuelOpponentRig,
   createDuelRagdollRig,
   createEnemyBot,
+  createFirstPersonBodyRig,
   createMinecraftLeafTexture,
   createPixelBlockTexture,
   createStudioRenderer,
   detectSoftwareWebGL,
+  getArenaTerrainY,
   scheduleNextFrame,
 } from '../lib/blockForceScene';
 import {
@@ -55,7 +60,7 @@ import {
   stepRagdollPhysics,
 } from '../lib/ragdollPhysics';
 import { createHollowGroundBlockGeometry } from '../lib/voxelMeshBuilder';
-import { type WeaponRig, loadWeaponRig } from '../lib/bedrockModel';
+import { type WeaponRig, loadWeaponRig, preloadWeaponAssets } from '../lib/bedrockModel';
 import {
   SKINS,
   createDefaultWardrobe,
@@ -83,6 +88,7 @@ interface BlockForceGameProps {
   account: PlayerAccount;
   duelRoom?: DuelRoomSnapshot | null;
   onFinishMatch: (result: Omit<GameResult, 'leveledUp' | 'newLevel'>) => GameResult;
+  onUpdateSettings?: (settings: GameSettings) => void;
   onExitMenu: () => void;
 }
 
@@ -122,6 +128,8 @@ interface HudState {
   duelCountdown: number;
 }
 
+type BotAIState = 'engage' | 'take_cover' | 'cover_hide' | 'flank' | 'patrol' | 'alert_turn';
+
 interface EnemyEntity {
   id: number;
   rig: EnemyBotRig;
@@ -132,7 +140,25 @@ interface EnemyEntity {
   fireTimer: number;
   strafeDir: number;
   variant: 'raider' | 'heavy';
+  weaponId: 'ak47' | 'm870';
   walkPhase: number;
+  // Tactical AI state
+  aiState: BotAIState;
+  aiTimer: number;
+  yaw: number;
+  lastSeenPos: THREE.Vector3;
+  seenTimer: number;
+  coverTarget: THREE.Vector3;
+  hasCoverTarget: boolean;
+  hurtTimer: number;
+  crouching: boolean;
+  ammo: number;
+  maxAmmo: number;
+  reloadTimer: number;
+  burstLeft: number;
+  patrolTarget: THREE.Vector3;
+  scanPhase: number;
+  glanceTimer: number;
 }
 
 interface TargetEntity {
@@ -208,8 +234,23 @@ export function BlockForceGame({
   account,
   duelRoom = null,
   onFinishMatch,
+  onUpdateSettings,
   onExitMenu,
 }: BlockForceGameProps) {
+  const initialCamMode: CameraViewMode = account.settings.cameraMode === 'tpp' ? 'tpp' : 'fps';
+  const cameraModeRef = useRef<CameraViewMode>(initialCamMode);
+  const [cameraModeUi, setCameraModeUi] = useState<CameraViewMode>(initialCamMode);
+  const accountSettingsRef = useRef<GameSettings>(account.settings);
+  const onUpdateSettingsRef = useRef(onUpdateSettings);
+  accountSettingsRef.current = account.settings;
+  onUpdateSettingsRef.current = onUpdateSettings;
+
+  useEffect(() => {
+    const next: CameraViewMode = account.settings.cameraMode === 'tpp' ? 'tpp' : 'fps';
+    cameraModeRef.current = next;
+    setCameraModeUi(next);
+  }, [account.settings.cameraMode]);
+
   const mountRef = useRef<HTMLDivElement | null>(null);
   const scopeVignetteRef = useRef<HTMLDivElement | null>(null);
   const damageVignetteRef = useRef<HTMLDivElement | null>(null);
@@ -338,8 +379,8 @@ export function BlockForceGame({
     const renderer = createStudioRenderer(container, isSoftwareGl, account.settings.graphics);
     renderer.autoClear = false;
     const scene = new THREE.Scene();
-    const horizon = new THREE.Color('#97c4ef');
-    const fogDensity = 0.0046;
+    const horizon = new THREE.Color('#a3cef4');
+    const fogDensity = 0.0038;
     scene.fog = new THREE.FogExp2(horizon, fogDensity);
     const envTex = applyStudioEnvironment(
       renderer,
@@ -347,46 +388,57 @@ export function BlockForceGame({
       isSoftwareGl || account.settings.graphics === 'performance',
     );
     if (envTex) {
-      scene.environmentIntensity = 0.72;
+      scene.environmentIntensity = 0.38;
     }
 
     const camera = new THREE.PerspectiveCamera(
       account.settings.fov,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.08,
-      520,
+      620,
     );
     scene.add(camera);
 
-    // Golden-afternoon sun rig + cool sky fill + warm ground bounce + cool sky rim
+    // Eclipse (A Bliss Edit) V8.5.3 daylight rig: crisp 6300K sun + deep cool sky shadows (zero washout)
     const sunDir = new THREE.Vector3(0.54, 0.42, 0.73).normalize();
-    const hemi = new THREE.HemisphereLight('#9ec7ff', '#3f4f36', 0.86);
+    const hemi = new THREE.HemisphereLight('#6ca6f5', '#233022', 0.46);
     hemi.layers.enable(1);
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#ffe4b5', 2.35);
+    const isMobileScreen = window.innerWidth < 900;
+    const sun = new THREE.DirectionalLight('#fff2d6', 3.15);
     sun.layers.enable(1);
     sun.position.copy(sunDir).multiplyScalar(68);
     sun.castShadow = !isSoftwareGl && account.settings.graphics !== 'performance';
-    const shadowSize = account.settings.graphics === 'fancy' ? 2048 : 1024;
+    const shadowSize =
+      account.settings.graphics === 'fancy' ? 2048 : isMobileScreen ? 1536 : 2048;
+    const shadowHalf = account.settings.graphics === 'fancy' ? 28 : 34;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
-    sun.shadow.bias = -0.00045;
-    sun.shadow.normalBias = 0.025;
-    sun.shadow.radius = 2.6;
-    sun.shadow.camera.near = 8;
+    sun.shadow.bias = -0.00028;
+    sun.shadow.normalBias = 0.018;
+    sun.shadow.radius = 1.9;
+    sun.shadow.camera.near = 6;
     sun.shadow.camera.far = 140;
-    sun.shadow.camera.left = -46;
-    sun.shadow.camera.right = 46;
-    sun.shadow.camera.top = 46;
-    sun.shadow.camera.bottom = -46;
+    sun.shadow.camera.left = -shadowHalf;
+    sun.shadow.camera.right = shadowHalf;
+    sun.shadow.camera.top = shadowHalf;
+    sun.shadow.camera.bottom = -shadowHalf;
+    sun.shadow.camera.layers.enable(2);
     scene.add(sun);
+    scene.add(sun.target);
 
-    const bounceLight = new THREE.DirectionalLight('#ffd59e', 0.34);
+    const _sunRight = new THREE.Vector3()
+      .crossVectors(new THREE.Vector3(0, 1, 0), sunDir)
+      .normalize();
+    const _sunUp = new THREE.Vector3().crossVectors(sunDir, _sunRight).normalize();
+    const shadowTexelSize = (shadowHalf * 2) / shadowSize;
+
+    const bounceLight = new THREE.DirectionalLight('#ffbe7a', 0.14);
     bounceLight.layers.enable(1);
     bounceLight.position.set(-28, 12, -34);
     scene.add(bounceLight);
 
-    const skyRim = new THREE.DirectionalLight('#8ac2ff', 0.38);
+    const skyRim = new THREE.DirectionalLight('#6ea8f7', 0.18);
     skyRim.layers.enable(1);
     skyRim.position.set(-34, 28, -38);
     scene.add(skyRim);
@@ -394,11 +446,12 @@ export function BlockForceGame({
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const env = createMinecraftEnvironment(ARENA_HALF, maxAniso, sunDir, {
       horizonColor: horizon,
-      fogNear: 68,
-      fogFar: 220,
+      fogNear: 82,
+      fogFar: 280,
       fogDensity,
       atmosphere: 'day',
       isMobile: window.innerWidth < 900,
+      skipGroundIsland: true,
     });
     scene.add(env.group);
 
@@ -414,6 +467,18 @@ export function BlockForceGame({
     scene.add(volumetricFog.group);
     volumetricFog.applyToObject(env.group);
     volumetricFog.applyToObject(arena.group);
+
+    // Player operator body: shadow-only Layer 2 in FPS (keeps original FPS hands clean) & full Layer 0 with 3D weapon in TPP
+    const fpBody = createFirstPersonBodyRig(
+      account.wardrobe,
+      {
+        armor: account.loadout.armor,
+        helmet: account.loadout.helmet,
+      },
+      primaryWeapon.id,
+    );
+    scene.add(fpBody.group);
+    volumetricFog.applyToObject(fpBody.group);
 
     // Extra textures for placed blocks, TNT, and target blocks
     const oakTex = createPixelBlockTexture('oak_planks', maxAniso);
@@ -503,6 +568,16 @@ export function BlockForceGame({
     let fireAlt = false;
     let adsBlend = 0;
     let wallClampDist = 65;
+    let lastMuzzleFlashLayer = 1;
+    let tppSafeArmDist = 2.35;
+    let tppSmoothStrafeLag = 0;
+    let tppSmoothSprintBlend = 0;
+    let tppCamBlend = cameraModeRef.current === 'tpp' ? 1 : 0;
+
+    const playPlayerWeaponAction = (clipName: string, opts?: any) => {
+      ak47Rig?.playAction(clipName, opts);
+      fpBody.playAction(clipName, opts);
+    };
 
     // Dynamic physical camera motion: snappy critically-damped spring for crisp FPS mag & bolt punch
     const RELOAD_SPRING_OMEGA = 15.0; // crisp ~67ms mechanical peak, settles cleanly with zero wobble
@@ -524,6 +599,7 @@ export function BlockForceGame({
     let strafeTilt = 0;
     let landDip = 0;
     let landVel = 0;
+    let stepCamOffsetY = 0;
     let lookInertiaX = 0;
     let lookInertiaY = 0;
 
@@ -648,6 +724,12 @@ export function BlockForceGame({
     const weaponAnimPrefix =
       primaryWeapon.id === 'awp' ? 'ai_awp' : primaryWeapon.id === 'm870' ? 'm870' : 'ak47';
     soundEngine.preloadWeaponSounds(primaryWeapon.id);
+    if (mode === 'skirmish') {
+      soundEngine.preloadWeaponSounds('ak47');
+      soundEngine.preloadWeaponSounds('m870');
+      preloadWeaponAssets('ak47');
+      preloadWeaponAssets('m870');
+    }
     preloadAllArmorAssets();
     preloadSkinImages(SKINS);
 
@@ -697,15 +779,15 @@ export function BlockForceGame({
       onActionFinished: (finishedClip) => {
         if (primaryWeapon.id !== 'm870' || !ak47Rig || !reloading) return;
         if (finishedClip === 'animation.m870.fp.reload_start') {
-          ak47Rig.playAction('animation.m870.fp.reload');
+          playPlayerWeaponAction('animation.m870.fp.reload');
         } else if (finishedClip === 'animation.m870.fp.reload') {
           const w = getCurrentWeapon();
           ammo = Math.min(w.magSize, ammo + 1);
           m870ReloadShellsRemaining = Math.max(0, m870ReloadShellsRemaining - 1);
           if (m870ReloadShellsRemaining > 0 && ammo < w.magSize) {
-            ak47Rig.playAction('animation.m870.fp.reload');
+            playPlayerWeaponAction('animation.m870.fp.reload');
           } else {
-            ak47Rig.playAction(
+            playPlayerWeaponAction(
               reloadWasEmpty
                 ? 'animation.m870.fp.reload_empty_finish'
                 : 'animation.m870.fp.reload_finish',
@@ -731,7 +813,7 @@ export function BlockForceGame({
           o.layers.set(1);
         });
         vmPivot.add(rig.root);
-        rig.playAction(
+        playPlayerWeaponAction(
           primaryWeapon.id === 'm870'
             ? 'animation.m870.fp.draw'
             : `animation.${weaponAnimPrefix}.draw`,
@@ -845,6 +927,25 @@ export function BlockForceGame({
     const enemies: EnemyEntity[] = [];
     const ragdolls: HumanoidRagdoll[] = [];
     const MAX_RAGDOLLS = 12;
+    interface DroppedWeapon {
+      pivot: THREE.Group;
+      baseScale: THREE.Vector3;
+      pos: THREE.Vector3;
+      vel: THREE.Vector3;
+      angVel: THREE.Vector3;
+      flatSideSign: number;
+      settled: boolean;
+      sleepTimer: number;
+      life: number;
+      maxLife: number;
+      fadeSec: number;
+      dispose: () => void;
+    }
+    const droppedWeapons: DroppedWeapon[] = [];
+    const MAX_DROPPED_WEAPONS = 14;
+    const _dropQuatTmp = new THREE.Quaternion();
+    const _dropEulerTmp = new THREE.Euler(0, 0, 0, 'YXZ');
+    const _dropAxisTmp = new THREE.Vector3();
     const targets: TargetEntity[] = [];
     const projectiles: Projectile[] = [];
     const tntBombs: TntBomb[] = [];
@@ -1098,6 +1199,17 @@ export function BlockForceGame({
       ragdolls.push(ragdoll);
     };
 
+    const pushDroppedWeapon = (drop: DroppedWeapon) => {
+      while (droppedWeapons.length >= MAX_DROPPED_WEAPONS) {
+        const oldest = droppedWeapons.shift();
+        if (oldest) {
+          dynamicGroup.remove(oldest.pivot);
+          oldest.dispose();
+        }
+      }
+      droppedWeapons.push(drop);
+    };
+
     const spawnEnemyRagdoll = (
       e: EnemyEntity,
       hitOrigin: THREE.Vector3,
@@ -1105,6 +1217,41 @@ export function BlockForceGame({
       hitPower: number,
       isExplosion: boolean,
     ) => {
+      // 1. Detach weapon from exact hand world transform BEFORE ragdoll re-anchors bones
+      const detached = e.rig.detachWeapon();
+      if (detached) {
+        dynamicGroup.add(detached.pivot);
+        const dir = hitDir.lengthSq() > 1e-4 ? hitDir.clone().normalize() : new THREE.Vector3(0, 0, 1);
+        const sideSign = Math.random() > 0.5 ? 1 : -1;
+        const perpX = -dir.z * sideSign;
+        const perpZ = dir.x * sideSign;
+        const tossSpd = isExplosion ? 3.8 + Math.random() * 2.8 : 1.15 + Math.random() * 1.1;
+        const hopY = isExplosion ? 4.4 + Math.random() * 2.2 : 1.9 + Math.random() * 1.15;
+        pushDroppedWeapon({
+          pivot: detached.pivot,
+          baseScale: detached.pivot.scale.clone(),
+          pos: detached.worldPos.clone(),
+          vel: new THREE.Vector3(
+            dir.x * tossSpd * 0.72 + perpX * (0.9 + Math.random() * 0.9),
+            hopY,
+            dir.z * tossSpd * 0.72 + perpZ * (0.9 + Math.random() * 0.9),
+          ),
+          angVel: new THREE.Vector3(
+            (Math.random() - 0.5) * (isExplosion ? 10 : 5.5),
+            (Math.random() - 0.5) * (isExplosion ? 9 : 4.5),
+            sideSign * (isExplosion ? 8 + Math.random() * 4 : 4.2 + Math.random() * 2.4),
+          ),
+          flatSideSign: sideSign,
+          settled: false,
+          sleepTimer: 0,
+          life: 0,
+          maxLife: 24,
+          fadeSec: 2.0,
+          dispose: detached.dispose,
+        });
+      }
+
+      // 2. Seamlessly transition bot rig into ragdoll at exact world pose
       const ragdoll = createHumanoidRagdoll(e.rig, {
         hitOrigin,
         hitDir,
@@ -1113,6 +1260,165 @@ export function BlockForceGame({
         maxLife: 24,
       });
       pushRagdoll(ragdoll);
+    };
+
+    const wrapBotAngle = (angle: number): number => {
+      let a = angle;
+      while (a > Math.PI) a -= Math.PI * 2;
+      while (a < -Math.PI) a += Math.PI * 2;
+      return a;
+    };
+
+    const moveBotYawToward = (cur: number, target: number, maxStep: number): number => {
+      const diff = wrapBotAngle(target - cur);
+      if (Math.abs(diff) <= maxStep) return target;
+      return cur + Math.sign(diff) * maxStep;
+    };
+
+    const botHasLOS = (
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+    ): boolean => {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const dz = bz - az;
+      for (let ci = 0; ci < colliders.length; ci++) {
+        const c = colliders[ci];
+        if (c.walkSolid === false || c.maxY - c.minY < 0.85) continue;
+        let tMin = 0.02;
+        let tMax = 0.98;
+        // X slab
+        if (Math.abs(dx) < 1e-6) {
+          if (ax < c.minX || ax > c.maxX) continue;
+        } else {
+          const inv = 1 / dx;
+          let t1 = (c.minX - ax) * inv;
+          let t2 = (c.maxX - ax) * inv;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tMin) tMin = t1;
+          if (t2 < tMax) tMax = t2;
+          if (tMin > tMax) continue;
+        }
+        // Y slab
+        if (Math.abs(dy) < 1e-6) {
+          if (ay < c.minY || ay > c.maxY) continue;
+        } else {
+          const inv = 1 / dy;
+          let t1 = (c.minY - ay) * inv;
+          let t2 = (c.maxY - ay) * inv;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tMin) tMin = t1;
+          if (t2 < tMax) tMax = t2;
+          if (tMin > tMax) continue;
+        }
+        // Z slab
+        if (Math.abs(dz) < 1e-6) {
+          if (az < c.minZ || az > c.maxZ) continue;
+        } else {
+          const inv = 1 / dz;
+          let t1 = (c.minZ - az) * inv;
+          let t2 = (c.maxZ - az) * inv;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tMin) tMin = t1;
+          if (t2 < tMax) tMax = t2;
+          if (tMin > tMax) continue;
+        }
+        return false;
+      }
+      return true;
+    };
+
+    const isInsideSolidCollider = (x: number, y: number, z: number, pad = 0.6): boolean => {
+      for (let ci = 0; ci < colliders.length; ci++) {
+        const c = colliders[ci];
+        if (c.walkSolid === false) continue;
+        if (
+          x + pad > c.minX &&
+          x - pad < c.maxX &&
+          z + pad > c.minZ &&
+          z - pad < c.maxZ &&
+          y + 1.6 > c.minY &&
+          y + 0.35 < c.maxY
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const pickSafeCoverSpot = (
+      botPos: THREE.Vector3,
+      threatPos: THREE.Vector3,
+      out: THREE.Vector3,
+    ): boolean => {
+      const awayX = botPos.x - threatPos.x;
+      const awayZ = botPos.z - threatPos.z;
+      const awayBaseYaw = Math.atan2(awayX, awayZ);
+      let bestScore = -1e9;
+      let found = false;
+      const maxIsland = ARENA_HALF - 10;
+
+      for (let step = 0; step < 12; step++) {
+        const angleOff = ((step / 12) * Math.PI * 2) - Math.PI;
+        const ang = awayBaseYaw + angleOff;
+        for (const dist of [7.5, 11.5, 15.5]) {
+          const cx = THREE.MathUtils.clamp(botPos.x + Math.sin(ang) * dist, -maxIsland, maxIsland);
+          const cz = THREE.MathUtils.clamp(botPos.z + Math.cos(ang) * dist, -maxIsland, maxIsland);
+          const cy = getArenaTerrainY(cx, cz);
+          if (cy < 0.08) continue;
+          if (isInsideSolidCollider(cx, cy, cz, 0.72)) continue;
+          const hidden = !botHasLOS(cx, cy + 1.15, cz, threatPos.x, threatPos.y - 0.15, threatPos.z);
+          const threatDist = Math.hypot(cx - threatPos.x, cz - threatPos.z);
+          const score =
+            (hidden ? 26 : 0) +
+            Math.min(threatDist, 26) * 0.55 -
+            Math.abs(angleOff) * 2.2 -
+            Math.hypot(cx - botPos.x, cz - botPos.z) * 0.25 +
+            Math.random() * 2.5;
+          if (score > bestScore) {
+            bestScore = score;
+            out.set(cx, cy, cz);
+            found = true;
+          }
+        }
+      }
+      return found;
+    };
+
+    const pickFlankSpot = (
+      botPos: THREE.Vector3,
+      targetPos: THREE.Vector3,
+      sideSign: number,
+      out: THREE.Vector3,
+    ) => {
+      const toBotYaw = Math.atan2(botPos.x - targetPos.x, botPos.z - targetPos.z);
+      const flankAng = toBotYaw + sideSign * (0.95 + Math.random() * 0.75);
+      const dist = 9 + Math.random() * 7;
+      const maxIsland = ARENA_HALF - 10;
+      const fx = THREE.MathUtils.clamp(targetPos.x + Math.sin(flankAng) * dist, -maxIsland, maxIsland);
+      const fz = THREE.MathUtils.clamp(targetPos.z + Math.cos(flankAng) * dist, -maxIsland, maxIsland);
+      const fy = Math.max(0.08, getArenaTerrainY(fx, fz));
+      out.set(fx, fy, fz);
+    };
+
+    const pickPatrolSpot = (botPos: THREE.Vector3, out: THREE.Vector3) => {
+      const maxIsland = ARENA_HALF - 11;
+      for (let tries = 0; tries < 8; tries++) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = 8 + Math.random() * 11;
+        const px = THREE.MathUtils.clamp(botPos.x + Math.sin(ang) * dist, -maxIsland, maxIsland);
+        const pz = THREE.MathUtils.clamp(botPos.z + Math.cos(ang) * dist, -maxIsland, maxIsland);
+        const py = getArenaTerrainY(px, pz);
+        if (py >= 0.08 && !isInsideSolidCollider(px, py, pz, 0.72)) {
+          out.set(px, py, pz);
+          return;
+        }
+      }
+      out.set(0, Math.max(0.08, getArenaTerrainY(0, 0)), 0);
     };
 
     const startPlayerDeath = (fallDirXZ: THREE.Vector3, pendingFinish: boolean) => {
@@ -1719,34 +2025,53 @@ export function BlockForceGame({
         [10, 16],
         [-32, -2],
         [32, -2],
-        [-18, 10],
+        [-14, 13],
         [22, 11],
       ];
       for (let i = 0; i < count; i++) {
         const sp = spawns[i % spawns.length];
         const variant: 'raider' | 'heavy' = i % 3 === 2 && waveNum >= 2 ? 'heavy' : 'raider';
+        const botWeapon: 'ak47' | 'm870' = (i + (waveNum % 2)) % 2 === 1 ? 'm870' : 'ak47';
         const botId = nextId++;
-        const rig = createEnemyBot(variant, undefined, botId);
-        const pos = new THREE.Vector3(
-          sp[0] + (Math.random() - 0.5) * 1.6,
-          0,
-          sp[1] + (Math.random() - 0.5) * 1.6,
-        );
+        const rig = createEnemyBot(variant, undefined, botId, botWeapon);
+        const sx = sp[0] + (Math.random() - 0.5) * 1.6;
+        const sz = sp[1] + (Math.random() - 0.5) * 1.6;
+        const sy = Math.max(0, getArenaTerrainY(sx, sz));
+        const pos = new THREE.Vector3(sx, sy, sz);
         rig.group.position.copy(pos);
         volumetricFog.applyToObject(rig.group);
         dynamicGroup.add(rig.group);
         const maxHp = variant === 'heavy' ? 125 + waveNum * 15 : 65 + waveNum * 10;
+        const initYaw = Math.atan2(playerPos.x - sx, playerPos.z - sz);
+        const maxAmmo = botWeapon === 'm870' ? 6 : variant === 'heavy' ? 18 : 12;
         enemies.push({
           id: botId,
           rig,
           pos,
           hp: maxHp,
           maxHp,
-          speed: variant === 'heavy' ? 2.1 : 3.0 + waveNum * 0.25,
-          fireTimer: 1.2 + Math.random() * 1.4,
+          speed: variant === 'heavy' ? 2.15 : 3.05 + waveNum * 0.22,
+          fireTimer: 0.9 + Math.random() * 1.2,
           strafeDir: Math.random() > 0.5 ? 1 : -1,
           variant,
+          weaponId: botWeapon,
           walkPhase: Math.random() * Math.PI * 2,
+          aiState: Math.random() > 0.5 ? 'flank' : 'patrol',
+          aiTimer: 2.0 + Math.random() * 2.5,
+          yaw: initYaw + (Math.random() - 0.5) * 1.4,
+          lastSeenPos: playerPos.clone(),
+          seenTimer: 0,
+          coverTarget: pos.clone(),
+          hasCoverTarget: false,
+          hurtTimer: 0,
+          crouching: false,
+          ammo: maxAmmo,
+          maxAmmo,
+          reloadTimer: 0,
+          burstLeft: botWeapon === 'm870' ? 1 : 2 + Math.floor(Math.random() * 3),
+          patrolTarget: new THREE.Vector3(sx + (Math.random() - 0.5) * 14, sy, sz + (Math.random() - 0.5) * 14),
+          scanPhase: Math.random() * Math.PI * 2,
+          glanceTimer: 1.5 + Math.random() * 2.0,
         });
       }
       banner = `Wave ${waveNum}`;
@@ -1763,7 +2088,8 @@ export function BlockForceGame({
         [12, 3.0, -16, 1.3, 4.0],
       ];
       for (let i = 0; i < rows.length; i++) {
-        const [x, y, z, spd, amp] = rows[i];
+        const [x, yOff, z, spd, amp] = rows[i];
+        const y = Math.max(0, getArenaTerrainY(x, z)) + yOff;
         const mesh = new THREE.Mesh(targetGeo, targetMat);
         mesh.position.set(x, y, z);
         mesh.castShadow = true;
@@ -1790,6 +2116,11 @@ export function BlockForceGame({
         rg.dispose();
       });
       ragdolls.length = 0;
+      droppedWeapons.forEach((dw) => {
+        dynamicGroup.remove(dw.pivot);
+        dw.dispose();
+      });
+      droppedWeapons.length = 0;
       targets.forEach((t) => dynamicGroup.remove(t.mesh));
       targets.length = 0;
       projectiles.forEach((p) => dynamicGroup.remove(p.mesh));
@@ -2311,12 +2642,15 @@ export function BlockForceGame({
 
     const resetDuelSpawn = (roundNum: number) => {
       clearDynamicEntities();
-      const mySpawnZ = duelMySlot === 0 ? 18 : -18;
+      const mySpawnX = duelMySlot === 0 ? 0 : -3;
+      const mySpawnZ = duelMySlot === 0 ? 26 : -24;
       const mySpawnYaw = duelMySlot === 0 ? 0 : Math.PI;
-      const oppSpawnZ = duelMySlot === 0 ? -18 : 18;
+      const oppSpawnX = duelMySlot === 0 ? -3 : 0;
+      const oppSpawnZ = duelMySlot === 0 ? -24 : 26;
       const oppSpawnYaw = duelMySlot === 0 ? Math.PI : 0;
 
-      playerPos.set(0, PLAYER_HEIGHT, mySpawnZ);
+      const myGroundY = Math.max(0, getArenaTerrainY(mySpawnX, mySpawnZ));
+      playerPos.set(mySpawnX, myGroundY + PLAYER_HEIGHT, mySpawnZ);
       playerVel.set(0, 0, 0);
       playerHorizVel.set(0, 0, 0);
       yaw = mySpawnYaw;
@@ -2346,7 +2680,11 @@ export function BlockForceGame({
       deathPendingFinish = false;
       deathTimer = 0;
       deathEyeClose = 0;
-      vmPivot.visible = true;
+      vmPivot.visible = cameraModeRef.current !== 'tpp';
+      tppSafeArmDist = 2.35;
+      tppSmoothStrafeLag = 0;
+      tppSmoothSprintBlend = 0;
+      tppCamBlend = cameraModeRef.current === 'tpp' ? 1 : 0;
       camera.fov = account.settings.fov;
       camera.updateProjectionMatrix();
       updateEyelidOverlayDom(0);
@@ -2356,9 +2694,10 @@ export function BlockForceGame({
       });
       ragdolls.length = 0;
 
-      oppPos.set(0, 0, oppSpawnZ);
-      oppTarget.x = 0;
-      oppTarget.y = 0;
+      const oppGroundY = Math.max(0, getArenaTerrainY(oppSpawnX, oppSpawnZ));
+      oppPos.set(oppSpawnX, oppGroundY, oppSpawnZ);
+      oppTarget.x = oppSpawnX;
+      oppTarget.y = oppGroundY;
       oppTarget.z = oppSpawnZ;
       oppTarget.yaw = oppSpawnYaw;
       oppTarget.pitch = 0;
@@ -2378,7 +2717,7 @@ export function BlockForceGame({
           dt: 0,
         });
       }
-      ak47Rig?.playAction(
+      playPlayerWeaponAction(
         primaryWeapon.id === 'm870'
           ? 'animation.m870.fp.draw'
           : `animation.${weaponAnimPrefix}.draw`,
@@ -2394,15 +2733,18 @@ export function BlockForceGame({
       deathTimer = 0;
       deathEyeClose = 0;
       duelOppRagdollSpawned = false;
-      vmPivot.visible = true;
+      vmPivot.visible = cameraModeRef.current !== 'tpp';
+      tppSafeArmDist = 2.35;
+      tppSmoothStrafeLag = 0;
+      tppSmoothSprintBlend = 0;
+      tppCamBlend = cameraModeRef.current === 'tpp' ? 1 : 0;
       camera.fov = account.settings.fov;
       camera.updateProjectionMatrix();
       updateEyelidOverlayDom(0);
-      playerPos.set(
-        0,
-        PLAYER_HEIGHT,
-        mode === 'duel' ? (duelMySlot === 0 ? 26 : -18) : mode === 'target_range' ? 12 : 24,
-      );
+      const startX = mode === 'duel' ? (duelMySlot === 0 ? 0 : -3) : mode === 'target_range' ? -8 : 0;
+      const startZ = mode === 'duel' ? (duelMySlot === 0 ? 26 : -24) : mode === 'target_range' ? 2 : 26;
+      const startGroundY = Math.max(0, getArenaTerrainY(startX, startZ));
+      playerPos.set(startX, startGroundY + PLAYER_HEIGHT, startZ);
       playerVel.set(0, 0, 0);
       playerHorizVel.set(0, 0, 0);
       yaw = mode === 'duel' && duelMySlot === 1 ? Math.PI : 0;
@@ -2472,7 +2814,7 @@ export function BlockForceGame({
       damageFlash = 0;
       waveTransitionTimer = 0;
       pausedRef.current = false;
-      ak47Rig?.playAction(
+      playPlayerWeaponAction(
         primaryWeapon.id === 'm870'
           ? 'animation.m870.fp.draw'
           : `animation.${weaponAnimPrefix}.draw`,
@@ -2513,6 +2855,14 @@ export function BlockForceGame({
     const _muzzlePos = new THREE.Vector3();
     const _rayDir = new THREE.Vector3();
     const _bulletDir = new THREE.Vector3();
+    const _tppAnchor = new THREE.Vector3();
+    const _tppShoulder = new THREE.Vector3();
+    const _tppDesired = new THREE.Vector3();
+    const _tppArmDir = new THREE.Vector3();
+    const _tppCamPos = new THREE.Vector3();
+    const _tppTargetPt = new THREE.Vector3();
+    const _probeOrigin = new THREE.Vector3();
+    let tppCamInitialized = false;
 
     const finishGame = (victory: boolean) => {
       if (gameOver) return;
@@ -2761,8 +3111,9 @@ export function BlockForceGame({
                 });
                 soundEngine.playBlockDrop(2);
               } else {
+                const placedBaseY = Math.max(0, getArenaTerrainY(pkt.x, pkt.z));
                 const mesh = new THREE.Mesh(blockGeo, placedMat);
-                mesh.position.set(pkt.x, 0.8, pkt.z);
+                mesh.position.set(pkt.x, placedBaseY + 0.8, pkt.z);
                 mesh.castShadow = true;
                 mesh.receiveShadow = true;
                 dynamicGroup.add(mesh);
@@ -2770,8 +3121,8 @@ export function BlockForceGame({
                 colliders.push({
                   minX: pkt.x - 0.9,
                   maxX: pkt.x + 0.9,
-                  minY: 0,
-                  maxY: 1.6,
+                  minY: placedBaseY,
+                  maxY: placedBaseY + 1.6,
                   minZ: pkt.z - 0.9,
                   maxZ: pkt.z + 0.9,
                   mesh,
@@ -2870,24 +3221,190 @@ export function BlockForceGame({
       };
     };
 
-    const resolveHorizontal = (pos: THREE.Vector3, radius: number) => {
-      const bound = ARENA_HALF - 2.6;
-      pos.x = Math.max(-bound, Math.min(bound, pos.x));
-      pos.z = Math.max(-bound, Math.min(bound, pos.z));
+    // Compute highest walkable surface (terrain + solid block/crate/boulder/roof tops) under the player's footprint
+    const getSupportSurfaceY = (
+      x: number,
+      z: number,
+      footY: number,
+      maxStepUp: number,
+      radius: number,
+    ): number => {
+      const limitY = footY + maxStepUp;
+      let bestY = Math.max(0, getArenaTerrainY(x, z));
+      if (bestY > limitY) bestY = 0;
+
+      const r = radius * 0.72;
+      const d = r * 0.7071;
+      const samplePts: ReadonlyArray<[number, number]> = [
+        [r, 0], [-r, 0], [0, r], [0, -r],
+        [d, d], [d, -d], [-d, d], [-d, -d],
+      ];
+      for (const [ox, oz] of samplePts) {
+        const tY = getArenaTerrainY(x + ox, z + oz);
+        if (tY >= 0 && tY <= limitY && tY > bestY) {
+          bestY = tY;
+        }
+      }
+
+      const pad = radius * 0.76;
       for (let i = 0; i < colliders.length; i++) {
         const c = colliders[i];
         if (c.walkSolid === false) continue;
-        if (pos.y - PLAYER_HEIGHT >= c.maxY - 0.1 || pos.y < c.minY) continue;
-        const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));
-        const cz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
-        const dx = pos.x - cx;
-        const dz = pos.z - cz;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < radius * radius) {
-          const dist = Math.sqrt(dSq) || 0.001;
-          const overlap = radius - dist;
-          pos.x += (dx / dist) * overlap;
-          pos.z += (dz / dist) * overlap;
+        if (c.maxY <= bestY || c.maxY > limitY) continue;
+        if (x + pad > c.minX && x - pad < c.maxX && z + pad > c.minZ && z - pad < c.maxZ) {
+          bestY = c.maxY;
+        }
+      }
+      return bestY;
+    };
+
+    const getCeilingLimitY = (
+      x: number,
+      z: number,
+      footY: number,
+      eyeOffset: number,
+      radius: number,
+    ): number => {
+      const pad = radius * 0.62;
+      const headTop = footY + eyeOffset + 0.16;
+      let ceilY = Infinity;
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (c.walkSolid === false) continue;
+        if (c.minY < footY + 0.55 || c.minY > headTop) continue;
+        if (x + pad > c.minX && x - pad < c.maxX && z + pad > c.minZ && z - pad < c.maxZ) {
+          if (c.minY < ceilY) ceilY = c.minY;
+        }
+      }
+      return ceilY;
+    };
+
+    const hasHeadroomAt = (
+      x: number,
+      z: number,
+      baseFootY: number,
+      eyeOffset: number,
+      radius: number,
+    ): boolean => {
+      const pad = radius * 0.62;
+      const topY = baseFootY + eyeOffset + 0.08;
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (c.walkSolid === false) continue;
+        if (c.minY < topY && c.maxY > baseFootY + 0.18) {
+          if (x + pad > c.minX && x - pad < c.maxX && z + pad > c.minZ && z - pad < c.maxZ) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+
+    const pushOutFromCell = (pos: THREE.Vector3, ix: number, iz: number, radius: number) => {
+      const minX = ix;
+      const maxX = ix + 1;
+      const minZ = iz;
+      const maxZ = iz + 1;
+      const cx = Math.max(minX, Math.min(pos.x, maxX));
+      const cz = Math.max(minZ, Math.min(pos.z, maxZ));
+      const dx = pos.x - cx;
+      const dz = pos.z - cz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > 1e-6 && dSq < radius * radius) {
+        const dist = Math.sqrt(dSq);
+        const overlap = radius - dist;
+        pos.x += (dx / dist) * overlap;
+        pos.z += (dz / dist) * overlap;
+      } else if (dSq <= 1e-6) {
+        // Center landed inside block: push out along exact minimum penetration axis
+        const dLeft = Math.abs(pos.x - minX);
+        const dRight = Math.abs(maxX - pos.x);
+        const dBack = Math.abs(pos.z - minZ);
+        const dFront = Math.abs(maxZ - pos.z);
+        const m = Math.min(dLeft, dRight, dBack, dFront);
+        if (m === dLeft) pos.x = minX - radius;
+        else if (m === dRight) pos.x = maxX + radius;
+        else if (m === dBack) pos.z = minZ - radius;
+        else pos.z = maxZ + radius;
+      }
+    };
+
+    const resolveHorizontal = (
+      pos: THREE.Vector3,
+      radius: number,
+      footYOverride?: number,
+      isAirborne = false,
+      eyeOffset = PLAYER_HEIGHT,
+    ) => {
+      const bound = PLAYABLE_BOUND;
+      pos.x = Math.max(-bound, Math.min(bound, pos.x));
+      pos.z = Math.max(-bound, Math.min(bound, pos.z));
+
+      const footY = footYOverride !== undefined ? footYOverride : pos.y - eyeOffset;
+      const headY = footY + eyeOffset;
+
+      // Grounded players smoothly auto-step up 1-block ledges (if headroom clears);
+      // airborne players must jump close to the top before crossing the side wall (prevents clipping inside blocks!)
+      const stepLimit = isAirborne ? footY + 0.25 : footY + 1.05;
+      const diag = radius * 0.7071;
+      const sampleOffsets: ReadonlyArray<[number, number]> = [
+        [0, 0],
+        [radius, 0], [-radius, 0], [0, radius], [0, -radius],
+        [diag, diag], [diag, -diag], [-diag, diag], [-diag, -diag],
+      ];
+
+      for (const [ox, oz] of sampleOffsets) {
+        const sx = pos.x + ox;
+        const sz = pos.z + oz;
+        const tY = getArenaTerrainY(sx, sz);
+        const blockedByCliff = tY > stepLimit;
+        const blockedByCeiling =
+          !isAirborne && tY > footY + 0.08 && tY <= stepLimit && !hasHeadroomAt(sx, sz, tY, eyeOffset, radius * 0.55);
+        if (tY < 0 || blockedByCliff || blockedByCeiling) {
+          pushOutFromCell(pos, Math.floor(sx), Math.floor(sz), radius);
+        }
+      }
+
+      // Two-pass AABB collision resolution prevents corner-snagging & climbing penetration into crates/walls/boulders
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < colliders.length; i++) {
+          const c = colliders[i];
+          if (c.walkSolid === false) continue;
+          if (footY >= c.maxY - 0.06 || headY <= c.minY + 0.04) continue;
+          // Allow grounded auto-step-up onto 1-block crates/steps when headroom above them is clear
+          if (
+            !isAirborne &&
+            c.maxY <= footY + 1.05 &&
+            c.maxY > footY + 0.06 &&
+            hasHeadroomAt(pos.x, pos.z, c.maxY, eyeOffset, radius * 0.55)
+          ) {
+            continue;
+          }
+          // When jumping near the very top edge of a block, allow sliding cleanly onto its top face
+          if (isAirborne && c.maxY <= footY + 0.25) continue;
+
+          const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));
+          const cz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
+          const dx = pos.x - cx;
+          const dz = pos.z - cz;
+          const dSq = dx * dx + dz * dz;
+          if (dSq > 1e-6 && dSq < radius * radius) {
+            const dist = Math.sqrt(dSq);
+            const overlap = radius - dist;
+            pos.x += (dx / dist) * overlap;
+            pos.z += (dz / dist) * overlap;
+          } else if (dSq <= 1e-6) {
+            // Exact minimum-axis push-out if player center ever touches inside a solid collider
+            const dLeft = Math.abs(pos.x - c.minX);
+            const dRight = Math.abs(c.maxX - pos.x);
+            const dBack = Math.abs(pos.z - c.minZ);
+            const dFront = Math.abs(c.maxZ - pos.z);
+            const m = Math.min(dLeft, dRight, dBack, dFront);
+            if (m === dLeft) pos.x = c.minX - radius;
+            else if (m === dRight) pos.x = c.maxX + radius;
+            else if (m === dBack) pos.z = c.minZ - radius;
+            else pos.z = c.maxZ + radius;
+          }
         }
       }
     };
@@ -2939,7 +3456,7 @@ export function BlockForceGame({
         // Padded safety timeout; real per-shell reload transitions are driven by onActionFinished
         reloadTimer = 0.46 + m870ReloadShellsRemaining * 0.61 + (isEmpty ? 1.01 : 0.66) + 0.8;
         if (ak47Rig) {
-          ak47Rig.playAction('animation.m870.fp.reload_start');
+          playPlayerWeaponAction('animation.m870.fp.reload_start');
         } else {
           soundEngine.playReload();
         }
@@ -2954,7 +3471,7 @@ export function BlockForceGame({
           ? `animation.${weaponAnimPrefix}.tacreload_ads`
           : `animation.${weaponAnimPrefix}.tacreload`;
       if (ak47Rig) {
-        ak47Rig.playAction(clipName);
+        playPlayerWeaponAction(clipName);
       } else {
         soundEngine.playReload();
         if (isEmpty && w.id === 'ak47') spawnDroppedMag();
@@ -2965,11 +3482,17 @@ export function BlockForceGame({
       const wallHit = raycastColliders(origin, dir, maxDist, false);
       let best = wallHit ? wallHit.dist : maxDist;
 
-      // Include arena floor plane (y = 0) so downward shots converge on the ground under crosshair
-      if (dir.y < -1e-4 && origin.y > 0.01) {
-        const floorT = -origin.y / dir.y;
-        if (floorT > 0 && floorT < best) {
-          best = floorT;
+      // Sample terrain surface under downward crosshair rays so shots converge cleanly on hills
+      if (dir.y < -1e-4) {
+        const probeMax = Math.min(best, maxDist, 64);
+        for (let t = 1.0; t < probeMax; t += 0.85) {
+          const px = origin.x + dir.x * t;
+          const py = origin.y + dir.y * t;
+          const pz = origin.z + dir.z * t;
+          if (py <= getArenaTerrainY(px, pz)) {
+            best = t;
+            break;
+          }
         }
       }
 
@@ -3027,8 +3550,35 @@ export function BlockForceGame({
       return best;
     };
 
+    const setMuzzleFlashLayer = (layer: 0 | 1) => {
+      if (lastMuzzleFlashLayer === layer) return;
+      lastMuzzleFlashLayer = layer;
+      muzzleFlashMesh.traverse((o) => {
+        o.layers.set(layer);
+      });
+    };
+
     // Keeps world-space muzzle flash & point light safely clear of the camera near plane and close cover
     const syncMuzzleFlashTransform = () => {
+      const isTppMuzzle =
+        cameraModeRef.current === 'tpp' && !(primaryWeapon.id === 'awp' && adsBlend > 0.72);
+      if (isTppMuzzle) {
+        setMuzzleFlashLayer(0);
+        if (muzzleFlashTimer <= 0) {
+          muzzleFlashMesh.visible = false;
+          return;
+        }
+        if (!fpBody.getMuzzleWorldPosition(_muzzlePos)) {
+          _muzzlePos.copy(playerPos).addScaledVector(_aimDir, 0.75).addScaledVector(_right, 0.24);
+          _muzzlePos.y -= 0.22;
+        }
+        muzzleFlashMesh.position.copy(_muzzlePos);
+        muzzleFlashMesh.visible = true;
+        muzzleFlashLight.position.copy(_muzzlePos).addScaledVector(_aimDir, 0.16);
+        return;
+      }
+
+      setMuzzleFlashLayer(1);
       if (muzzleFlashTimer <= 0 || !ak47Rig || wallClampDist < 0.48) {
         muzzleFlashMesh.visible = false;
         return;
@@ -3093,9 +3643,10 @@ export function BlockForceGame({
       muzzleLightIntensity = 3.6;
       shotsFired += 1;
       soundEngine.playShot(w.id);
+      fpBody.triggerRecoil();
 
       fireAlt = !fireAlt;
-      ak47Rig?.playAction(
+      playPlayerWeaponAction(
         w.id === 'm870'
           ? 'animation.m870.shoot.nsight'
           : fireAlt
@@ -3115,20 +3666,32 @@ export function BlockForceGame({
       }
 
       camera.getWorldDirection(_aimDir);
-      _muzzlePos.copy(camera.position).addScaledVector(_aimDir, Math.max(0.46, Math.min(0.85, wallClampDist - 0.14)));
-      _muzzlePos.y -= 0.08;
-      if (ak47Rig) {
+      const isTppShot = cameraModeRef.current === 'tpp' && !(w.id === 'awp' && adsBlend > 0.72);
+      if (isTppShot && fpBody.getMuzzleWorldPosition(_muzzlePos)) {
         muzzleFlashMesh.rotation.set(
           Math.random() * Math.PI,
           Math.random() * Math.PI,
           Math.random() * Math.PI,
         );
-        muzzleFlashMesh.scale.setScalar(0.78 + Math.random() * 0.28);
+        muzzleFlashMesh.scale.setScalar(0.85 + Math.random() * 0.28);
         syncMuzzleFlashTransform();
         muzzleFlashLight.intensity = muzzleLightIntensity;
       } else {
-        muzzleFlashLight.position.copy(_muzzlePos);
-        muzzleFlashLight.intensity = muzzleLightIntensity;
+        _muzzlePos.copy(camera.position).addScaledVector(_aimDir, Math.max(0.46, Math.min(0.85, wallClampDist - 0.14)));
+        _muzzlePos.y -= 0.08;
+        if (ak47Rig) {
+          muzzleFlashMesh.rotation.set(
+            Math.random() * Math.PI,
+            Math.random() * Math.PI,
+            Math.random() * Math.PI,
+          );
+          muzzleFlashMesh.scale.setScalar(0.78 + Math.random() * 0.28);
+          syncMuzzleFlashTransform();
+          muzzleFlashLight.intensity = muzzleLightIntensity;
+        } else {
+          muzzleFlashLight.position.copy(_muzzlePos);
+          muzzleFlashLight.intensity = muzzleLightIntensity;
+        }
       }
 
       spawnGunSmoke(_muzzlePos, _aimDir);
@@ -3139,6 +3702,16 @@ export function BlockForceGame({
         isCleanFirstShot && w.pellets <= 1
           ? 0
           : (w.spread * spreadAdsMult + sprayHeat * sprayHeat * w.maxSpraySpread * sprayAdsMult) * spreadCrouchMult;
+
+      const tppPlayerPlaneDist = isTppShot
+        ? Math.max(
+            0.25,
+            (playerPos.x - camera.position.x) * _aimDir.x +
+              (playerPos.y - camera.position.y) * _aimDir.y +
+              (playerPos.z - camera.position.z) * _aimDir.z +
+              0.35,
+          )
+        : 0;
 
       for (let p = 0; p < w.pellets; p++) {
         _rayDir.copy(_aimDir);
@@ -3179,12 +3752,29 @@ export function BlockForceGame({
           }
         }
 
-        // Spawn and propel bullet directly along the exact crosshair ray so steep downward & close shots
-        // emerge cleanly at the crosshair position and hit the exact spot aimed at
-        const aimDist = findClosestCrosshairDist(camera.position, _rayDir, 65);
-        const spawnDist = Math.min(0.65, Math.max(0.05, aimDist * 0.35));
-        _tmpV2.copy(camera.position).addScaledVector(_rayDir, spawnDist);
-        _bulletDir.copy(_rayDir);
+        if (isTppShot) {
+          // Converge bullets cleanly from the operator's 3D barrel onto the exact world target under center crosshair
+          _probeOrigin.copy(camera.position).addScaledVector(_rayDir, tppPlayerPlaneDist);
+          const aimDist = findClosestCrosshairDist(_probeOrigin, _rayDir, 65);
+          _tppTargetPt.copy(_probeOrigin).addScaledVector(_rayDir, aimDist);
+          if (!fpBody.getMuzzleWorldPosition(_tmpV2)) {
+            _tmpV2.copy(playerPos).addScaledVector(_rayDir, 0.72).addScaledVector(_right, 0.24);
+            _tmpV2.y -= 0.18;
+          }
+          _bulletDir.copy(_tppTargetPt).sub(_tmpV2);
+          if (_bulletDir.lengthSq() < 0.04) {
+            _bulletDir.copy(_rayDir);
+          } else {
+            _bulletDir.normalize();
+          }
+        } else {
+          // Spawn and propel bullet directly along the exact crosshair ray so steep downward & close shots
+          // emerge cleanly at the crosshair position and hit the exact spot aimed at
+          const aimDist = findClosestCrosshairDist(camera.position, _rayDir, 65);
+          const spawnDist = Math.min(0.65, Math.max(0.05, aimDist * 0.35));
+          _tmpV2.copy(camera.position).addScaledVector(_rayDir, spawnDist);
+          _bulletDir.copy(_rayDir);
+        }
 
         const mesh = createBulletObject(true);
         mesh.position.copy(_tmpV2);
@@ -3230,7 +3820,10 @@ export function BlockForceGame({
         // Clone shared TNT materials once per primed bomb so fuse blinking doesn't affect others
         const bombMats = tntMats.map((m) => m.clone());
         const mesh = new THREE.Mesh(tntGeo, bombMats);
-        const start = camera.position.clone().addScaledVector(_aimDir, 0.9);
+        const start =
+          cameraModeRef.current === 'tpp'
+            ? playerPos.clone().addScaledVector(_aimDir, 0.85).addScaledVector(_right, 0.24)
+            : camera.position.clone().addScaledVector(_aimDir, 0.9);
         mesh.position.copy(start);
         mesh.castShadow = true;
         dynamicGroup.add(mesh);
@@ -3259,8 +3852,9 @@ export function BlockForceGame({
         const horiz = new THREE.Vector3(_aimDir.x, 0, _aimDir.z).normalize();
         const bx = playerPos.x + horiz.x * 2.6;
         const bz = playerPos.z + horiz.z * 2.6;
+        const placedBaseY = Math.max(0, getArenaTerrainY(bx, bz));
         const mesh = new THREE.Mesh(blockGeo, placedMat);
-        mesh.position.set(bx, 0.8, bz);
+        mesh.position.set(bx, placedBaseY + 0.8, bz);
         mesh.rotation.y = Math.atan2(horiz.x, horiz.z);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -3278,8 +3872,8 @@ export function BlockForceGame({
         colliders.push({
           minX: bx - halfX,
           maxX: bx + halfX,
-          minY: 0,
-          maxY: 1.6,
+          minY: placedBaseY,
+          maxY: placedBaseY + 1.6,
           minZ: bz - halfZ,
           maxZ: bz + halfZ,
           mesh,
@@ -3287,7 +3881,7 @@ export function BlockForceGame({
           walkSolid: true,
         });
         if (mode === 'duel' && duelRoomId) {
-          multiplayerClient.sendDuelPlaceBlock(duelRoomId, tacticalKit.id, bx, 0.8, bz);
+          multiplayerClient.sendDuelPlaceBlock(duelRoomId, tacticalKit.id, bx, placedBaseY + 0.8, bz);
         }
         soundEngine.playBlockDrop(0);
       }
@@ -3664,7 +4258,7 @@ export function BlockForceGame({
             blastFlashLight.intensity = 0;
           }
 
-          // Drop weapon viewmodel out of hand as player collapses
+          // Drop weapon viewmodel out of hand as player collapses (hidden in TPP)
           const dropT = THREE.MathUtils.clamp(deathTimer / 0.52, 0, 1);
           vmPivot.position.set(
             vmBasePos.x + deathSideSign * dropT * 0.14,
@@ -3672,7 +4266,7 @@ export function BlockForceGame({
             vmBasePos.z + dropT * 0.12,
           );
           vmPivot.rotation.set(-dropT * 0.65, deathSideSign * dropT * 0.4, deathSideSign * dropT * 0.85);
-          vmPivot.visible = dropT < 0.95;
+          vmPivot.visible = cameraModeRef.current !== 'tpp' && dropT < 0.95;
 
           deathEyeClose = evaluateEyelidClose(deathTimer);
           const targetDeathFov = account.settings.fov - deathEyeClose * 8;
@@ -3740,7 +4334,7 @@ export function BlockForceGame({
               !isInspectAction(activeAnim) &&
               ak47Rig
             ) {
-              ak47Rig.playAction(
+              playPlayerWeaponAction(
                 primaryWeapon.id === 'm870'
                   ? 'animation.m870.fp.inspect'
                   : ammo > 0
@@ -3784,7 +4378,16 @@ export function BlockForceGame({
             inputRef.current.keys.has('ControlRight') ||
             inputRef.current.keys.has('KeyC');
         crouchBlend = THREE.MathUtils.damp(crouchBlend, wantCrouch ? 1 : 0, 9.0, dt);
-        targetEyeHeight = THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend);
+        const curEyeOffset = THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend);
+        const prevFootY = Math.max(0, playerPos.y - curEyeOffset);
+        const curGroundY = getSupportSurfaceY(
+          playerPos.x,
+          playerPos.z,
+          prevFootY,
+          grounded ? 1.05 : 0.25,
+          PLAYER_RADIUS,
+        );
+        targetEyeHeight = curGroundY + curEyeOffset;
 
         const prevPosX = playerPos.x;
         const prevPosZ = playerPos.z;
@@ -3805,6 +4408,17 @@ export function BlockForceGame({
         const speed = Math.max(1.05, baseSpeed * adsSpeedMult * armorMobilityMult);
         playerPos.x += _moveVec.x * speed * dt;
         playerPos.z += _moveVec.z * speed * dt;
+        resolveHorizontal(playerPos, PLAYER_RADIUS, prevFootY, !grounded, curEyeOffset);
+
+        // Refresh full walkable support height (terrain + solid crates/boulders/roofs/cover blocks)
+        const postGroundY = getSupportSurfaceY(
+          playerPos.x,
+          playerPos.z,
+          prevFootY,
+          grounded ? 1.05 : 0.25,
+          PLAYER_RADIUS,
+        );
+        targetEyeHeight = postGroundY + curEyeOffset;
 
         if (!duelFrozen && inputRef.current.wantJump && grounded) {
           playerVel.y = 8.6;
@@ -3812,13 +4426,45 @@ export function BlockForceGame({
         }
         inputRef.current.wantJump = false;
 
+        // Drop smoothly off ledges higher than 1.15 blocks instead of snapping down
+        if (grounded && prevFootY - postGroundY > 1.15) {
+          grounded = false;
+        }
+
         if (grounded) {
-          playerPos.y = targetEyeHeight;
+          // Snap physics playerPos.y UP immediately onto stepped blocks so body never clips inside a solid block;
+          // apply a clamped visual-only camera offset for silky smooth stair/hill climbing!
+          const stepDiff = targetEyeHeight - playerPos.y;
+          if (stepDiff > 0.04) {
+            playerPos.y = targetEyeHeight;
+            stepCamOffsetY = THREE.MathUtils.clamp(stepCamOffsetY - stepDiff, -0.45, 0);
+          } else {
+            playerPos.y = THREE.MathUtils.damp(playerPos.y, targetEyeHeight, 18, dt);
+            if (Math.abs(playerPos.y - targetEyeHeight) < 0.005) {
+              playerPos.y = targetEyeHeight;
+            }
+          }
           playerVel.y = 0;
         } else {
           const preLandVy = playerVel.y;
           playerVel.y -= 23.5 * dt;
           playerPos.y += playerVel.y * dt;
+
+          // Prevent jumping head straight through roofs, porch overhangs & lintels
+          if (playerVel.y > 0) {
+            const ceilY = getCeilingLimitY(
+              playerPos.x,
+              playerPos.z,
+              Math.max(0, playerPos.y - curEyeOffset),
+              curEyeOffset,
+              PLAYER_RADIUS,
+            );
+            if (playerPos.y + 0.14 > ceilY) {
+              playerPos.y = Math.max(prevFootY + curEyeOffset, ceilY - 0.14);
+              playerVel.y = 0;
+            }
+          }
+
           if (playerPos.y <= targetEyeHeight) {
             playerPos.y = targetEyeHeight;
             if (!wasGrounded && preLandVy < -2.2) {
@@ -3829,8 +4475,9 @@ export function BlockForceGame({
             grounded = true;
           }
         }
+        stepCamOffsetY = THREE.MathUtils.damp(stepCamOffsetY, 0, 22, dt);
+        if (Math.abs(stepCamOffsetY) < 0.002) stepCamOffsetY = 0;
         wasGrounded = grounded;
-        resolveHorizontal(playerPos, PLAYER_RADIUS);
 
         // Player blast knockback & horizontal friction when airborne or knocked
         playerVel.x = THREE.MathUtils.damp(playerVel.x, 0, 7.5, dt);
@@ -3838,7 +4485,13 @@ export function BlockForceGame({
         if (Math.abs(playerVel.x) > 0.02 || Math.abs(playerVel.z) > 0.02) {
           playerPos.x += playerVel.x * dt;
           playerPos.z += playerVel.z * dt;
-          resolveHorizontal(playerPos, PLAYER_RADIUS);
+          resolveHorizontal(
+            playerPos,
+            PLAYER_RADIUS,
+            Math.max(0, playerPos.y - curEyeOffset),
+            !grounded,
+            curEyeOffset,
+          );
         }
 
         // Actual horizontal displacement speed (stops head bob when pushing against a wall & feeds shell inheritance)
@@ -3856,6 +4509,10 @@ export function BlockForceGame({
           playerHorizVel.set(0, 0, 0);
         }
 
+        const isTppCam = cameraModeRef.current === 'tpp';
+        const isAwpFullScope = primaryWeapon.id === 'awp' && adsBlend > 0.72;
+        const tppActive = isTppCam && !isAwpFullScope;
+
         // Base camera look + dynamic weapon recoil kick
         const effPitch = THREE.MathUtils.clamp(pitch + recoilCamPitch, -1.15, 1.15);
         const effYaw = yaw + recoilCamYaw;
@@ -3863,12 +4520,6 @@ export function BlockForceGame({
         _camEuler.set(effPitch, effYaw, 0, 'YXZ');
         camera.quaternion.setFromEuler(_camEuler);
         camera.getWorldDirection(_aimDir);
-
-        // Wall distance probe for muzzle flash positioning against nearby cover
-        const wallProbe = raycastColliders(camera.position, _aimDir, 1.85, false);
-        const floorProbeDist =
-          _aimDir.y < -1e-4 && camera.position.y > 0.01 ? -camera.position.y / _aimDir.y : 99;
-        wallClampDist = Math.min(wallProbe ? wallProbe.dist : 99, floorProbeDist);
 
         // Weapon cooldown, spray bloom recovery & recoil decay driven by weapon stats
         const wActive = getCurrentWeapon();
@@ -3878,7 +4529,7 @@ export function BlockForceGame({
           if (boltDelayTimer <= 0) {
             boltDelayTimer = -1;
             if (!reloading && ammo > 0 && wActive.id === 'awp') {
-              ak47Rig?.playAction('animation.ai_awp.bolt');
+              playPlayerWeaponAction('animation.ai_awp.bolt');
             }
           }
         }
@@ -3920,11 +4571,14 @@ export function BlockForceGame({
         const moveDampOut = THREE.MathUtils.lerp(8.2, 6.2, crouchBlend);
         moveBlend = THREE.MathUtils.damp(moveBlend, targetMoveBlend, targetMoveBlend > moveBlend ? moveDampIn : moveDampOut, dt);
         groundedBlend = THREE.MathUtils.damp(groundedBlend, grounded ? 1 : 0, 10.5, dt);
-        // Drive stride frequency from actual world speed so crouching bob matches slow steps (~3.5 rad/s crouch, ~10.4 rad/s walk)
-        const gaitSpeedRatio = THREE.MathUtils.clamp(actualSpeed / baseWalkSpeed, 0, 1.35);
-        const strideRate = THREE.MathUtils.lerp(2.2 + gaitSpeedRatio * 8.2, 1.6 + gaitSpeedRatio * 6.2, crouchBlend);
-        if (grounded && actualSpeed > 0.12) {
-          stridePhase += dt * strideRate;
+        // Lock stride phase to physical step arc length (~1.08m walk .. ~1.45m sprint) & glide to a planted rest on stop
+        const playerSprintFactor = THREE.MathUtils.smoothstep(actualSpeed, 3.4, 5.9);
+        const playerStepLen = THREE.MathUtils.lerp(1.08, 1.45, playerSprintFactor) * (1 - crouchBlend * 0.22);
+        if (grounded && actualSpeed > 0.14) {
+          stridePhase += (dt * actualSpeed * Math.PI) / Math.max(0.55, playerStepLen);
+        } else if (grounded) {
+          const nearestRest = Math.round(stridePhase / Math.PI) * Math.PI;
+          stridePhase = THREE.MathUtils.damp(stridePhase, nearestRest, 8.5, dt);
         }
         // Subtle body banking while strafing left/right
         const localStrafe = (dispX * _right.x + dispZ * _right.z) / Math.max(dt * speed, 1e-4);
@@ -3954,9 +4608,32 @@ export function BlockForceGame({
         adsBlend = THREE.MathUtils.damp(adsBlend, adsTarget, 14, dt);
         recoilKick = THREE.MathUtils.damp(recoilKick, 0, 12, dt);
 
+        tppCamBlend = THREE.MathUtils.damp(tppCamBlend, tppActive ? 1 : 0, tppActive ? 12 : 16, dt);
+        tppSmoothSprintBlend = THREE.MathUtils.damp(
+          tppSmoothSprintBlend,
+          tppActive && isSprinting && moveBlend > 0.25 && adsBlend < 0.25 ? 1 : 0,
+          7.5,
+          dt,
+        );
+        const targetStrafeLag = tppActive
+          ? THREE.MathUtils.clamp(localStrafe, -1, 1) * 0.14 * (1 - adsBlend * 0.6)
+          : 0;
+        tppSmoothStrafeLag = THREE.MathUtils.damp(tppSmoothStrafeLag, targetStrafeLag, 7.2, dt);
+
         fovPunch = THREE.MathUtils.damp(fovPunch, 0, 8.5, dt);
-        const adsZoomDrop = wActive.id === 'awp' ? 30 : wActive.id === 'm870' ? 7 : 12;
-        const targetFov = account.settings.fov - adsBlend * adsZoomDrop + fovPunch;
+        const adsZoomDrop = tppActive
+          ? wActive.id === 'awp'
+            ? 16
+            : wActive.id === 'm870'
+              ? 6
+              : 10
+          : wActive.id === 'awp'
+            ? 30
+            : wActive.id === 'm870'
+              ? 7
+              : 12;
+        const tppSprintFovBoost = tppSmoothSprintBlend * 4.2;
+        const targetFov = account.settings.fov - adsBlend * adsZoomDrop + fovPunch + tppSprintFovBoost;
         if (Math.abs(camera.fov - targetFov) > 0.05) {
           camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, reloading ? 10 : 14, dt);
           camera.updateProjectionMatrix();
@@ -3967,14 +4644,6 @@ export function BlockForceGame({
         const shakeX = (Math.sin(elapsed * 53) * 0.65 + Math.cos(elapsed * 89) * 0.35) * shakeAmt;
         const shakeY = (Math.cos(elapsed * 61) * 0.65 + Math.sin(elapsed * 97) * 0.35) * shakeAmt;
         const shakeRoll = Math.sin(elapsed * 47) * 0.055 * shakeAmt;
-
-        if (shakeTrauma > 0.002) {
-          camera.position.x += shakeX * 0.14;
-          camera.position.y += shakeY * 0.14;
-          _camAnimEuler.set(shakeY * 0.045, shakeX * 0.035, shakeRoll, 'ZYX');
-          camera.quaternion.multiply(_projQuat.setFromEuler(_camAnimEuler));
-          shakeTrauma = Math.max(0, shakeTrauma - dt * 2.15);
-        }
 
         if (blastLightIntensity > 0.05) {
           blastLightIntensity = THREE.MathUtils.damp(blastLightIntensity, 0, 11, dt);
@@ -4006,10 +4675,7 @@ export function BlockForceGame({
         const gaitRoll = Math.sin(stridePhase + 0.18);
         // Physical eye translation (gentle lateral shift along camera right + vertical stride rise/drop + landing dip)
         const eyeBobX = gaitX * 0.014 * camWalkWeight * camBobScale;
-        const eyeBobY = gaitY * 0.028 * camWalkWeight * camBobScale + landDip * 0.068;
-        camera.position.x += _right.x * eyeBobX;
-        camera.position.y += eyeBobY;
-        camera.position.z += _right.z * eyeBobX;
+        const eyeBobY = gaitY * 0.028 * camWalkWeight * camBobScale + landDip * 0.068 + stepCamOffsetY;
 
         const moveSwayPitch = gaitY * 0.0034 * camWalkWeight * camBobScale + landDip * 0.01;
         const moveSwayYaw = gaitX * 0.002 * camWalkWeight * (1 - adsBlend * 0.82);
@@ -4058,19 +4724,128 @@ export function BlockForceGame({
           const hasAuthorCamera = isReloadAction(rigAnim) || isInspectAction(rigAnim);
           // Blend the author-synced camera bone with the crisp critically-damped magazine/bolt punch on both camera and weapon.
           const baseCamAnimScale = hasAuthorCamera ? 1 - adsBlend * 0.25 : 1 - adsBlend * 0.35;
+          const animWeight = isTppCam ? 0.22 : 1;
           const totalPitch =
-            _camAnimRot.x * baseCamAnimScale + reloadCamKickPitch + adsSwayPitch + moveSwayPitch + lookInertiaY * 0.2;
+            (_camAnimRot.x * baseCamAnimScale + reloadCamKickPitch) * animWeight +
+            adsSwayPitch +
+            moveSwayPitch * (isTppCam ? 0.55 : 1) +
+            lookInertiaY * (isTppCam ? 0.08 : 0.2);
           const totalYaw =
-            _camAnimRot.y * baseCamAnimScale + reloadCamKickYaw + adsSwayYaw + moveSwayYaw + lookInertiaX * 0.2;
+            (_camAnimRot.y * baseCamAnimScale + reloadCamKickYaw) * animWeight +
+            adsSwayYaw +
+            moveSwayYaw * (isTppCam ? 0.55 : 1) +
+            lookInertiaX * (isTppCam ? 0.08 : 0.2);
           const totalRoll =
-            _camAnimRot.z * baseCamAnimScale + reloadCamKickRoll + adsSwayRoll + moveSwayRoll + shakeRoll * 0.4;
+            (_camAnimRot.z * baseCamAnimScale + reloadCamKickRoll) * animWeight +
+            adsSwayRoll +
+            moveSwayRoll * (isTppCam ? 0.65 : 1) +
+            shakeRoll * 0.4;
 
           _camAnimEuler.set(totalPitch, totalYaw, totalRoll, 'ZYX');
           camera.quaternion.multiply(_projQuat.setFromEuler(_camAnimEuler));
         }
 
+        if (tppCamBlend > 0.002) {
+          // Dynamic Over-the-Right-Shoulder TPP Camera Rig with two-stage wall/terrain collision pullback
+          camera.getWorldDirection(_aimDir);
+          _tppAnchor.set(playerPos.x, playerPos.y - 0.14 + stepCamOffsetY * 0.5, playerPos.z);
+
+          const rawRightDist =
+            THREE.MathUtils.lerp(0.68, 0.5, adsBlend) + tppSmoothStrafeLag + tppSmoothSprintBlend * 0.04;
+          const rightSign = rawRightDist >= 0 ? 1 : -1;
+          _tmpV1.copy(_right).multiplyScalar(rightSign);
+          const shoulderWall = raycastColliders(_tppAnchor, _tmpV1, Math.abs(rawRightDist) + 0.26, false);
+          const safeRightDist = shoulderWall
+            ? rightSign * Math.min(Math.abs(rawRightDist), Math.max(0.18, shoulderWall.dist - 0.24))
+            : rawRightDist;
+
+          const upPitchLift = Math.max(0, -effPitch) * 0.16;
+          const lookUpPullIn = Math.max(0, effPitch) * 0.65;
+          const shoulderUpDist =
+            THREE.MathUtils.lerp(0.18, 0.08, adsBlend) +
+            upPitchLift +
+            landDip * 0.06 +
+            gaitY * 0.012 * camWalkWeight * camBobScale;
+          const targetBackDist = Math.max(
+            0.55,
+            THREE.MathUtils.lerp(2.35, 1.24, adsBlend) + tppSmoothSprintBlend * 0.36 - lookUpPullIn,
+          );
+
+          _tppShoulder.copy(_tppAnchor).addScaledVector(_right, safeRightDist);
+          _tppShoulder.y += shoulderUpDist;
+          _tppDesired.copy(_tppShoulder).addScaledVector(_aimDir, -targetBackDist);
+          _tppArmDir.subVectors(_tppDesired, _tppShoulder);
+          const desiredArmLen = _tppArmDir.length();
+          let blockedDist = desiredArmLen;
+          if (desiredArmLen > 0.001) {
+            _tppArmDir.divideScalar(desiredArmLen);
+            const backHit = raycastColliders(_tppShoulder, _tppArmDir, desiredArmLen + 0.28, false);
+            if (backHit) {
+              blockedDist = Math.min(blockedDist, Math.max(0.28, backHit.dist - 0.24));
+            }
+            // Prevent the shoulder camera arm from clipping underneath rolling hills or stairs
+            for (let probeT = 0.35; probeT <= blockedDist; probeT += 0.28) {
+              const px = _tppShoulder.x + _tppArmDir.x * probeT;
+              const py = _tppShoulder.y + _tppArmDir.y * probeT;
+              const pz = _tppShoulder.z + _tppArmDir.z * probeT;
+              const minGroundY = Math.max(0, getArenaTerrainY(px, pz)) + 0.26;
+              if (py < minGroundY) {
+                blockedDist = Math.max(0.28, probeT - 0.14);
+                break;
+              }
+            }
+          }
+
+          const armDampRate = blockedDist < tppSafeArmDist ? 28 : 8.5;
+          tppSafeArmDist = THREE.MathUtils.damp(tppSafeArmDist, blockedDist, armDampRate, dt);
+          _tppDesired.copy(_tppShoulder).addScaledVector(_tppArmDir, tppSafeArmDist);
+
+          if (!tppCamInitialized) {
+            _tppCamPos.copy(_tppDesired);
+            tppCamInitialized = true;
+          } else {
+            _tppCamPos.x = THREE.MathUtils.damp(_tppCamPos.x, _tppDesired.x, 22, dt);
+            _tppCamPos.y = THREE.MathUtils.damp(_tppCamPos.y, _tppDesired.y, 18, dt);
+            _tppCamPos.z = THREE.MathUtils.damp(_tppCamPos.z, _tppDesired.z, 22, dt);
+          }
+
+          // Guarantee camera remains above terrain & out of solid blocks on interpolated frames
+          const camTerrainFloor = Math.max(0, getArenaTerrainY(_tppCamPos.x, _tppCamPos.z)) + 0.24;
+          if (_tppCamPos.y < camTerrainFloor) {
+            _tppCamPos.y = camTerrainFloor;
+          }
+
+          _tmpV1.set(
+            playerPos.x + _right.x * eyeBobX,
+            playerPos.y + eyeBobY,
+            playerPos.z + _right.z * eyeBobX,
+          );
+          camera.position.lerpVectors(_tmpV1, _tppCamPos, tppCamBlend);
+        } else {
+          tppCamInitialized = false;
+          camera.position.x += _right.x * eyeBobX;
+          camera.position.y += eyeBobY;
+          camera.position.z += _right.z * eyeBobX;
+        }
+
+        if (shakeTrauma > 0.002) {
+          const shakePosAmp = tppActive ? 0.09 : 0.14;
+          camera.position.x += shakeX * shakePosAmp;
+          camera.position.y += shakeY * shakePosAmp;
+          _camAnimEuler.set(shakeY * 0.045, shakeX * 0.035, shakeRoll, 'ZYX');
+          camera.quaternion.multiply(_projQuat.setFromEuler(_camAnimEuler));
+          shakeTrauma = Math.max(0, shakeTrauma - dt * 2.15);
+        }
+
         camera.updateMatrixWorld();
         camera.getWorldDirection(_aimDir);
+
+        // Wall distance probe for muzzle flash positioning against nearby cover
+        const wallProbe = raycastColliders(camera.position, _aimDir, 1.85, false);
+        const floorProbeDist =
+          _aimDir.y < -1e-4 && camera.position.y > 0.01 ? -camera.position.y / _aimDir.y : 99;
+        wallClampDist = Math.min(wallProbe ? wallProbe.dist : 99, floorProbeDist);
+        vmPivot.visible = !tppActive && !playerDying && !isAwpFullScope;
 
         for (let si = pendingAkShellTimers.length - 1; si >= 0; si--) {
           pendingAkShellTimers[si] -= dt;
@@ -4134,13 +4909,25 @@ export function BlockForceGame({
           }
         }
 
+        const sightForwardStart =
+          tppActive
+            ? Math.max(
+                0.25,
+                (playerPos.x - camera.position.x) * _aimDir.x +
+                  (playerPos.y - camera.position.y) * _aimDir.y +
+                  (playerPos.z - camera.position.z) * _aimDir.z +
+                  0.35,
+              )
+            : 0;
+        _probeOrigin.copy(camera.position).addScaledVector(_aimDir, sightForwardStart);
+
         let shouldAutoFire = false;
         if (account.settings.autoFire && !reloading && !duelFrozen && !pausedRef.current) {
           if (mode === 'duel') {
             if (duelOppAlive) {
               _tmpV1
                 .set(oppPos.x, oppPos.y + (oppTarget.crouch ? 0.8 : 1.15), oppPos.z)
-                .sub(camera.position)
+                .sub(_probeOrigin)
                 .normalize();
               if (_tmpV1.dot(_aimDir) > 0.965) {
                 shouldAutoFire = true;
@@ -4149,7 +4936,7 @@ export function BlockForceGame({
           } else {
             for (let ei = 0; ei < enemies.length; ei++) {
               const e = enemies[ei];
-              _tmpV1.set(e.pos.x, e.pos.y + 1.15, e.pos.z).sub(camera.position).normalize();
+              _tmpV1.set(e.pos.x, e.pos.y + 1.15, e.pos.z).sub(_probeOrigin).normalize();
               if (_tmpV1.dot(_aimDir) > 0.965) {
                 shouldAutoFire = true;
                 break;
@@ -4157,7 +4944,7 @@ export function BlockForceGame({
             }
             if (!shouldAutoFire) {
               for (let ti = 0; ti < targets.length; ti++) {
-                _tmpV1.copy(targets[ti].mesh.position).sub(camera.position).normalize();
+                _tmpV1.copy(targets[ti].mesh.position).sub(_probeOrigin).normalize();
                 if (_tmpV1.dot(_aimDir) > 0.965) {
                   shouldAutoFire = true;
                   break;
@@ -4171,20 +4958,20 @@ export function BlockForceGame({
           fireWeapon();
         }
 
-        // Crosshair enemy detection (occluded by solid cover)
-        const wallSightHit = raycastColliders(camera.position, _aimDir, 65, false);
+        // Crosshair enemy detection (occluded by solid cover, starting past player plane in TPP)
+        const wallSightHit = raycastColliders(_probeOrigin, _aimDir, 65, false);
         const maxSightDist = wallSightHit ? wallSightHit.dist : 65;
         enemyAimedNow = false;
         if (mode === 'duel') {
           if (duelOppAlive) {
-            const ex = oppPos.x - camera.position.x;
-            const ey = oppPos.y + (oppTarget.crouch ? 0.82 : 1.15) - camera.position.y;
-            const ez = oppPos.z - camera.position.z;
+            const ex = oppPos.x - _probeOrigin.x;
+            const ey = oppPos.y + (oppTarget.crouch ? 0.82 : 1.15) - _probeOrigin.y;
+            const ez = oppPos.z - _probeOrigin.z;
             const along = ex * _aimDir.x + ey * _aimDir.y + ez * _aimDir.z;
             if (along > 0.5 && along < maxSightDist) {
-              const px = camera.position.x + _aimDir.x * along;
-              const py = camera.position.y + _aimDir.y * along;
-              const pz = camera.position.z + _aimDir.z * along;
+              const px = _probeOrigin.x + _aimDir.x * along;
+              const py = _probeOrigin.y + _aimDir.y * along;
+              const pz = _probeOrigin.z + _aimDir.z * along;
               const dx = px - oppPos.x;
               const dz = pz - oppPos.z;
               const oppTopY = oppTarget.crouch ? 1.48 : 2.22;
@@ -4196,14 +4983,14 @@ export function BlockForceGame({
         } else if (mode === 'skirmish') {
           for (let ei = 0; ei < enemies.length; ei++) {
             const e = enemies[ei];
-            const ex = e.pos.x - camera.position.x;
-            const ey = e.pos.y + 1.15 - camera.position.y;
-            const ez = e.pos.z - camera.position.z;
+            const ex = e.pos.x - _probeOrigin.x;
+            const ey = e.pos.y + 1.15 - _probeOrigin.y;
+            const ez = e.pos.z - _probeOrigin.z;
             const along = ex * _aimDir.x + ey * _aimDir.y + ez * _aimDir.z;
             if (along <= 0.5 || along >= maxSightDist) continue;
-            const px = camera.position.x + _aimDir.x * along;
-            const py = camera.position.y + _aimDir.y * along;
-            const pz = camera.position.z + _aimDir.z * along;
+            const px = _probeOrigin.x + _aimDir.x * along;
+            const py = _probeOrigin.y + _aimDir.y * along;
+            const pz = _probeOrigin.z + _aimDir.z * along;
             const dx = px - e.pos.x;
             const dz = pz - e.pos.z;
             if (dx * dx + dz * dz <= 0.62 * 0.62 && py >= e.pos.y && py <= e.pos.y + 2.25) {
@@ -4214,14 +5001,14 @@ export function BlockForceGame({
         } else {
           for (let ti = 0; ti < targets.length; ti++) {
             const t = targets[ti];
-            const tx = t.mesh.position.x - camera.position.x;
-            const ty = t.mesh.position.y - camera.position.y;
-            const tz = t.mesh.position.z - camera.position.z;
+            const tx = t.mesh.position.x - _probeOrigin.x;
+            const ty = t.mesh.position.y - _probeOrigin.y;
+            const tz = t.mesh.position.z - _probeOrigin.z;
             const along = tx * _aimDir.x + ty * _aimDir.y + tz * _aimDir.z;
             if (along <= 0.5 || along >= maxSightDist) continue;
-            const px = camera.position.x + _aimDir.x * along;
-            const py = camera.position.y + _aimDir.y * along;
-            const pz = camera.position.z + _aimDir.z * along;
+            const px = _probeOrigin.x + _aimDir.x * along;
+            const py = _probeOrigin.y + _aimDir.y * along;
+            const pz = _probeOrigin.z + _aimDir.z * along;
             const distSq =
               (px - t.mesh.position.x) * (px - t.mesh.position.x) +
               (py - t.mesh.position.y) * (py - t.mesh.position.y) +
@@ -4256,8 +5043,9 @@ export function BlockForceGame({
           b.fuse -= dt;
           b.vel.y -= 20 * dt;
           b.pos.addScaledVector(b.vel, dt);
-          if (b.pos.y < 0.32) {
-            b.pos.y = 0.32;
+          const tntFloorY = Math.max(-0.35, getArenaTerrainY(b.pos.x, b.pos.z)) + 0.32;
+          if (b.pos.y < tntFloorY) {
+            b.pos.y = tntFloorY;
             b.vel.y *= -0.35;
             b.vel.x *= 0.65;
             b.vel.z *= 0.65;
@@ -4306,6 +5094,27 @@ export function BlockForceGame({
             for (let rIdx = 0; rIdx < ragdolls.length; rIdx++) {
               applyBlastToRagdoll(ragdolls[rIdx], b.pos, 7.6, 1.18);
             }
+            // Blow dropped weapons flying from TNT shockwave
+            for (let dwIdx = 0; dwIdx < droppedWeapons.length; dwIdx++) {
+              const dw = droppedWeapons[dwIdx];
+              const dx = dw.pos.x - b.pos.x;
+              const dy = dw.pos.y - b.pos.y;
+              const dz = dw.pos.z - b.pos.z;
+              const d = Math.hypot(dx, dy, dz);
+              if (d < 7.6 && d > 1e-4) {
+                const power = (1 - d / 7.6) * 8.5;
+                dw.settled = false;
+                dw.sleepTimer = 0;
+                dw.vel.x += (dx / d) * power;
+                dw.vel.y += 3.2 + power * 0.55;
+                dw.vel.z += (dz / d) * power;
+                dw.angVel.set(
+                  (Math.random() - 0.5) * 14,
+                  (Math.random() - 0.5) * 12,
+                  (Math.random() - 0.5) * 14,
+                );
+              }
+            }
             if (mode === 'duel' && duelOppAlive && duelPhase === 'fighting' && duelRoomId) {
               const distOpp = oppPos.distanceTo(b.pos);
               if (distOpp < 6.4) {
@@ -4325,7 +5134,8 @@ export function BlockForceGame({
                 if (away.lengthSq() > 0.001) {
                   away.normalize();
                   e.pos.addScaledVector(away, (1 - d / 7.2) * 1.1);
-                  resolveHorizontal(e.pos, 0.55);
+                  resolveHorizontal(e.pos, 0.55, e.pos.y);
+                  e.pos.y = Math.max(0, getArenaTerrainY(e.pos.x, e.pos.z));
                 } else {
                   away.set(0, 0, 1);
                 }
@@ -4370,7 +5180,7 @@ export function BlockForceGame({
             multiplayerClient.sendDuelMove({
               roomId: duelRoomId,
               x: playerPos.x,
-              y: Math.max(0, playerPos.y - targetEyeHeight),
+              y: playerPos.y - THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend),
               z: playerPos.z,
               yaw,
               pitch,
@@ -4381,56 +5191,357 @@ export function BlockForceGame({
             });
           }
         } else if (mode === 'skirmish') {
+          const maxIsland = ARENA_HALF - 8.5;
           for (let i = enemies.length - 1; i >= 0; i--) {
             const e = enemies[i];
-            _tmpV1.set(playerPos.x - e.pos.x, 0, playerPos.z - e.pos.z);
-            const dist = _tmpV1.length() || 0.001;
-            _tmpV1.multiplyScalar(1 / dist); // dir
-            _tmpV2.set(-_tmpV1.z * e.strafeDir, 0, _tmpV1.x * e.strafeDir); // perp
+            const toPlayerX = playerPos.x - e.pos.x;
+            const toPlayerZ = playerPos.z - e.pos.z;
+            const dist = Math.hypot(toPlayerX, toPlayerZ) || 0.001;
+            const dirX = toPlayerX / dist;
+            const dirZ = toPlayerZ / dist;
+            const yawToPlayer = Math.atan2(toPlayerX, toPlayerZ);
 
+            e.hurtTimer = Math.max(0, e.hurtTimer - dt);
+            e.aiTimer -= dt;
+            e.glanceTimer -= dt;
+            e.scanPhase += dt * (e.aiState === 'cover_hide' ? 1.85 : 1.1);
+
+            const angleToPlayer = Math.abs(wrapBotAngle(yawToPlayer - e.yaw));
+            const inFOV = angleToPlayer < 1.38 || dist < 6.5;
+            const canSeePlayer =
+              dist < 38 &&
+              inFOV &&
+              botHasLOS(e.pos.x, e.pos.y + 1.45, e.pos.z, playerPos.x, playerPos.y - 0.15, playerPos.z);
+
+            if (canSeePlayer) {
+              e.lastSeenPos.copy(playerPos);
+              e.seenTimer = 0;
+            } else {
+              e.seenTimer += dt;
+            }
+
+            // Reload progression (especially fast while taking cover)
+            if (e.reloadTimer > 0) {
+              e.reloadTimer -= dt * (e.aiState === 'cover_hide' ? 1.25 : 0.95);
+              if (e.reloadTimer <= 0) {
+                e.ammo = e.maxAmmo;
+                e.burstLeft = 2 + Math.floor(Math.random() * 3);
+              }
+            }
+
+            // State transitions for realistic non-robotic combat behavior
+            const hpRatio = e.hp / e.maxHp;
+            if (e.aiState === 'engage') {
+              if (e.ammo <= 0 && e.reloadTimer <= 0) {
+                e.reloadTimer = 1.9;
+                if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget)) {
+                  e.hasCoverTarget = true;
+                  e.aiState = 'take_cover';
+                  e.aiTimer = 3.2;
+                }
+              } else if (e.hurtTimer > 0.7 && hpRatio < 0.55) {
+                if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget)) {
+                  e.hasCoverTarget = true;
+                  e.aiState = 'take_cover';
+                  e.aiTimer = 3.4;
+                }
+              } else if (!canSeePlayer && e.seenTimer > 2.2) {
+                e.strafeDir = Math.random() > 0.5 ? 1 : -1;
+                pickFlankSpot(e.pos, e.lastSeenPos, e.strafeDir, e.patrolTarget);
+                e.aiState = 'flank';
+                e.aiTimer = 3.5 + Math.random() * 2.0;
+              } else if (e.aiTimer <= 0) {
+                const roll = Math.random();
+                if (roll < 0.28 && pickSafeCoverSpot(e.pos, playerPos, e.coverTarget)) {
+                  e.hasCoverTarget = true;
+                  e.aiState = 'take_cover';
+                  e.aiTimer = 2.8;
+                } else if (roll < 0.58) {
+                  e.strafeDir = -e.strafeDir;
+                  pickFlankSpot(e.pos, e.lastSeenPos, e.strafeDir, e.patrolTarget);
+                  e.aiState = 'flank';
+                  e.aiTimer = 2.8 + Math.random() * 2.0;
+                } else {
+                  e.strafeDir = Math.random() > 0.5 ? 1 : -1;
+                  e.aiTimer = 2.0 + Math.random() * 2.2;
+                }
+              }
+            } else if (e.aiState === 'take_cover') {
+              const distCover = Math.hypot(e.coverTarget.x - e.pos.x, e.coverTarget.z - e.pos.z);
+              if (!e.hasCoverTarget || distCover < 1.35 || e.aiTimer <= 0) {
+                e.aiState = 'cover_hide';
+                e.aiTimer = 1.2 + Math.random() * 1.4;
+              }
+            } else if (e.aiState === 'cover_hide') {
+              if (e.aiTimer <= 0 && e.reloadTimer <= 0) {
+                e.strafeDir = Math.random() > 0.5 ? 1 : -1;
+                if (Math.random() < 0.55) {
+                  pickFlankSpot(e.pos, e.lastSeenPos, e.strafeDir, e.patrolTarget);
+                  e.aiState = 'flank';
+                  e.aiTimer = 3.0 + Math.random() * 2.0;
+                } else {
+                  e.aiState = 'engage';
+                  e.aiTimer = 2.2 + Math.random() * 1.8;
+                }
+              }
+            } else if (e.aiState === 'flank') {
+              const distFlank = Math.hypot(e.patrolTarget.x - e.pos.x, e.patrolTarget.z - e.pos.z);
+              if (canSeePlayer && dist < 16 && e.aiTimer < 2.2) {
+                e.aiState = 'engage';
+                e.aiTimer = 2.6 + Math.random() * 2.0;
+              } else if (distFlank < 1.8 || e.aiTimer <= 0) {
+                if (canSeePlayer || dist < 24) {
+                  e.aiState = 'engage';
+                  e.aiTimer = 2.4 + Math.random() * 1.8;
+                } else {
+                  pickPatrolSpot(e.pos, e.patrolTarget);
+                  e.aiState = 'patrol';
+                  e.aiTimer = 4.0 + Math.random() * 2.5;
+                }
+              }
+            } else if (e.aiState === 'patrol') {
+              if (canSeePlayer) {
+                e.aiState = e.hp / e.maxHp < 0.4 ? 'take_cover' : 'engage';
+                e.aiTimer = 2.4 + Math.random() * 2.0;
+                if (e.aiState === 'take_cover' && !pickSafeCoverSpot(e.pos, playerPos, e.coverTarget)) {
+                  e.aiState = 'engage';
+                } else {
+                  e.hasCoverTarget = e.aiState === 'take_cover';
+                }
+              } else if (e.aiTimer <= 0 || Math.hypot(e.patrolTarget.x - e.pos.x, e.patrolTarget.z - e.pos.z) < 1.8) {
+                if (dist > 28) {
+                  // Bias patrol loosely toward last known sector so bots don't wander forever
+                  pickFlankSpot(e.pos, e.lastSeenPos, Math.random() > 0.5 ? 1 : -1, e.patrolTarget);
+                } else {
+                  pickPatrolSpot(e.pos, e.patrolTarget);
+                }
+                e.aiTimer = 3.8 + Math.random() * 2.8;
+              }
+            } else if (e.aiState === 'alert_turn') {
+              if (angleToPlayer < 0.45 || e.aiTimer <= 0) {
+                e.aiState = hpRatio < 0.48 && pickSafeCoverSpot(e.pos, playerPos, e.coverTarget)
+                  ? ((e.hasCoverTarget = true), 'take_cover')
+                  : 'engage';
+                e.aiTimer = 2.5 + Math.random() * 1.8;
+              }
+            }
+
+            // Compute desired move vector, speed, desired facing yaw, crouch, and low-ready posture
             _tmpV3.set(0, 0, 0);
-            if (dist > 7.5) _tmpV3.add(_tmpV1);
-            else if (dist < 4.5) _tmpV3.addScaledVector(_tmpV1, -0.7);
-            _tmpV3.addScaledVector(_tmpV2, 0.55);
-            if (_tmpV3.lengthSq() > 0.01) _tmpV3.normalize();
+            let moveSpeedMult = 1.0;
+            let desiredYaw = e.yaw;
+            let turnSpeed = 4.6;
+            let wantCrouch = false;
+            let lowReady = 0;
 
-            e.pos.x += _tmpV3.x * e.speed * dt;
-            e.pos.z += _tmpV3.z * e.speed * dt;
-            resolveHorizontal(e.pos, 0.55);
+            if (e.aiState === 'take_cover') {
+              const tx = e.coverTarget.x - e.pos.x;
+              const tz = e.coverTarget.z - e.pos.z;
+              const td = Math.hypot(tx, tz) || 0.001;
+              _tmpV3.set(tx / td, 0, tz / td);
+              moveSpeedMult = 1.52;
+              // Actually turn back/side away from player and sprint toward safety!
+              const moveYaw = Math.atan2(_tmpV3.x, _tmpV3.z);
+              if (e.glanceTimer <= 0 && td > 3.5 && Math.random() < 0.35) {
+                e.glanceTimer = 2.0 + Math.random() * 1.5;
+              }
+              desiredYaw = moveYaw;
+              turnSpeed = 6.2;
+              lowReady = 0.85;
+            } else if (e.aiState === 'cover_hide') {
+              wantCrouch = true;
+              lowReady = e.reloadTimer > 0 ? 1.0 : 0.65;
+              // Look away or peek left/right while hiding behind cover
+              const awayYaw = Math.atan2(-toPlayerX, -toPlayerZ);
+              desiredYaw = awayYaw + Math.sin(e.scanPhase) * 0.85;
+              turnSpeed = 2.8;
+            } else if (e.aiState === 'flank') {
+              const tx = e.patrolTarget.x - e.pos.x;
+              const tz = e.patrolTarget.z - e.pos.z;
+              const td = Math.hypot(tx, tz) || 0.001;
+              _tmpV3.set(tx / td, 0, tz / td);
+              moveSpeedMult = 1.38;
+              // Face travel direction while flanking; glance toward player only when close
+              desiredYaw = canSeePlayer && dist < 13 ? yawToPlayer : Math.atan2(_tmpV3.x, _tmpV3.z);
+              turnSpeed = 4.8;
+              lowReady = canSeePlayer && dist < 13 ? 0.15 : 0.72;
+            } else if (e.aiState === 'patrol') {
+              const tx = e.patrolTarget.x - e.pos.x;
+              const tz = e.patrolTarget.z - e.pos.z;
+              const td = Math.hypot(tx, tz) || 0.001;
+              _tmpV3.set(tx / td, 0, tz / td);
+              moveSpeedMult = 0.68;
+              // Walk naturally scanning left/right along path
+              desiredYaw = Math.atan2(_tmpV3.x, _tmpV3.z) + Math.sin(e.scanPhase) * 0.36;
+              turnSpeed = 2.5;
+              lowReady = 0.92;
+            } else if (e.aiState === 'alert_turn') {
+              desiredYaw = Math.atan2(e.lastSeenPos.x - e.pos.x, e.lastSeenPos.z - e.pos.z);
+              turnSpeed = 6.8;
+              lowReady = 0.2;
+            } else {
+              // 'engage': weapon-tailored spacing (shotgunners push close, AK riflemen hold mid-range)
+              const perpX = -dirZ * e.strafeDir;
+              const perpZ = dirX * e.strafeDir;
+              const preferredMaxDist = e.weaponId === 'm870' ? 10.5 : 14.5;
+              const preferredMinDist = e.weaponId === 'm870' ? 4.2 : 6.0;
+              if (dist > preferredMaxDist) {
+                _tmpV3.set(dirX, 0, dirZ);
+              } else if (dist < preferredMinDist) {
+                _tmpV3.set(-dirX * 0.85, 0, -dirZ * 0.85);
+              }
+              _tmpV3.x += perpX * 0.72;
+              _tmpV3.z += perpZ * 0.72;
+              if (_tmpV3.lengthSq() > 0.01) _tmpV3.normalize();
+              moveSpeedMult = e.reloadTimer > 0 ? 0.82 : e.weaponId === 'm870' ? 1.14 : 1.05;
+              wantCrouch = e.reloadTimer > 0 || (hpRatio < 0.4 && Math.sin(e.scanPhase * 0.8) > 0.3);
+              lowReady = e.reloadTimer > 0 ? 0.95 : canSeePlayer ? 0 : 0.45;
+              desiredYaw = canSeePlayer
+                ? yawToPlayer
+                : Math.atan2(e.lastSeenPos.x - e.pos.x, e.lastSeenPos.z - e.pos.z);
+              turnSpeed = 5.4;
+            }
 
-            e.walkPhase += dt * e.speed * 3.1;
-            e.rig.group.position.copy(e.pos);
-            e.rig.group.rotation.y = Math.atan2(playerPos.x - e.pos.x, playerPos.z - e.pos.z);
-            e.rig.leftLeg.rotation.x = Math.sin(e.walkPhase) * 0.45;
-            e.rig.rightLeg.rotation.x = -Math.sin(e.walkPhase) * 0.45;
+            // Smooth yaw turning (never snaps instantaneously!)
+            e.yaw = moveBotYawToward(e.yaw, desiredYaw, turnSpeed * dt);
+            e.crouching = wantCrouch;
 
+            const prevBotX = e.pos.x;
+            const prevBotZ = e.pos.z;
+            e.pos.x = THREE.MathUtils.clamp(e.pos.x + _tmpV3.x * e.speed * moveSpeedMult * dt, -maxIsland, maxIsland);
+            e.pos.z = THREE.MathUtils.clamp(e.pos.z + _tmpV3.z * e.speed * moveSpeedMult * dt, -maxIsland, maxIsland);
+            resolveHorizontal(e.pos, 0.55, e.pos.y);
+
+            // If blocked against a wall/rock during patrol/flank, pick a fresh side angle so bot turns around cleanly
+            const movedDist = Math.hypot(e.pos.x - prevBotX, e.pos.z - prevBotZ);
+            if (_tmpV3.lengthSq() > 0.25 && movedDist < e.speed * moveSpeedMult * dt * 0.22) {
+              e.strafeDir = -e.strafeDir;
+              if (e.aiState === 'patrol' || e.aiState === 'flank') {
+                pickPatrolSpot(e.pos, e.patrolTarget);
+              } else if (e.aiState === 'take_cover') {
+                e.aiTimer -= dt * 2.5;
+              }
+            }
+
+            const botTargetY = Math.max(0, getArenaTerrainY(e.pos.x, e.pos.z));
+            e.pos.y = THREE.MathUtils.damp(e.pos.y, botTargetY, 12, dt);
+
+            const botVelX = dt > 1e-4 ? (e.pos.x - prevBotX) / dt : 0;
+            const botVelZ = dt > 1e-4 ? (e.pos.z - prevBotZ) / dt : 0;
+            const botActualSpeed = Math.hypot(botVelX, botVelZ);
+            if (botActualSpeed > 0.12) {
+              e.walkPhase += dt * Math.min(2.6, botActualSpeed / 3.2) * 8.2;
+            }
+            const aimTargetY = canSeePlayer ? playerPos.y - 0.22 : e.pos.y + 1.35;
+            const botAimPitch = e.aiState === 'engage' || e.aiState === 'alert_turn'
+              ? Math.atan2(aimTargetY - (e.pos.y + 1.35), dist)
+              : -0.05;
+            e.rig.setPose({
+              x: e.pos.x,
+              y: e.pos.y,
+              z: e.pos.z,
+              yaw: e.yaw,
+              aimPitch: botAimPitch,
+              walkSpeed: botActualSpeed,
+              velX: botVelX,
+              velZ: botVelZ,
+              crouch: e.crouching,
+              lowReady,
+              phase: e.walkPhase,
+              elapsedSec: elapsed,
+              dt,
+            });
+
+            // Bots only fire when actively aiming close enough at player, with LOS, ammo, and weapon range!
             e.fireTimer -= dt;
-            if (e.fireTimer <= 0 && dist < 34) {
-              e.fireTimer = e.variant === 'heavy' ? 1.55 : 1.9 + Math.random() * 0.8;
-              soundEngine.playEnemyShot(dist);
-              const start = new THREE.Vector3(e.pos.x, e.pos.y + 1.35, e.pos.z);
-              _tmpV4
-                .set(
-                  playerPos.x + (Math.random() - 0.5) * 0.9,
-                  playerPos.y - 0.25,
-                  playerPos.z + (Math.random() - 0.5) * 0.9,
-                )
-                .sub(start)
-                .normalize();
-              const mesh = createBulletObject(false);
-              mesh.position.copy(start);
-              _projTarget.copy(start).add(_tmpV4);
-              mesh.lookAt(_projTarget);
-              dynamicGroup.add(mesh);
-              projectiles.push({
-                mesh,
-                pos: start,
-                vel: _tmpV4.clone().multiplyScalar(22),
-                life: 2.0,
-                fromPlayer: false,
-                damage: e.variant === 'heavy' ? 11 : 7,
-                hitLeaves: new Set<ArenaCollider>(),
-              });
+            const aimedAtPlayer = Math.abs(wrapBotAngle(yawToPlayer - e.yaw)) < 0.42;
+            const maxEngageRange = e.weaponId === 'm870' ? 25 : 34;
+            if (
+              e.fireTimer <= 0 &&
+              e.aiState === 'engage' &&
+              e.reloadTimer <= 0 &&
+              e.ammo > 0 &&
+              canSeePlayer &&
+              aimedAtPlayer &&
+              dist < maxEngageRange
+            ) {
+              e.ammo -= 1;
+              if (e.weaponId === 'm870') {
+                e.burstLeft = 1;
+                if (e.ammo <= 0) {
+                  e.reloadTimer = 1.75;
+                  e.fireTimer = 1.5;
+                } else {
+                  e.fireTimer = 0.88 + Math.random() * 0.28;
+                }
+                e.rig.triggerRecoil();
+                soundEngine.playEnemyShot(dist, 'm870');
+                const muzzleY = e.pos.y + (e.crouching ? 1.08 : 1.35);
+                const pelletSpread = 1.35 + dist * 0.045;
+                for (let pIdx = 0; pIdx < 5; pIdx++) {
+                  const start = new THREE.Vector3(e.pos.x, muzzleY, e.pos.z);
+                  _tmpV4
+                    .set(
+                      playerPos.x + (Math.random() - 0.5) * pelletSpread,
+                      playerPos.y - 0.25 + (Math.random() - 0.5) * (0.45 + pelletSpread * 0.3),
+                      playerPos.z + (Math.random() - 0.5) * pelletSpread,
+                    )
+                    .sub(start)
+                    .normalize();
+                  const mesh = createBulletObject(false);
+                  mesh.position.copy(start);
+                  _projTarget.copy(start).add(_tmpV4);
+                  mesh.lookAt(_projTarget);
+                  dynamicGroup.add(mesh);
+                  projectiles.push({
+                    mesh,
+                    pos: start,
+                    vel: _tmpV4.clone().multiplyScalar(25),
+                    life: 1.15,
+                    fromPlayer: false,
+                    damage: e.variant === 'heavy' ? 5 : 4,
+                    hitLeaves: new Set<ArenaCollider>(),
+                  });
+                }
+              } else {
+                e.burstLeft -= 1;
+                if (e.ammo <= 0) {
+                  e.reloadTimer = 1.9;
+                  e.fireTimer = 1.6;
+                } else if (e.burstLeft <= 0) {
+                  e.burstLeft = 2 + Math.floor(Math.random() * 3);
+                  e.fireTimer = e.variant === 'heavy' ? 1.05 + Math.random() * 0.45 : 1.35 + Math.random() * 0.7;
+                } else {
+                  e.fireTimer = e.variant === 'heavy' ? 0.24 + Math.random() * 0.1 : 0.28 + Math.random() * 0.14;
+                }
+
+                e.rig.triggerRecoil();
+                soundEngine.playEnemyShot(dist, 'ak47');
+                const start = new THREE.Vector3(e.pos.x, e.pos.y + (e.crouching ? 1.08 : 1.35), e.pos.z);
+                const spread = e.variant === 'heavy' ? 1.15 : 0.95;
+                _tmpV4
+                  .set(
+                    playerPos.x + (Math.random() - 0.5) * spread,
+                    playerPos.y - 0.25 + (Math.random() - 0.5) * 0.35,
+                    playerPos.z + (Math.random() - 0.5) * spread,
+                  )
+                  .sub(start)
+                  .normalize();
+                const mesh = createBulletObject(false);
+                mesh.position.copy(start);
+                _projTarget.copy(start).add(_tmpV4);
+                mesh.lookAt(_projTarget);
+                dynamicGroup.add(mesh);
+                projectiles.push({
+                  mesh,
+                  pos: start,
+                  vel: _tmpV4.clone().multiplyScalar(22),
+                  life: 2.0,
+                  fromPlayer: false,
+                  damage: e.variant === 'heavy' ? 11 : 7,
+                  hitLeaves: new Set<ArenaCollider>(),
+                });
+              }
             }
           }
 
@@ -4669,6 +5780,23 @@ export function BlockForceGame({
                 } else {
                   soundEngine.playHit(false);
                   spawnParticles(_tmpV2, '#ffd24d', 4, 3.5);
+                  // React realistically when hit: update threat memory, duck to cover or turn fast!
+                  e.hurtTimer = 1.6;
+                  e.lastSeenPos.copy(playerPos);
+                  e.seenTimer = 0;
+                  if (e.hp / e.maxHp < 0.52 || Math.random() < 0.35) {
+                    if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget)) {
+                      e.hasCoverTarget = true;
+                      e.aiState = 'take_cover';
+                      e.aiTimer = 3.2;
+                    } else {
+                      e.aiState = 'alert_turn';
+                      e.aiTimer = 0.7;
+                    }
+                  } else if (e.aiState === 'patrol' || e.aiState === 'flank' || e.aiState === 'cover_hide') {
+                    e.aiState = 'alert_turn';
+                    e.aiTimer = 0.85;
+                  }
                 }
               }
             } else {
@@ -4748,9 +5876,10 @@ export function BlockForceGame({
             }
           }
 
+          const bulletGroundY = getArenaTerrainY(p.pos.x, p.pos.z);
           let floorHitDist = Infinity;
-          if (!remove && p.pos.y <= 0 && _tmpV1.y < -1e-4 && _tmpPrevPos.y > 0) {
-            const tFloor = -_tmpPrevPos.y / _tmpV1.y;
+          if (!remove && p.pos.y <= bulletGroundY && _tmpV1.y < -1e-4 && _tmpPrevPos.y > bulletGroundY) {
+            const tFloor = (bulletGroundY - _tmpPrevPos.y) / _tmpV1.y;
             if (tFloor >= 0 && tFloor <= 1) {
               floorHitDist = tFloor * segLen;
             }
@@ -4762,12 +5891,12 @@ export function BlockForceGame({
               splashGroundProps(solidHit.point, p.damage >= 80 ? 1.55 : 1.0, elapsed);
             }
             remove = true;
-          } else if (!remove && p.pos.y <= 0) {
+          } else if (!remove && p.pos.y <= bulletGroundY) {
             if (Number.isFinite(floorHitDist) && segLen > 1e-4) {
               _tmpV2.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, floorHitDist);
-              _tmpV2.y = 0.015;
+              _tmpV2.y = bulletGroundY + 0.015;
             } else {
-              _tmpV2.set(p.pos.x, 0.015, p.pos.z);
+              _tmpV2.set(p.pos.x, bulletGroundY + 0.015, p.pos.z);
             }
             spawnBlockImpact(_tmpV2, _up, 'stone', true);
             if (droppedMags.length > 0 || spentShells.length > 0) {
@@ -4830,8 +5959,13 @@ export function BlockForceGame({
           pt.mesh.rotation.y += pt.rotVel.y * dt;
           pt.mesh.rotation.z += pt.rotVel.z * dt;
 
-          if (pt.bounce > 0 && pt.kind !== 'leaf' && pt.mesh.position.y < 0.12) {
-            pt.mesh.position.y = 0.12;
+          const ptGroundY = Math.max(-0.35, getArenaTerrainY(pt.mesh.position.x, pt.mesh.position.z));
+          if (pt.kind === 'leaf' && pt.mesh.position.y < ptGroundY + 0.08) {
+            pt.mesh.position.y = ptGroundY + 0.08;
+            if (pt.vel.y < 0) pt.vel.y = Math.abs(pt.vel.y) * 0.45;
+          }
+          if (pt.bounce > 0 && pt.kind !== 'leaf' && pt.mesh.position.y < ptGroundY + 0.12) {
+            pt.mesh.position.y = ptGroundY + 0.12;
             pt.vel.y = Math.abs(pt.vel.y) * pt.bounce;
             pt.vel.x *= 0.72;
             pt.vel.z *= 0.72;
@@ -4887,11 +6021,97 @@ export function BlockForceGame({
               shakeTrauma = Math.max(shakeTrauma, pushStrength * 0.028);
             }
           }
-          if (!stepRagdollPhysics(rg, dt, colliders)) {
+          if (!stepRagdollPhysics(rg, dt, colliders, ARENA_HALF - 0.65)) {
             dynamicGroup.remove(rg.visual.group);
             rg.dispose();
             ragdolls.splice(ri, 1);
           }
+        }
+
+        // Physical falling & tumbling dropped weapons detached from dead bots
+        const maxWeaponBound = ARENA_HALF - 0.8;
+        for (let di = droppedWeapons.length - 1; di >= 0; di--) {
+          const dw = droppedWeapons[di];
+          dw.life += dt;
+          if (dw.life >= dw.maxLife) {
+            dynamicGroup.remove(dw.pivot);
+            dw.dispose();
+            droppedWeapons.splice(di, 1);
+            continue;
+          }
+          const remain = dw.maxLife - dw.life;
+          if (remain < dw.fadeSec) {
+            const f = Math.max(0.01, remain / dw.fadeSec);
+            dw.pivot.scale.copy(dw.baseScale).multiplyScalar(0.15 + 0.85 * f);
+          }
+          if (dw.settled) continue;
+
+          const drag = Math.exp(-0.55 * dt);
+          dw.vel.x *= drag;
+          dw.vel.z *= drag;
+          dw.vel.y -= 20.5 * dt;
+
+          dw.pos.addScaledVector(dw.vel, dt);
+          dw.pos.x = THREE.MathUtils.clamp(dw.pos.x, -maxWeaponBound, maxWeaponBound);
+          dw.pos.z = THREE.MathUtils.clamp(dw.pos.z, -maxWeaponBound, maxWeaponBound);
+
+          // Sample terrain height + any solid block roof directly beneath weapon
+          let floorY = Math.max(0, getArenaTerrainY(dw.pos.x, dw.pos.z)) + 0.08;
+          for (let ci = 0; ci < colliders.length; ci++) {
+            const c = colliders[ci];
+            if (c.walkSolid === false) continue;
+            if (
+              dw.pos.x >= c.minX - 0.1 &&
+              dw.pos.x <= c.maxX + 0.1 &&
+              dw.pos.z >= c.minZ - 0.1 &&
+              dw.pos.z <= c.maxZ + 0.1 &&
+              c.maxY <= dw.pos.y + 0.35 &&
+              c.maxY + 0.08 > floorY
+            ) {
+              floorY = c.maxY + 0.08;
+            }
+          }
+
+          if (dw.pos.y <= floorY) {
+            dw.pos.y = floorY;
+            if (dw.vel.y < -1.1) {
+              dw.vel.y = -dw.vel.y * 0.24;
+              dw.vel.x *= 0.62;
+              dw.vel.z *= 0.62;
+              dw.angVel.multiplyScalar(0.55);
+            } else {
+              dw.vel.y = 0;
+              dw.vel.x *= Math.exp(-9.5 * dt);
+              dw.vel.z *= Math.exp(-9.5 * dt);
+              dw.angVel.multiplyScalar(Math.exp(-7.5 * dt));
+
+              // Smoothly settle rifle flat on its side flush with the ground
+              _dropEulerTmp.setFromQuaternion(dw.pivot.quaternion, 'YXZ');
+              _dropEulerTmp.x = THREE.MathUtils.damp(_dropEulerTmp.x, 0, 8, dt);
+              _dropEulerTmp.z = THREE.MathUtils.damp(_dropEulerTmp.z, dw.flatSideSign * (Math.PI * 0.5), 8, dt);
+              dw.pivot.quaternion.setFromEuler(_dropEulerTmp);
+
+              if (dw.vel.lengthSq() < 0.04 && Math.abs(_dropEulerTmp.x) < 0.08 && Math.abs(Math.abs(_dropEulerTmp.z) - Math.PI * 0.5) < 0.1) {
+                dw.sleepTimer += dt;
+                if (dw.sleepTimer >= 0.38) {
+                  dw.settled = true;
+                  dw.vel.set(0, 0, 0);
+                  dw.angVel.set(0, 0, 0);
+                }
+              }
+            }
+          } else {
+            dw.sleepTimer = 0;
+            // Integrate tumbling angular velocity in world space while airborne
+            const angSpd = dw.angVel.length();
+            if (angSpd > 1e-4) {
+              _dropAxisTmp.copy(dw.angVel).multiplyScalar(1 / angSpd);
+              _dropQuatTmp.setFromAxisAngle(_dropAxisTmp, angSpd * dt);
+              dw.pivot.quaternion.premultiply(_dropQuatTmp).normalize();
+            }
+          }
+
+          dw.pivot.position.copy(dw.pos);
         }
 
         // True 8-corner oriented-box rigid-body physics for ejected spent casings & dropped magazines
@@ -4998,13 +6218,14 @@ export function BlockForceGame({
                 contactCount += 1;
               };
 
-              // Ground plane y = 0
-              if (pos.y - extY < 0) {
+              // Sculpted terrain floor height at prop position
+              const gY = Math.max(-0.35, getArenaTerrainY(pos.x, pos.z));
+              if (pos.y - extY < gY) {
                 for (let k = 0; k < 8; k++) {
                   const r = _propRList[k];
                   const wyCorner = pos.y + r.y;
-                  if (wyCorner < 0) {
-                    pushContact(r.x, r.y, r.z, 0, 1, 0, -wyCorner, 0);
+                  if (wyCorner < gY) {
+                    pushContact(r.x, r.y, r.z, 0, 1, 0, gY - wyCorner, 0);
                   }
                 }
               }
@@ -5898,37 +7119,86 @@ export function BlockForceGame({
         bannerTimer = Math.max(0, bannerTimer - dt);
       }
 
+      // Texel-snapped player-following shadow frustum: razor-sharp shadows with zero swimming
+      if (sun.castShadow) {
+        const rx = Math.round(playerPos.dot(_sunRight) / shadowTexelSize) * shadowTexelSize;
+        const ry = Math.round(playerPos.dot(_sunUp) / shadowTexelSize) * shadowTexelSize;
+        const dz = playerPos.dot(sunDir);
+        sun.target.position
+          .set(0, 0, 0)
+          .addScaledVector(_sunRight, rx)
+          .addScaledVector(_sunUp, ry)
+          .addScaledVector(sunDir, dz);
+        sun.position.copy(sun.target.position).addScaledVector(sunDir, 68);
+      }
+
       env.update(elapsed, camera, false);
       volumetricFog.update(elapsed, camera);
       const curEyeH = THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend);
-      _tmpV1.set(playerPos.x, Math.max(0, playerPos.y - curEyeH), playerPos.z);
+      const curPlayerFootY = Math.max(0, playerPos.y - curEyeH);
+      _tmpV1.set(playerPos.x, curPlayerFootY, playerPos.z);
       arena.update?.(elapsed, _tmpV1);
 
-      // Two-pass render: Pass 1 world (layer 0), then clearDepth + Pass 2 viewmodel weapon (layer 1)
-      // Guarantees 0% block penetration and maximum depth precision on layered gun textures
+      // Update player operator rig (Layer 2 shadow-only in FPS; full Layer 0 operator with 3D gun in TPP)
+      const renderCamMode = cameraModeRef.current;
+      const isTppFullView = renderCamMode === 'tpp' && !(primaryWeapon.id === 'awp' && adsBlend > 0.72);
+      const fpSpeed = Math.hypot(playerHorizVel.x, playerHorizVel.z);
+      const fwdDot =
+        fpSpeed > 0.2
+          ? THREE.MathUtils.clamp((-playerHorizVel.x * Math.sin(yaw) - playerHorizVel.z * Math.cos(yaw)) / Math.max(fpSpeed, 1), -1, 1)
+          : 1;
+      const strafeDot =
+        fpSpeed > 0.2
+          ? THREE.MathUtils.clamp((playerHorizVel.x * Math.cos(yaw) - playerHorizVel.z * Math.sin(yaw)) / Math.max(fpSpeed, 1), -1, 1)
+          : 0;
+      fpBody.update({
+        x: playerPos.x,
+        y: curPlayerFootY,
+        z: playerPos.z,
+        yaw,
+        pitch,
+        walkSpeed: fpSpeed,
+        stridePhase,
+        grounded,
+        crouchBlend,
+        adsBlend,
+        fwdNorm: fwdDot,
+        strafeNorm: strafeDot,
+        elapsedSec: elapsed,
+        visible: !playerDying && !(renderCamMode === 'tpp' && primaryWeapon.id === 'awp' && adsBlend > 0.72),
+        cameraMode: renderCamMode,
+        reloading,
+        firing: inputRef.current.firing,
+      });
+
+      // Two-pass render: Pass 1 world (layer 0), then clearDepth + Pass 2 viewmodel weapon (layer 1 in FPS / AWP full scope)
       const savedNear = camera.near;
       const savedFar = camera.far;
       renderer.clear(true, true, true);
       camera.layers.set(0);
       renderer.render(scene, camera);
 
-      renderer.clearDepth();
-      camera.layers.set(1);
-      camera.near = 0.035;
-      camera.far = 4.5;
-      camera.updateProjectionMatrix();
-      if (muzzleFlashTimer > 0 && !playerDying) {
-        syncMuzzleFlashTransform();
-      }
-      renderer.render(scene, camera);
+      if (!isTppFullView) {
+        renderer.clearDepth();
+        camera.layers.set(1);
+        camera.near = 0.035;
+        camera.far = 4.5;
+        camera.updateProjectionMatrix();
+        if (muzzleFlashTimer > 0 && !playerDying) {
+          syncMuzzleFlashTransform();
+        }
+        renderer.render(scene, camera);
 
-      camera.near = savedNear;
-      camera.far = savedFar;
-      camera.updateProjectionMatrix();
-      camera.layers.set(0);
+        camera.near = savedNear;
+        camera.far = savedFar;
+        camera.updateProjectionMatrix();
+        camera.layers.set(0);
+      }
 
       // Update crosshair, eyelids & damage vignette via dirty-checked DOM refs (silky smooth, zero redundant repaints)
-      const isAimingNow = !playerDying && adsBlend > 0.25;
+      // In TPP, keep center crosshair crisp during over-the-shoulder ADS (only hide when AWP full scope overlay activates)
+      const isAimingNow =
+        !playerDying && (isTppFullView ? primaryWeapon.id === 'awp' && adsBlend > 0.72 : adsBlend > 0.25);
       const cw = crosshairWrapRef.current;
       if (cw) {
         const nextDisplay = pausedRef.current || gameOver || playerDying || isAimingNow ? 'none' : 'flex';
@@ -5954,7 +7224,8 @@ export function BlockForceGame({
             : enemyAimedNow
               ? '#ff3b30'
               : '#ffffff';
-      const gap = Math.round(crosshairSpreadNow * 10) / 10;
+      const adsCrosshairTighten = isTppFullView ? THREE.MathUtils.lerp(1, 0.45, adsBlend) : 1;
+      const gap = Math.round(crosshairSpreadNow * adsCrosshairTighten * 10) / 10;
       if (tickColor !== lastCrossColor) {
         lastCrossColor = tickColor;
         if (crosshairLeftRef.current) crosshairLeftRef.current.style.backgroundColor = tickColor;
@@ -5971,9 +7242,15 @@ export function BlockForceGame({
       }
       // Helper: GPU-only quantized opacity + visibility toggle (zero layout/paint cost)
       if (scopeVignetteRef.current) {
-        const showScope = adsBlend > 0.01 && !gameOver && !playerDying;
+        const scopeStrength =
+          renderCamMode === 'tpp'
+            ? primaryWeapon.id === 'awp'
+              ? THREE.MathUtils.clamp((adsBlend - 0.58) / 0.3, 0, 1)
+              : 0
+            : adsBlend;
+        const showScope = scopeStrength > 0.01 && !gameOver && !playerDying;
         const nextVis = showScope ? 'visible' : 'hidden';
-        const nextOp = showScope ? (Math.round(THREE.MathUtils.clamp(adsBlend, 0, 1) * 100) / 100).toFixed(2) : '0';
+        const nextOp = showScope ? (Math.round(THREE.MathUtils.clamp(scopeStrength, 0, 1) * 100) / 100).toFixed(2) : '0';
         if (nextVis !== lastScopeVis) {
           lastScopeVis = nextVis;
           scopeVignetteRef.current.style.visibility = nextVis;
@@ -6212,6 +7489,7 @@ export function BlockForceGame({
       tntTopTex.dispose();
       tntBottomTex.dispose();
       targetTex.dispose();
+      fpBody.dispose();
       volumetricFog.dispose();
       env.dispose();
       arena.dispose();
@@ -7316,6 +8594,23 @@ export function BlockForceGame({
               >
                 <Play className="h-4 w-4 fill-current" />
                 Resume
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextCam: CameraViewMode = cameraModeUi === 'tpp' ? 'fps' : 'tpp';
+                  cameraModeRef.current = nextCam;
+                  setCameraModeUi(nextCam);
+                  onUpdateSettingsRef.current?.({
+                    ...accountSettingsRef.current,
+                    cameraMode: nextCam,
+                  });
+                  soundEngine.playClick();
+                }}
+                className="ore-btn-stone font-mc-ten flex min-h-[44px] cursor-pointer items-center justify-center gap-2 text-sm uppercase"
+              >
+                <Eye className="h-4 w-4" />
+                Camera: {cameraModeUi === 'tpp' ? 'TPP (Shoulder)' : 'FPS (Main)'}
               </button>
               {mode !== 'duel' && (
                 <button

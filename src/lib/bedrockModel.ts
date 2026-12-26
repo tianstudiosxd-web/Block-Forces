@@ -2348,8 +2348,38 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 		}
 		return null;
 	};
+	const extractArmBridgeAnchor = (boneName) => {
+		if (!boneName) return null;
+		const node = boneMap.get(boneName);
+		if (!node) return null;
+		const handDef = solvedHandDefs[boneName];
+		if (handDef) {
+			const { cube, pivot, basis } = handDef;
+			const [ox, oy, oz] = cube.origin;
+			const [sx, sy, sz] = cube.size;
+			const cx = -(ox + sx * .5 - pivot[0]);
+			const cy = oy + sy * .5 - pivot[1];
+			const cz = oz + sz * .5 - pivot[2];
+			const halfArm = Math.max(0, dotAbs(basis.axisFist, [
+				sx * .5,
+				sy * .5,
+				sz * .5
+			]) - 1);
+			return {
+				bone: node.group,
+				local: new Vector3(
+					cx - basis.axisFist[0] * (halfArm * 0.56),
+					cy - basis.axisFist[1] * (halfArm * 0.56),
+					cz - basis.axisFist[2] * (halfArm * 0.56)
+				)
+			};
+		}
+		return null;
+	};
 	const rightPalmAnchor = extractPalmAnchor(resolvedRightHandBoneName ?? (weaponId === "m870" ? "m870rarm" : "righthand_pos"));
 	const leftPalmAnchor = extractPalmAnchor(resolvedLeftHandBoneName ?? (weaponId === "m870" ? "m870larm" : "lefthand_pos"));
+	const rightBridgeAnchor = extractArmBridgeAnchor(resolvedRightHandBoneName ?? (weaponId === "m870" ? "m870rarm" : "righthand_pos"));
+	const leftBridgeAnchor = extractArmBridgeAnchor(resolvedLeftHandBoneName ?? (weaponId === "m870" ? "m870larm" : "lefthand_pos"));
 	const adsClip = clips.get(`animation.${animPrefix}.ads`) ?? null;
 	let activeClip = null;
 	let activeTime = 0;
@@ -2769,6 +2799,12 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 		leftOut.copy(leftPalmAnchor.local).applyMatrix4(leftPalmAnchor.bone.matrixWorld);
 		return true;
 	};
+	const getHandBridgeWorldPositions = (rightOut, leftOut) => {
+		if (!rightBridgeAnchor || !leftBridgeAnchor) return false;
+		rightOut.copy(rightBridgeAnchor.local).applyMatrix4(rightBridgeAnchor.bone.matrixWorld);
+		leftOut.copy(leftBridgeAnchor.local).applyMatrix4(leftBridgeAnchor.bone.matrixWorld);
+		return true;
+	};
 	const dispose = () => {
 		unsubHandSkin?.();
 		unsubHandSkin = null;
@@ -2801,6 +2837,7 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 		cloneShellObject,
 		cloneMagObject,
 		getHandGripWorldPositions,
+		getHandBridgeWorldPositions,
 		getCameraRotationOffset,
 		dispose
 	};

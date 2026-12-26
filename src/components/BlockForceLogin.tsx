@@ -44,39 +44,45 @@ export function BlockForceLogin({
     const isSoftwareGl = detectSoftwareWebGL();
     const renderer = createStudioRenderer(container, isSoftwareGl, 'balanced');
     const scene = new THREE.Scene();
-    const horizon = new THREE.Color('#9ec9f2');
-    scene.fog = new THREE.Fog(horizon, 58, 185);
+    const horizon = new THREE.Color('#a3cef4');
+    scene.fog = new THREE.Fog(horizon, 88, 280);
     const envTex = applyStudioEnvironment(renderer, scene, isSoftwareGl);
+    if (envTex) {
+      scene.environmentIntensity = 0.38;
+    }
 
     const camera = new THREE.PerspectiveCamera(
       52,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.2,
-      450,
+      620,
     );
 
     const sunDir = new THREE.Vector3(0.55, 0.42, -0.72).normalize();
-    const hemi = new THREE.HemisphereLight('#b8dcff', '#4b5c3d', 0.92);
+    const hemi = new THREE.HemisphereLight('#6ca6f5', '#233022', 0.50);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight('#fff2cf', 2.05);
-    sun.position.copy(sunDir).multiplyScalar(64);
+    const sun = new THREE.DirectionalLight('#fff2d6', 3.0);
+    sun.position.copy(sunDir).multiplyScalar(72);
     sun.castShadow = !isSoftwareGl;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.left = -46;
     sun.shadow.camera.right = 46;
     sun.shadow.camera.top = 46;
     sun.shadow.camera.bottom = -46;
-    sun.shadow.camera.far = 140;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.022;
+    sun.shadow.camera.near = 6;
+    sun.shadow.camera.far = 150;
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.02;
+    sun.shadow.radius = 1.9;
     scene.add(sun);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const env = createMinecraftEnvironment(ARENA_HALF, maxAniso, sunDir, {
       horizonColor: horizon,
-      fogNear: 72,
-      fogFar: 220,
+      fogNear: 88,
+      fogFar: 280,
       isMobile: window.innerWidth < 900,
+      skipGroundIsland: true,
     });
     scene.add(env.group);
 
@@ -103,13 +109,13 @@ export function BlockForceLogin({
       const dt = Math.min(clock.getDelta(), 0.05);
       elapsed += dt;
 
-      const angle = elapsed * 0.12;
+      const angle = elapsed * 0.11;
       camera.position.set(
-        Math.cos(angle) * 42,
-        17.5 + Math.sin(elapsed * 0.25) * 1.4,
-        Math.sin(angle) * 42,
+        Math.cos(angle) * 54,
+        22.0 + Math.sin(elapsed * 0.25) * 1.8,
+        Math.sin(angle) * 54,
       );
-      camera.lookAt(0, 2.2, -2);
+      camera.lookAt(0, 3.0, 0);
 
       env.update(elapsed, camera, false);
       arena.update?.(elapsed);

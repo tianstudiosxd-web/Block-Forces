@@ -95,6 +95,8 @@ export interface TouchHudButtonConfig {
 
 export type TouchHudLayout = Record<TouchHudControlId, TouchHudButtonConfig>;
 
+export type CameraViewMode = 'fps' | 'tpp';
+
 export interface GameSettings {
   masterVolume: number; // 0..1
   sfxEnabled: boolean;
@@ -104,6 +106,7 @@ export interface GameSettings {
   graphics: GraphicsQuality;
   showFps: boolean;
   showKeybindGuide: boolean;
+  cameraMode: CameraViewMode;
   fov: number; // 65..95
   touchHud: TouchHudLayout;
 }

@@ -676,6 +676,7 @@ export default function App() {
           account={account}
           duelRoom={screen === 'duel' ? duelRoom : null}
           onFinishMatch={handleFinishMatch}
+          onUpdateSettings={handleUpdateSettings}
           onExitMenu={() => {
             setDuelRoom(null);
             setDuelSearching(false);

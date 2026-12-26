@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ArenaCollider, RagdollVisualRig } from './blockForceScene';
+import { getArenaTerrainY } from './arenaTerrain';
 
 // Matches MinecraftHumanoidRig's vanilla scale ((1 / 16) * 0.9375)
 const BASE_PIXEL_SCALE = (1 / 16) * 0.9375;
@@ -133,15 +134,19 @@ export function createHumanoidRagdoll(
 
   visual.group.updateMatrixWorld(true);
 
-  const pPelvis = readLocalPointInWorld(humanoid.root, 0, 12, 0, new THREE.Vector3());
+  const pPelvis = readLocalPointInWorld(humanoid.waist, 0, 0, 0, new THREE.Vector3());
   const pChest = readLocalPointInWorld(humanoid.body, 0, 0, 0, new THREE.Vector3());
   const pHead = readLocalPointInWorld(humanoid.head, 0, 4.5, 0, new THREE.Vector3());
   const pRShoulder = readLocalPointInWorld(humanoid.rightArm, 0, 0, 0, new THREE.Vector3());
   const pLShoulder = readLocalPointInWorld(humanoid.leftArm, 0, 0, 0, new THREE.Vector3());
   const pRHand = readLocalPointInWorld(humanoid.rightArm, 0, -10.5, 0, new THREE.Vector3());
   const pLHand = readLocalPointInWorld(humanoid.leftArm, 0, -10.5, 0, new THREE.Vector3());
-  const pRFoot = readLocalPointInWorld(humanoid.rightLeg, 0, -11.5, 0, new THREE.Vector3());
-  const pLFoot = readLocalPointInWorld(humanoid.leftLeg, 0, -11.5, 0, new THREE.Vector3());
+  const pRFoot = humanoid.rightKnee
+    ? readLocalPointInWorld(humanoid.rightKnee, 0, -6.0, 0, new THREE.Vector3())
+    : readLocalPointInWorld(humanoid.rightLeg, 0, -11.5, 0, new THREE.Vector3());
+  const pLFoot = humanoid.leftKnee
+    ? readLocalPointInWorld(humanoid.leftKnee, 0, -6.0, 0, new THREE.Vector3())
+    : readLocalPointInWorld(humanoid.leftLeg, 0, -11.5, 0, new THREE.Vector3());
 
   // Re-anchor humanoid root directly to world pelvis so bone positions update cleanly without gimbal/pivot offset
   visual.group.position.set(0, 0, 0);
@@ -157,6 +162,13 @@ export function createHumanoidRagdoll(
   humanoid.leftArm.position.set(-5, -2, 0);
   humanoid.rightLeg.position.set(1.9, 0, 0);
   humanoid.leftLeg.position.set(-1.9, 0, 0);
+  // Keep current articulated knee angle at frame 0 (no snap) — relaxes smoothly as body falls
+  if (humanoid.rightKnee) {
+    humanoid.rightKnee.rotation.x = THREE.MathUtils.clamp(humanoid.rightKnee.rotation.x, -0.65, 0);
+  }
+  if (humanoid.leftKnee) {
+    humanoid.leftKnee.rotation.x = THREE.MathUtils.clamp(humanoid.leftKnee.rotation.x, -0.65, 0);
+  }
 
   const initialPositions = [
     pPelvis,
@@ -399,7 +411,7 @@ function resolveRagdollEnvironment(
   ragdoll: HumanoidRagdoll,
   colliders: readonly ArenaCollider[],
   subDt: number,
-  arenaBound = 22.35,
+  arenaBound = 55.3,
 ) {
   const { nodes } = ragdoll;
   for (let ni = 0; ni < NODE_COUNT; ni++) {
@@ -509,12 +521,13 @@ function resolveRagdollEnvironment(
       }
     }
 
-    // 3. Floor plane (y = r)
-    if (n.pos.y < r) {
+    // 3. Sculpted island terrain floor (y = terrainY + r)
+    const floorY = Math.max(-0.35, getArenaTerrainY(n.pos.x, n.pos.z));
+    if (n.pos.y < floorY + r) {
       const vx = n.pos.x - n.prevPos.x;
       const vy = n.pos.y - n.prevPos.y;
       const vz = n.pos.z - n.prevPos.z;
-      n.pos.y = r;
+      n.pos.y = floorY + r;
       n.grounded = true;
 
       const fric = 0.78;
@@ -618,6 +631,7 @@ export function stepRagdollPhysics(
   ragdoll: HumanoidRagdoll,
   dt: number,
   colliders: readonly ArenaCollider[],
+  arenaBound = 55.3,
 ): boolean {
   ragdoll.life += dt;
   if (ragdoll.life >= ragdoll.maxLife) {
@@ -657,7 +671,16 @@ export function stepRagdollPhysics(
     }
 
     solveRagdollConstraints(ragdoll);
-    resolveRagdollEnvironment(ragdoll, colliders, subDt);
+    resolveRagdollEnvironment(ragdoll, colliders, subDt, arenaBound);
+  }
+
+  // Smoothly relax articulated knees toward a natural limp dead rest angle
+  const { humanoid } = ragdoll.visual;
+  if (humanoid.rightKnee) {
+    humanoid.rightKnee.rotation.x = THREE.MathUtils.damp(humanoid.rightKnee.rotation.x, -0.14, 5.5, dt);
+  }
+  if (humanoid.leftKnee) {
+    humanoid.leftKnee.rotation.x = THREE.MathUtils.damp(humanoid.leftKnee.rotation.x, -0.18, 5.5, dt);
   }
 
   const invDt = 1 / Math.max(1e-4, dt);

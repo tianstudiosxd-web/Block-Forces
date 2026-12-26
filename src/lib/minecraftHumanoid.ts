@@ -281,6 +281,110 @@ function buildBoxUvCubeGeometry(
   return geo;
 }
 
+/**
+ * Builds either the upper (thigh) or lower (shin+boot) half of a Minecraft leg cube
+ * with exact Box UV mapping and a color-matched inner knee cap so bent knees stay sealed.
+ */
+function buildBoxUvLegHalfGeometry(
+  cube: HumanoidCubeDef,
+  bonePivot: Vec3Tuple,
+  texW: number,
+  texH: number,
+  half: 'thigh' | 'shin',
+): THREE.BufferGeometry {
+  const [ox, oy, oz] = cube.origin;
+  const [sx, sy, sz] = cube.size;
+  const inf = cube.inflate ?? 0;
+  const [u, v] = cube.uv;
+
+  const x0 = -(ox + sx + inf - bonePivot[0]);
+  const x1 = -(ox - inf - bonePivot[0]);
+  const z0 = oz - inf - bonePivot[2];
+  const z1 = oz + sz + inf - bonePivot[2];
+
+  const halfSy = sy * 0.5;
+  // Thigh hangs from bonePivot [y1..yMid]; shin pivots at knee [0..-halfSy]
+  const yTop = half === 'thigh' ? oy + sy + inf - bonePivot[1] : 0.22;
+  const yBot = half === 'thigh' ? oy + halfSy - bonePivot[1] - 0.18 : -halfSy - inf;
+  const vStart = half === 'thigh' ? v + sz : v + sz + halfSy;
+  const vSpan = halfSy;
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+
+  const uvRect = (px: number, py: number, pw: number, ph: number): [number, number, number, number] => {
+    const epsU = 0.04 / 128;
+    const epsV = 0.04 / 128;
+    return [
+      px / texW + epsU,
+      1 - (py + ph) / texH + epsV,
+      (px + pw) / texW - epsU,
+      1 - py / texH - epsV,
+    ];
+  };
+
+  const pushQuad = (
+    p0: Vec3Tuple,
+    p1: Vec3Tuple,
+    p2: Vec3Tuple,
+    p3: Vec3Tuple,
+    n: Vec3Tuple,
+    t0: [number, number],
+    t1: [number, number],
+    t2: [number, number],
+    t3: [number, number],
+  ) => {
+    const verts: Vec3Tuple[] = [p0, p1, p2, p0, p2, p3];
+    const tcs: [number, number][] = [t0, t1, t2, t0, t2, t3];
+    for (let i = 0; i < 6; i++) {
+      positions.push(verts[i][0], verts[i][1], verts[i][2]);
+      normals.push(n[0], n[1], n[2]);
+      uvs.push(tcs[i][0], tcs[i][1]);
+    }
+  };
+
+  // Front (-Z)
+  {
+    const [u0, vBot, u1, vTop] = uvRect(u + sz, vStart, sx, vSpan);
+    pushQuad([x1, yBot, z0], [x0, yBot, z0], [x0, yTop, z0], [x1, yTop, z0], [0, 0, -1], [u0, vBot], [u1, vBot], [u1, vTop], [u0, vTop]);
+  }
+  // Back (+Z)
+  {
+    const [u0, vBot, u1, vTop] = uvRect(u + 2 * sz + sx, vStart, sx, vSpan);
+    pushQuad([x0, yBot, z1], [x1, yBot, z1], [x1, yTop, z1], [x0, yTop, z1], [0, 0, 1], [u0, vBot], [u1, vBot], [u1, vTop], [u0, vTop]);
+  }
+  // Right (+X)
+  {
+    const [u0, vBot, u1, vTop] = uvRect(u, vStart, sz, vSpan);
+    pushQuad([x1, yBot, z1], [x1, yBot, z0], [x1, yTop, z0], [x1, yTop, z1], [1, 0, 0], [u0, vBot], [u1, vBot], [u1, vTop], [u0, vTop]);
+  }
+  // Left (-X)
+  {
+    const [u0, vBot, u1, vTop] = uvRect(u + sz + sx, vStart, sz, vSpan);
+    pushQuad([x0, yBot, z0], [x0, yBot, z1], [x0, yTop, z1], [x0, yTop, z0], [-1, 0, 0], [u0, vBot], [u1, vBot], [u1, vTop], [u0, vTop]);
+  }
+  // Top (+Y): thigh keeps hip cap; shin uses matched knee-line color strip
+  {
+    const [u0, vBot, u1, vTop] =
+      half === 'thigh' ? uvRect(u + sz, v, sx, sz) : uvRect(u + sz, v + sz + halfSy - 0.5, sx, 1);
+    pushQuad([x1, yTop, z0], [x0, yTop, z0], [x0, yTop, z1], [x1, yTop, z1], [0, 1, 0], [u0, vBot], [u1, vBot], [u1, vTop], [u0, vTop]);
+  }
+  // Bottom (-Y): shin keeps boot sole; thigh uses matched knee-line color strip
+  {
+    const [u0, vBot, u1, vTop] =
+      half === 'shin' ? uvRect(u + sz + sx, v, sx, sz) : uvRect(u + sz, v + sz + halfSy - 0.5, sx, 1);
+    pushQuad([x1, yBot, z1], [x0, yBot, z1], [x0, yBot, z0], [x1, yBot, z0], [0, -1, 0], [u0, vTop], [u1, vTop], [u1, vBot], [u0, vBot]);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 export interface ExtrudedLayerFaceSpec {
   /** Base inner-surface corner at (iu=0, iv=0), matching UV top-left (px, py) */
   origin: Vec3Tuple;
@@ -1082,6 +1186,8 @@ export interface MinecraftHumanoidRig {
   leftArm: THREE.Group;
   rightLeg: THREE.Group;
   leftLeg: THREE.Group;
+  rightKnee?: THREE.Group;
+  leftKnee?: THREE.Group;
   bodyMeshes: THREE.Mesh[];
   dispose: () => void;
 }
@@ -1092,9 +1198,9 @@ export interface MinecraftHumanoidRig {
  */
 export function createMinecraftHumanoid(
   skinTexture: THREE.Texture,
-  options: { castShadow?: boolean; receiveShadow?: boolean; scaleMultiplier?: number } = {},
+  options: { castShadow?: boolean; receiveShadow?: boolean; scaleMultiplier?: number; articulatedLegs?: boolean } = {},
 ): MinecraftHumanoidRig {
-  const { castShadow = true, receiveShadow = true, scaleMultiplier = 1 } = options;
+  const { castShadow = true, receiveShadow = true, scaleMultiplier = 1, articulatedLegs = false } = options;
   const geo = MINECRAFT_HUMANOID_GEO['minecraft:geometry'][0];
   const texW = geo.description.texture_width;
   const texH = geo.description.texture_height;
@@ -1125,6 +1231,9 @@ export function createMinecraftHumanoid(
 
   const initialPixels = extractSkinPixelData(skinTexture);
 
+  let rightKnee: THREE.Group | undefined;
+  let leftKnee: THREE.Group | undefined;
+
   for (const b of geo.bones) {
     const group = new THREE.Group();
     group.name = b.name;
@@ -1135,7 +1244,36 @@ export function createMinecraftHumanoid(
       b.pivot[2] - parentPivot[2],
     );
 
-    if (b.cubes) {
+    const isArticulatedLeg = articulatedLegs && (b.name === 'rightLeg' || b.name === 'leftLeg');
+    if (isArticulatedLeg) {
+      const kneeGroup = new THREE.Group();
+      kneeGroup.name = `${b.name}_knee`;
+      kneeGroup.position.set(0, -6, 0);
+      group.add(kneeGroup);
+      if (b.name === 'rightLeg') rightKnee = kneeGroup;
+      else leftKnee = kneeGroup;
+
+      if (b.cubes) {
+        for (const cube of b.cubes) {
+          const isOverlay = (cube.inflate ?? 0) > 0;
+          const thighGeo = buildBoxUvLegHalfGeometry(cube, b.pivot, texW, texH, 'thigh');
+          const shinGeo = buildBoxUvLegHalfGeometry(cube, b.pivot, texW, texH, 'shin');
+          geometries.add(thighGeo);
+          geometries.add(shinGeo);
+          const thighMesh = new THREE.Mesh(thighGeo, material);
+          thighMesh.castShadow = isOverlay ? false : castShadow;
+          thighMesh.receiveShadow = receiveShadow;
+          group.add(thighMesh);
+          bodyMeshes.push(thighMesh);
+
+          const shinMesh = new THREE.Mesh(shinGeo, material);
+          shinMesh.castShadow = isOverlay ? false : castShadow;
+          shinMesh.receiveShadow = receiveShadow;
+          kneeGroup.add(shinMesh);
+          bodyMeshes.push(shinMesh);
+        }
+      }
+    } else if (b.cubes) {
       for (const cube of b.cubes) {
         const isOverlay = (cube.inflate ?? 0) > 0;
         const g =
@@ -1204,6 +1342,8 @@ export function createMinecraftHumanoid(
     leftArm: boneGroups.get('leftArm')!,
     rightLeg: boneGroups.get('rightLeg')!,
     leftLeg: boneGroups.get('leftLeg')!,
+    rightKnee,
+    leftKnee,
     bodyMeshes,
     dispose: () => {
       unsubSkin?.();

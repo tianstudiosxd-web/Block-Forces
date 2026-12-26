@@ -304,6 +304,7 @@ function hydrateAccount(
       ? {
           ...createDefaultSettings(),
           ...existing.settings,
+          cameraMode: existing.settings.cameraMode === 'tpp' ? 'tpp' : 'fps',
           touchHud: sanitizeTouchHudLayout(existing.settings.touchHud),
         }
       : createDefaultSettings(),

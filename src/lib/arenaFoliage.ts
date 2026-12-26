@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { ArenaCollider } from './blockForceScene';
 import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
 import { HollowVoxelGridBuilder } from './voxelMeshBuilder';
+import { getArenaTerrainY, isOnVillageTrail } from './arenaTerrain';
 
 export interface ArenaNatureBuild {
   group: THREE.Group;
@@ -220,7 +221,7 @@ export function createArenaNatureLayer(options: {
           '#include <begin_vertex>',
           /* glsl */ `
             #include <begin_vertex>
-            vec2 wp = vec2(0.0);
+            vec3 wp = vec3(0.0);
             vec3 c0 = vec3(1.0, 0.0, 0.0);
             vec3 c1 = vec3(0.0, 1.0, 0.0);
             vec3 c2 = vec3(0.0, 0.0, 1.0);
@@ -228,30 +229,30 @@ export function createArenaNatureLayer(options: {
               c0 = instanceMatrix[0].xyz;
               c1 = instanceMatrix[1].xyz;
               c2 = instanceMatrix[2].xyz;
-              wp = instanceMatrix[3].xz;
+              wp = instanceMatrix[3].xyz;
             #endif
 
             float hClamped = clamp(aHeightNorm, 0.0, 1.0);
             float flex = hClamped > 0.0 ? pow(hClamped, 1.55) : 0.0;
 
             // Uniform world-space meadow breeze
-            float gustA = sin(dot(wp, vec2(0.32, 0.24)) - uWindTime * 2.0);
-            float gustB = sin(dot(wp, vec2(-0.18, 0.37)) - uWindTime * 3.1 + 1.4);
-            float microFlutter = sin(uWindTime * 5.2 + wp.x * 1.9 + wp.y * 1.5);
+            float gustA = sin(dot(wp.xz, vec2(0.32, 0.24)) - uWindTime * 2.0);
+            float gustB = sin(dot(wp.xz, vec2(-0.18, 0.37)) - uWindTime * 3.1 + 1.4);
+            float microFlutter = sin(uWindTime * 5.2 + wp.x * 1.9 + wp.z * 1.5);
             vec2 windXZ = vec2(
               gustA * 0.60 + gustB * 0.30 + microFlutter * 0.14,
               gustA * 0.36 - gustB * 0.24
             ) * ${swayAmp.toFixed(4)} * flex;
 
-            // Smooth radial player trample + lagged footstep trail recovery
+            // Smooth radial player trample + lagged footstep trail recovery (relative to grass terrain Y)
             vec2 pushXZ = vec2(0.0);
             float maxBend = 0.0;
             float grassRadius = 1.25;
             for (int i = 0; i < ${TRAIL_COUNT}; i++) {
               vec3 tp = uTrailPos[i];
-              float heightGate = 1.0 - smoothstep(0.18, 1.20, max(0.0, tp.y));
+              float heightGate = 1.0 - smoothstep(0.28, 1.35, abs(tp.y - wp.y));
               if (heightGate <= 0.001) continue;
-              vec2 diff = wp - tp.xz;
+              vec2 diff = wp.xz - tp.xz;
               float dist = length(diff);
               float radius = grassRadius * (0.94 + float(i) * 0.045);
               float falloff = 1.0 - smoothstep(0.10, radius, dist);
@@ -429,9 +430,9 @@ export function createArenaNatureLayer(options: {
   mats.push(mossMat);
 
   // Unified hollow Minecraft-style voxel builder for ALL trees & natural leafy shrubs.
-  // Trunks/moss are opaque (cull internal faces & ground faces at y=0, keep faces visible behind alphaTest leaves).
+  // Trunks/moss are opaque (cull internal faces, keep faces visible behind alphaTest leaves).
   // Leaves are non-opaque (cull faces adjacent to other leaves or flush against solid trunks).
-  const treeVoxelGrid = new HollowVoxelGridBuilder({ cullFloorY: 0 });
+  const treeVoxelGrid = new HollowVoxelGridBuilder({ cullFloorY: -1 });
 
   type TreeKind = 'oak_classic' | 'oak_tall' | 'oak_wide' | 'birch' | 'spruce_pine';
   interface TreeSpec {
@@ -441,6 +442,15 @@ export function createArenaNatureLayer(options: {
     height?: number;
     seed: number;
   }
+
+  const isInsideExcludeZone = (x: number, z: number, pad = 0): boolean => {
+    for (const ez of excludeZones) {
+      if (x >= ez.minX - pad && x <= ez.maxX + pad && z >= ez.minZ - pad && z <= ez.maxZ + pad) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   const placeLeafLayer = (
     cx: number,
@@ -470,172 +480,190 @@ export function createArenaNatureLayer(options: {
     }
   };
 
+  const placedTrees: TreeSpec[] = [];
+
   const buildTree = (spec: TreeSpec) => {
     const { x: bx, z: bz, kind, seed } = spec;
+    const baseY = getArenaTerrainY(bx, bz);
+    // Keep trees off beaches/ocean and out of house/spawn exclusion pads
+    if (baseY < 1) return;
+    if (isInsideExcludeZone(bx, bz, 0.8)) return;
+    if (isOnVillageTrail(bx + 0.5, bz + 0.5)) return;
+
+    placedTrees.push(spec);
+
+    // Extend trunk 1 block below baseY if adjacent ground slopes downward so trunks never float
+    const minNeighborY = Math.min(
+      getArenaTerrainY(bx + 1, bz),
+      getArenaTerrainY(bx - 1, bz),
+      getArenaTerrainY(bx, bz + 1),
+      getArenaTerrainY(bx, bz - 1),
+    );
+    const trunkStartY = minNeighborY < baseY ? Math.max(0, baseY - 1) : baseY;
+
     let trunkH = spec.height ?? 5;
-    let leafMinY = 3;
-    let leafMaxY = 7;
+    let leafMinY = baseY + 3;
+    let leafMaxY = baseY + 7;
     let canopyR = 2;
 
     if (kind === 'oak_classic') {
       trunkH = spec.height ?? 5;
-      for (let y = 0; y < trunkH; y++) {
+      for (let y = trunkStartY; y < baseY + trunkH; y++) {
         treeVoxelGrid.setVoxel(bx, y, bz, oakLogMats, { opaque: true, castShadow: true, receiveShadow: true });
       }
-      placeLeafLayer(bx, trunkH - 2, bz, 2, oakLeavesMat, true, seed, true);
-      placeLeafLayer(bx, trunkH - 1, bz, 2, oakLeavesMat, false, seed + 3, true);
-      placeLeafLayer(bx, trunkH, bz, 1, oakLeavesMat, false, seed + 7, false);
-      placeLeafLayer(bx, trunkH + 1, bz, 0, oakLeavesMat, false, seed + 11, false);
-      leafMinY = trunkH - 2;
-      leafMaxY = trunkH + 2;
+      placeLeafLayer(bx, baseY + trunkH - 2, bz, 2, oakLeavesMat, true, seed, true);
+      placeLeafLayer(bx, baseY + trunkH - 1, bz, 2, oakLeavesMat, false, seed + 3, true);
+      placeLeafLayer(bx, baseY + trunkH, bz, 1, oakLeavesMat, false, seed + 7, false);
+      placeLeafLayer(bx, baseY + trunkH + 1, bz, 0, oakLeavesMat, false, seed + 11, false);
+      leafMinY = baseY + trunkH - 2;
+      leafMaxY = baseY + trunkH + 2;
       canopyR = 2.5;
     } else if (kind === 'oak_tall') {
       trunkH = spec.height ?? 7;
-      for (let y = 0; y < trunkH; y++) {
+      for (let y = trunkStartY; y < baseY + trunkH; y++) {
         treeVoxelGrid.setVoxel(bx, y, bz, oakLogMats, { opaque: true, castShadow: true, receiveShadow: true });
       }
-      // Subtle side branch log for tall mature oak silhouette
       const bdx = hash2(bx, bz, seed) > 0.5 ? 1 : -1;
       const bdz = hash2(bz, bx, seed + 19) > 0.5 ? 0 : 1;
-      treeVoxelGrid.setVoxel(bx + bdx, trunkH - 3, bz + bdz, oakLogMats, { opaque: true, castShadow: true, receiveShadow: true });
-      placeLeafLayer(bx, trunkH - 3, bz, 2, oakLeavesMat, true, seed + 2, true);
-      placeLeafLayer(bx, trunkH - 2, bz, 3, oakLeavesMat, true, seed + 5, true);
-      placeLeafLayer(bx, trunkH - 1, bz, 2, oakLeavesMat, false, seed + 9, true);
-      placeLeafLayer(bx, trunkH, bz, 2, oakLeavesMat, true, seed + 13, false);
-      placeLeafLayer(bx, trunkH + 1, bz, 1, oakLeavesMat, true, seed + 17, false);
-      leafMinY = trunkH - 3;
-      leafMaxY = trunkH + 2;
+      treeVoxelGrid.setVoxel(bx + bdx, baseY + trunkH - 3, bz + bdz, oakLogMats, { opaque: true, castShadow: true, receiveShadow: true });
+      placeLeafLayer(bx, baseY + trunkH - 3, bz, 2, oakLeavesMat, true, seed + 2, true);
+      placeLeafLayer(bx, baseY + trunkH - 2, bz, 3, oakLeavesMat, true, seed + 5, true);
+      placeLeafLayer(bx, baseY + trunkH - 1, bz, 2, oakLeavesMat, false, seed + 9, true);
+      placeLeafLayer(bx, baseY + trunkH, bz, 2, oakLeavesMat, true, seed + 13, false);
+      placeLeafLayer(bx, baseY + trunkH + 1, bz, 1, oakLeavesMat, true, seed + 17, false);
+      leafMinY = baseY + trunkH - 3;
+      leafMaxY = baseY + trunkH + 2;
       canopyR = 3.2;
     } else if (kind === 'oak_wide') {
       trunkH = spec.height ?? 4;
-      for (let y = 0; y < trunkH; y++) {
+      for (let y = trunkStartY; y < baseY + trunkH; y++) {
         treeVoxelGrid.setVoxel(bx, y, bz, oakLogMats, { opaque: true, castShadow: true, receiveShadow: true });
       }
-      placeLeafLayer(bx, trunkH - 2, bz, 3, oakLeavesMat, true, seed + 1, true);
-      placeLeafLayer(bx, trunkH - 1, bz, 2, oakLeavesMat, true, seed + 4, true);
-      placeLeafLayer(bx, trunkH, bz, 2, oakLeavesMat, true, seed + 8, false);
-      placeLeafLayer(bx, trunkH + 1, bz, 1, oakLeavesMat, false, seed + 12, false);
-      leafMinY = trunkH - 2;
-      leafMaxY = trunkH + 2;
+      placeLeafLayer(bx, baseY + trunkH - 2, bz, 3, oakLeavesMat, true, seed + 1, true);
+      placeLeafLayer(bx, baseY + trunkH - 1, bz, 2, oakLeavesMat, true, seed + 4, true);
+      placeLeafLayer(bx, baseY + trunkH, bz, 2, oakLeavesMat, true, seed + 8, false);
+      placeLeafLayer(bx, baseY + trunkH + 1, bz, 1, oakLeavesMat, false, seed + 12, false);
+      leafMinY = baseY + trunkH - 2;
+      leafMaxY = baseY + trunkH + 2;
       canopyR = 3.2;
     } else if (kind === 'birch') {
       trunkH = spec.height ?? 6;
-      for (let y = 0; y < trunkH; y++) {
+      for (let y = trunkStartY; y < baseY + trunkH; y++) {
         treeVoxelGrid.setVoxel(bx, y, bz, birchLogMats, { opaque: true, castShadow: true, receiveShadow: true });
       }
-      placeLeafLayer(bx, trunkH - 2, bz, 2, birchLeavesMat, true, seed + 2, true);
-      placeLeafLayer(bx, trunkH - 1, bz, 2, birchLeavesMat, true, seed + 6, true);
-      placeLeafLayer(bx, trunkH, bz, 1, birchLeavesMat, false, seed + 10, false);
-      placeLeafLayer(bx, trunkH + 1, bz, 1, birchLeavesMat, true, seed + 14, false);
-      leafMinY = trunkH - 2;
-      leafMaxY = trunkH + 2;
+      placeLeafLayer(bx, baseY + trunkH - 2, bz, 2, birchLeavesMat, true, seed + 2, true);
+      placeLeafLayer(bx, baseY + trunkH - 1, bz, 2, birchLeavesMat, true, seed + 6, true);
+      placeLeafLayer(bx, baseY + trunkH, bz, 1, birchLeavesMat, false, seed + 10, false);
+      placeLeafLayer(bx, baseY + trunkH + 1, bz, 1, birchLeavesMat, true, seed + 14, false);
+      leafMinY = baseY + trunkH - 2;
+      leafMaxY = baseY + trunkH + 2;
       canopyR = 2.4;
     } else {
-      // Conical stepped spruce pine tree
       trunkH = spec.height ?? 8;
-      for (let y = 0; y < trunkH; y++) {
+      for (let y = trunkStartY; y < baseY + trunkH; y++) {
         treeVoxelGrid.setVoxel(bx, y, bz, spruceLogMats, { opaque: true, castShadow: true, receiveShadow: true });
       }
-      placeLeafLayer(bx, trunkH - 5, bz, 2, spruceLeavesMat, true, seed + 1, true);
-      placeLeafLayer(bx, trunkH - 4, bz, 1, spruceLeavesMat, false, seed + 3, true);
-      placeLeafLayer(bx, trunkH - 3, bz, 2, spruceLeavesMat, true, seed + 5, true);
-      placeLeafLayer(bx, trunkH - 2, bz, 1, spruceLeavesMat, false, seed + 7, true);
-      placeLeafLayer(bx, trunkH - 1, bz, 1, spruceLeavesMat, true, seed + 9, true);
-      placeLeafLayer(bx, trunkH, bz, 1, spruceLeavesMat, true, seed + 11, false);
-      placeLeafLayer(bx, trunkH + 1, bz, 0, spruceLeavesMat, false, seed + 13, false);
-      leafMinY = Math.max(2, trunkH - 5);
-      leafMaxY = trunkH + 2;
+      placeLeafLayer(bx, baseY + trunkH - 5, bz, 2, spruceLeavesMat, true, seed + 1, true);
+      placeLeafLayer(bx, baseY + trunkH - 4, bz, 1, spruceLeavesMat, false, seed + 3, true);
+      placeLeafLayer(bx, baseY + trunkH - 3, bz, 2, spruceLeavesMat, true, seed + 5, true);
+      placeLeafLayer(bx, baseY + trunkH - 2, bz, 1, spruceLeavesMat, false, seed + 7, true);
+      placeLeafLayer(bx, baseY + trunkH - 1, bz, 1, spruceLeavesMat, true, seed + 9, true);
+      placeLeafLayer(bx, baseY + trunkH, bz, 1, spruceLeavesMat, true, seed + 11, false);
+      placeLeafLayer(bx, baseY + trunkH + 1, bz, 0, spruceLeavesMat, false, seed + 13, false);
+      leafMinY = Math.max(baseY + 2, baseY + trunkH - 5);
+      leafMaxY = baseY + trunkH + 2;
       canopyR = 2.5;
     }
 
     colliders.push({
-      minX: bx - 0.5,
-      maxX: bx + 0.5,
-      minY: 0,
-      maxY: trunkH,
-      minZ: bz - 0.5,
-      maxZ: bz + 0.5,
+      minX: bx,
+      maxX: bx + 1,
+      minY: trunkStartY,
+      maxY: baseY + trunkH,
+      minZ: bz,
+      maxZ: bz + 1,
       surface: 'wood',
       walkSolid: true,
     });
     colliders.push({
       minX: bx - canopyR,
-      maxX: bx + canopyR,
+      maxX: bx + canopyR + 1,
       minY: leafMinY,
       maxY: leafMaxY,
       minZ: bz - canopyR,
-      maxZ: bz + canopyR,
+      maxZ: bz + canopyR + 1,
       surface: 'leaves',
       walkSolid: false,
     });
   };
 
-  // Natural mixed forest & grove trees placed cleanly across the 80×80 island
+  // Thoughtfully spaced natural trees (9–14 blocks apart, NOT dense or cramped!)
+  // Biome matched by elevation: pines on high bluffs, varied oaks on meadows, birches near coves.
   const treePositions: TreeSpec[] = [
-    // South-West mixed forest grove
-    { x: -33, z: 22, kind: 'spruce_pine', height: 9, seed: 11 },
-    { x: -26, z: 28, kind: 'oak_tall', height: 7, seed: 17 },
-    { x: -19, z: 32, kind: 'birch', height: 6, seed: 23 },
-    { x: -29, z: 18, kind: 'oak_wide', height: 4, seed: 29 },
-    { x: -22, z: 11, kind: 'birch', height: 7, seed: 31 },
-    { x: -35, z: 6, kind: 'oak_classic', height: 5, seed: 37 },
+    // SW ridge & meadow
+    { x: -34, z: 27, kind: 'oak_tall', height: 7, seed: 11 },
+    { x: -23, z: 30, kind: 'birch', height: 6, seed: 17 },
+    { x: -36, z: 11, kind: 'oak_wide', height: 4, seed: 23 },
+    { x: -13, z: 19, kind: 'oak_classic', height: 5, seed: 29 },
 
-    // North-West grove framing the farmhouse & barn
-    { x: -33, z: -23, kind: 'spruce_pine', height: 8, seed: 41 },
-    { x: -27, z: -13, kind: 'birch', height: 6, seed: 43 },
-    { x: -17, z: -16, kind: 'oak_classic', height: 5, seed: 47 },
-    { x: -15, z: -33, kind: 'oak_tall', height: 8, seed: 53 },
-    { x: -24, z: -33, kind: 'oak_wide', height: 4, seed: 59 },
-    { x: -34, z: -9, kind: 'birch', height: 5, seed: 61 },
+    // NW cove & forest edge
+    { x: -37, z: -22, kind: 'birch', height: 6, seed: 41 },
+    { x: -31, z: -7, kind: 'oak_classic', height: 5, seed: 43 },
+    { x: -16, z: -22, kind: 'birch', height: 7, seed: 47 },
+    { x: -24, z: -34, kind: 'oak_tall', height: 7, seed: 53 },
 
-    // North-East pine & birch ridge
-    { x: 14, z: -33, kind: 'spruce_pine', height: 9, seed: 67 },
-    { x: 24, z: -32, kind: 'oak_tall', height: 7, seed: 71 },
-    { x: 33, z: -24, kind: 'spruce_pine', height: 8, seed: 73 },
-    { x: 26, z: -13, kind: 'birch', height: 6, seed: 79 },
-    { x: 16, z: -16, kind: 'oak_wide', height: 4, seed: 83 },
-    { x: 34, z: -7, kind: 'oak_classic', height: 5, seed: 89 },
+    // North ridge
+    { x: -9, z: -35, kind: 'spruce_pine', height: 9, seed: 67 },
+    { x: 6, z: -34, kind: 'spruce_pine', height: 8, seed: 71 },
 
-    // South-East trees near outpost cottage & corner tower
-    { x: 33, z: 22, kind: 'oak_tall', height: 7, seed: 97 },
-    { x: 22, z: 33, kind: 'birch', height: 6, seed: 101 },
-    { x: 15, z: 14, kind: 'oak_classic', height: 5, seed: 103 },
-    { x: 33, z: 3, kind: 'birch', height: 7, seed: 107 },
+    // NE highland bluff (towering spruce pines & mature oak)
+    { x: 20, z: -35, kind: 'spruce_pine', height: 9, seed: 73 },
+    { x: 35, z: -26, kind: 'spruce_pine', height: 8, seed: 79 },
+    { x: 34, z: -8, kind: 'oak_tall', height: 7, seed: 83 },
+    { x: 14, z: -13, kind: 'oak_wide', height: 4, seed: 89 },
 
-    // South rim accent trees (framing spawn sightline)
-    { x: -11, z: 34, kind: 'spruce_pine', height: 7, seed: 109 },
-    { x: 13, z: 34, kind: 'oak_wide', height: 4, seed: 113 },
+    // East meadow
+    { x: 28, z: 6, kind: 'oak_classic', height: 5, seed: 97 },
+    { x: 37, z: 19, kind: 'birch', height: 6, seed: 101 },
+
+    // SE shed clearing & South rim
+    { x: 18, z: 33, kind: 'oak_tall', height: 7, seed: 103 },
+    { x: 12, z: 19, kind: 'birch', height: 5, seed: 107 },
+    { x: -11, z: 35, kind: 'spruce_pine', height: 8, seed: 109 },
+    { x: 29, z: 36, kind: 'oak_wide', height: 4, seed: 113 },
   ];
 
   for (const tp of treePositions) {
     buildTree(tp);
   }
 
-  // Natural low leafy shrubs/bushes (soft cover around boulders, house corners, and groves)
+  // Sparse natural leafy shrubs/bushes nestled organically near boulder bases, house corners & trees
   const bushPositions: Array<{ x: number; z: number; kind: 'oak' | 'spruce' | 'birch'; size: 1 | 2; seed: number }> = [
-    { x: -19, z: 17, kind: 'oak', size: 2, seed: 201 },
-    { x: -29, z: 24, kind: 'spruce', size: 1, seed: 203 },
-    { x: -12, z: 22, kind: 'birch', size: 1, seed: 207 },
-    { x: -30, z: 8, kind: 'oak', size: 2, seed: 211 },
-    { x: -31, z: -2, kind: 'oak', size: 1, seed: 213 },
-    { x: -18, z: -9, kind: 'birch', size: 1, seed: 217 },
-    { x: -28, z: -26, kind: 'spruce', size: 2, seed: 223 },
-    { x: -10, z: -20, kind: 'oak', size: 1, seed: 227 },
-    { x: 10, z: -20, kind: 'oak', size: 1, seed: 229 },
-    { x: 19, z: -18, kind: 'birch', size: 2, seed: 233 },
-    { x: 29, z: -26, kind: 'spruce', size: 2, seed: 239 },
-    { x: 31, z: -2, kind: 'oak', size: 1, seed: 241 },
-    { x: 31, z: 17, kind: 'oak', size: 2, seed: 251 },
-    { x: 15, z: 24, kind: 'birch', size: 1, seed: 257 },
-    { x: 28, z: 30, kind: 'spruce', size: 1, seed: 263 },
-    { x: -5, z: 32, kind: 'oak', size: 2, seed: 269 },
-    { x: 6, z: 33, kind: 'birch', size: 1, seed: 271 },
-    { x: -15, z: 14, kind: 'spruce', size: 1, seed: 277 },
-    { x: -10, z: 3, kind: 'oak', size: 1, seed: 281 },
-    { x: 10, z: 3, kind: 'oak', size: 1, seed: 283 },
+    { x: -32, z: 22, kind: 'oak', size: 1, seed: 201 },
+    { x: -19, z: 23, kind: 'birch', size: 1, seed: 203 },
+    { x: -31, z: 16, kind: 'oak', size: 2, seed: 207 },
+    { x: -24, z: 2, kind: 'birch', size: 1, seed: 211 },
+    { x: -34, z: -16, kind: 'spruce', size: 1, seed: 213 },
+    { x: -19, z: -12, kind: 'oak', size: 1, seed: 217 },
+    { x: -15, z: -29, kind: 'spruce', size: 1, seed: 223 },
+    { x: 10, z: -26, kind: 'spruce', size: 2, seed: 227 },
+    { x: 18, z: -15, kind: 'oak', size: 1, seed: 229 },
+    { x: 33, z: -18, kind: 'spruce', size: 1, seed: 233 },
+    { x: 32, z: -1, kind: 'oak', size: 1, seed: 239 },
+    { x: 20, z: 5, kind: 'oak', size: 2, seed: 241 },
+    { x: 33, z: 16, kind: 'birch', size: 1, seed: 251 },
+    { x: 17, z: 25, kind: 'oak', size: 1, seed: 257 },
+    { x: 32, z: 31, kind: 'oak', size: 1, seed: 263 },
+    { x: 8, z: 28, kind: 'birch', size: 1, seed: 269 },
+    { x: -8, z: 31, kind: 'oak', size: 1, seed: 271 },
+    { x: -3, z: -15, kind: 'oak', size: 1, seed: 277 },
   ];
 
   for (const bush of bushPositions) {
+    const baseY = getArenaTerrainY(bush.x, bush.z);
+    if (baseY < 1) continue;
+    if (isInsideExcludeZone(bush.x, bush.z, 0.2)) continue;
+    if (isOnVillageTrail(bush.x + 0.5, bush.z + 0.5)) continue;
     const leafMat = bush.kind === 'birch' ? birchLeavesMat : bush.kind === 'spruce' ? spruceLeavesMat : oakLeavesMat;
     const r = bush.size;
     for (let dx = -r; dx <= r; dx++) {
@@ -643,21 +671,22 @@ export function createArenaNatureLayer(options: {
         const distSq = dx * dx + dz * dz;
         if (distSq > r * r + 0.3) continue;
         const h = hash2(bush.x + dx, bush.z + dz, bush.seed);
-        if (distSq > 1 && h < 0.38) continue;
+        if (distSq > 1 && h < 0.42) continue;
         const x = bush.x + dx;
         const z = bush.z + dz;
-        if (treeVoxelGrid.has(x, 0, z)) continue;
-        // Occasional mossy tuft inside the base of larger natural bushes
+        const cellY = getArenaTerrainY(x, z);
+        if (cellY < 1 || Math.abs(cellY - baseY) >= 2) continue;
+        if (treeVoxelGrid.has(x, cellY, z)) continue;
         const useMoss = dx === 0 && dz === 0 && r === 2 && h > 0.45;
-        treeVoxelGrid.setVoxel(x, 0, z, useMoss ? mossMat : leafMat, {
+        treeVoxelGrid.setVoxel(x, cellY, z, useMoss ? mossMat : leafMat, {
           opaque: useMoss,
-          castShadow: false,
+          castShadow: true,
           receiveShadow: true,
         });
-        if (distSq <= 1 && h > 0.56) {
-          treeVoxelGrid.setVoxel(x, 1, z, leafMat, {
+        if (distSq <= 1 && h > 0.62) {
+          treeVoxelGrid.setVoxel(x, cellY + 1, z, leafMat, {
             opaque: false,
-            castShadow: false,
+            castShadow: true,
             receiveShadow: true,
           });
         }
@@ -666,8 +695,8 @@ export function createArenaNatureLayer(options: {
     colliders.push({
       minX: bush.x - r - 0.5,
       maxX: bush.x + r + 0.5,
-      minY: 0,
-      maxY: 1.8,
+      minY: baseY,
+      maxY: baseY + 1.8,
       minZ: bush.z - r - 0.5,
       maxZ: bush.z + r + 0.5,
       surface: 'leaves',
@@ -675,29 +704,38 @@ export function createArenaNatureLayer(options: {
     });
   }
 
-  treeVoxelGrid.build(group, geos);
+  treeVoxelGrid.build(group, geos, mats);
 
-  // Instanced Meadow Grass — lush organic patches scattered across the entire expanded 80×80 map
+  // Instanced Meadow Grass — lush organic patches snapped to sculpted terrain height
   const shortGrassGeo = createGrassClumpGeometry(0.46, 0.34, 2, 3, 0.04);
   const tallGrassGeo = createGrassClumpGeometry(0.56, 0.74, 3, 3, 0.14);
   geos.push(shortGrassGeo, tallGrassGeo);
 
-  const grassLimit = arenaHalf - 2.4;
-  const isGroundClearForGrass = (x: number, z: number, margin: number): boolean => {
+  const grassLimit = arenaHalf - 5.5;
+  const isGroundClearForGrass = (x: number, z: number, topY: number, margin: number): boolean => {
+    if (topY < 1) return false; // Keep grass off water and sandy beaches
     if (Math.abs(x) > grassLimit || Math.abs(z) > grassLimit) return false;
-    // Keep grass out of houses, doorways, and reserved spawn corridors
-    for (const ez of excludeZones) {
-      if (x >= ez.minX && x <= ez.maxX && z >= ez.minZ && z <= ez.maxZ) return false;
+    if (isOnVillageTrail(x, z)) return false;
+    // Skip steep cliff edges so grass doesn't hover off ledges
+    const ix = Math.floor(x);
+    const iz = Math.floor(z);
+    if (
+      Math.abs(getArenaTerrainY(ix + 1, iz) - topY) >= 2 ||
+      Math.abs(getArenaTerrainY(ix - 1, iz) - topY) >= 2 ||
+      Math.abs(getArenaTerrainY(ix, iz + 1) - topY) >= 2 ||
+      Math.abs(getArenaTerrainY(ix, iz - 1) - topY) >= 2
+    ) {
+      return false;
     }
-    // Keep slight clearing around tree trunks
-    for (const tp of treePositions) {
-      const dx = x - tp.x;
-      const dz = z - tp.z;
-      if (dx * dx + dz * dz < 1.8) return false;
+    if (isInsideExcludeZone(x, z, 0)) return false;
+    for (const tp of placedTrees) {
+      const dx = x - (tp.x + 0.5);
+      const dz = z - (tp.z + 0.5);
+      if (dx * dx + dz * dz < 2.1) return false;
     }
-    // Never spawn grass inside solid arena walls, crates, boulders, or watchtowers
     for (const c of colliders) {
-      if (!c.walkSolid || c.minY > 0.8) continue;
+      if (!c.walkSolid) continue;
+      if (topY < c.minY - 0.1 || topY > c.maxY + 0.1) continue;
       if (
         x >= c.minX - margin &&
         x <= c.maxX + margin &&
@@ -715,13 +753,13 @@ export function createArenaNatureLayer(options: {
     return t * t * (3 - 2 * t);
   };
 
-  const shortPlacements: Array<{ x: number; z: number; scale: number; rotY: number; colorHex: number }> = [];
-  const tallPlacements: Array<{ x: number; z: number; scale: number; rotY: number; colorHex: number }> = [];
+  const shortPlacements: Array<{ x: number; y: number; z: number; scale: number; rotY: number; colorHex: number }> = [];
+  const tallPlacements: Array<{ x: number; y: number; z: number; scale: number; rotY: number; colorHex: number }> = [];
 
   const shortPalette = [0xd6eeae, 0xc4e49c, 0xe4f2b4, 0xb8dc8e, 0xcce8a2];
   const tallPalette = [0xcce8a0, 0xdcf0b2, 0xb8da8c, 0xebf2aa, 0xc2e296];
 
-  const step = 1.25;
+  const step = 1.45;
   let sampleIdx = 0;
   for (let gx = -grassLimit + 0.5; gx <= grassLimit - 0.5; gx += step) {
     for (let gz = -grassLimit + 0.5; gz <= grassLimit - 0.5; gz += step) {
@@ -731,31 +769,33 @@ export function createArenaNatureLayer(options: {
       const h3 = hash2(sampleIdx, 47, 919);
       const wx = gx + (h1 - 0.5) * step * 0.9;
       const wz = gz + (h2 - 0.5) * step * 0.9;
+      const topY = getArenaTerrainY(wx, wz);
 
-      if (!isGroundClearForGrass(wx, wz, 0.34)) continue;
+      if (!isGroundClearForGrass(wx, wz, topY, 0.34)) continue;
 
-      // Multi-scale meadow patchiness: wide sunlit clearings mixed with lush organic tufts
-      const broadPatch = valueNoise2D(wx * 0.085 + 5.7, wz * 0.085 - 9.3, 313);
-      const detailCluster = valueNoise2D(wx * 0.24 - 11.4, wz * 0.24 + 4.1, 607);
+      const broadPatch = valueNoise2D(wx * 0.08 + 5.7, wz * 0.08 - 9.3, 313);
+      const detailCluster = valueNoise2D(wx * 0.22 - 11.4, wz * 0.22 + 4.1, 607);
       const meadowFactor = broadPatch * 0.68 + detailCluster * 0.32;
 
-      if (meadowFactor < 0.43) continue;
-      const spawnProb = smoothstep01(0.43, 0.82, meadowFactor) * 0.66;
+      if (meadowFactor < 0.42) continue;
+      const spawnProb = smoothstep01(0.42, 0.8, meadowFactor) * 0.68;
       if (h3 > spawnProb) continue;
 
-      const isTall = meadowFactor > 0.6 && hash2(sampleIdx, 61, 953) < 0.34;
+      const isTall = meadowFactor > 0.58 && hash2(sampleIdx, 61, 953) < 0.34;
       const h4 = hash2(sampleIdx, 83, 991);
-      if (isTall && tallPlacements.length < 460) {
+      if (isTall && tallPlacements.length < 540) {
         tallPlacements.push({
           x: wx,
+          y: topY,
           z: wz,
           scale: 0.8 + h4 * 0.48,
           rotY: h1 * Math.PI * 2,
           colorHex: tallPalette[sampleIdx % tallPalette.length],
         });
-      } else if (shortPlacements.length < 1100) {
+      } else if (shortPlacements.length < 1350) {
         shortPlacements.push({
           x: wx,
+          y: topY,
           z: wz,
           scale: 0.74 + h4 * 0.46,
           rotY: h2 * Math.PI * 2,
@@ -779,7 +819,7 @@ export function createArenaNatureLayer(options: {
 
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i];
-      dummy.position.set(p.x, 0, p.z);
+      dummy.position.set(p.x, p.y, p.z);
       dummy.rotation.set(0, p.rotY, 0);
       dummy.scale.set(p.scale, p.scale * (0.9 + (i % 5) * 0.04), p.scale);
       dummy.updateMatrix();

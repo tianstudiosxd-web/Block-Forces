@@ -1052,6 +1052,34 @@ export function SettingsModal({
         <section className="ore-inset space-y-3 p-3.5">
           <h3 className="font-mc-ten text-sm tracking-wider text-[#ffd24d] uppercase">Display</h3>
           <div>
+            <div className="mb-1.5 font-mc-ten text-xs text-[#cfd4dc]">Camera Mode</div>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'fps', label: 'FPS (Main)' },
+                  { id: 'tpp', label: 'TPP (Right Shoulder)' },
+                ] as const
+              ).map((camOpt) => {
+                const active = (settings.cameraMode ?? 'fps') === camOpt.id;
+                return (
+                  <button
+                    key={camOpt.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      onChange({ ...settings, cameraMode: camOpt.id });
+                    }}
+                    className={`font-mc-ten min-h-[38px] cursor-pointer px-2 py-1 text-xs uppercase ${
+                      active ? 'ore-btn-green' : 'ore-btn-stone'
+                    }`}
+                  >
+                    {camOpt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div>
             <div className="mb-1.5 font-mc-ten text-xs text-[#cfd4dc]">Graphics Quality</div>
             <div className="grid grid-cols-3 gap-2">
               {(['performance', 'balanced', 'fancy'] as GraphicsQuality[]).map((q) => (

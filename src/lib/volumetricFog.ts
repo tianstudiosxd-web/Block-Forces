@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ECLIPSE_CONSTANTS, ECLIPSE_FOG_PHASE_GLSL } from './eclipseShaderUtils';
 
 export interface VolumetricFogSystem {
   group: THREE.Group;
@@ -133,6 +134,7 @@ const VOL_FOG_FRAG_PARS = /* glsl */ `
   uniform float uFogTime;
   uniform sampler2D uFogNoiseTex;
   varying vec3 vVolWorldPos;
+  ${ECLIPSE_FOG_PHASE_GLSL}
 #endif
 `;
 
@@ -144,6 +146,14 @@ const VOL_FOG_FRAG_MIX = /* glsl */ `
     vec3 viewRay = toFrag / max(rayDist, 0.0001);
     vec3 sunN = normalize(uFogSunDir);
     float cosTheta = dot(viewRay, sunN);
+
+    // Eclipse / Bliss drifting cloud shadows across terrain, houses & foliage
+    // Reuses the already-bound uFogNoiseTex in 1 cheap read (zero extra draw calls!)
+    vec2 cloudShadowUv = (vVolWorldPos.xz - sunN.xz * (vVolWorldPos.y * 0.72) - vec2(uFogTime * ${(ECLIPSE_CONSTANTS.CLOUD_SPEED * 0.92).toFixed(2)}, uFogTime * 0.34)) * 0.0072;
+    float cNoise = texture2D(uFogNoiseTex, cloudShadowUv).r;
+    float cloudShade = smoothstep(0.46, 0.74, cNoise);
+    float cloudShadowFactor = 1.0 - cloudShade * ${ECLIPSE_CONSTANTS.CLOUD_SHADOW_STRENGTH.toFixed(2)} * smoothstep(-0.35, 0.65, vVolWorldPos.y);
+    gl_FragColor.rgb *= mix(vec3(0.86, 0.92, 1.04), vec3(1.0), cloudShadowFactor);
 
     // Closed-form exponential height integral from camera Y to surface Y
     float y0 = cameraPosition.y - uFogHeightBase;
@@ -159,33 +169,31 @@ const VOL_FOG_FRAG_MIX = /* glsl */ `
     }
     heightInt = clamp(heightInt, 0.0, 2.2);
 
-    // Preserve close-quarters combat sharpness while enveloping mid/far distances in dense luminous mist
+    // Preserve close-quarters combat sharpness while enveloping mid/far distances in luminous Eclipse haze
     float nearRamp = smoothstep(3.8, 22.0, rayDist);
     float groundOptical = 0.0;
     float mistMod = 1.0;
     if (nearRamp > 0.0) {
-      // Multi-depth drifting 3D volumetric mist density modulation
       vec3 midPt = cameraPosition + toFrag * 0.45;
       vec3 nearPt = cameraPosition + toFrag * 0.22;
       vec2 wind = vec2(uFogTime * 0.015, uFogTime * 0.008);
       float mistA = texture2D(uFogNoiseTex, midPt.xz * 0.015 + wind + vec2(midPt.y * 0.022, 0.0)).r;
       float mistB = texture2D(uFogNoiseTex, nearPt.xz * 0.026 - wind * 1.35).g;
-      mistMod = mix(0.74, 1.38, mistA * 0.62 + mistB * 0.38);
+      mistMod = mix(0.74, 1.36, mistA * 0.62 + mistB * 0.38);
       groundOptical = uFogGroundDensity * rayDist * heightInt * mistMod * nearRamp;
     }
     float aerialOptical = uFogGlobalDensity * rayDist * smoothstep(10.0, 46.0, rayDist);
     float opticalDepth = groundOptical + aerialOptical;
     float fogAmount = clamp(1.0 - exp(-opticalDepth), 0.0, 0.96);
 
-    // Dual-lobe Henyey-Greenstein Mie forward scattering + golden sunlight reflection on fog droplets
-    float hgTight = 0.4816 / pow(max(1.5184 - 1.44 * cosTheta, 0.045), 1.5);
-    float hgBroad = 0.8844 / pow(max(1.1156 - 0.68 * cosTheta, 0.10), 1.5);
-    float forwardScatter = clamp(hgTight * 0.14 + hgBroad * 0.28, 0.0, 2.1);
+    // Exact Eclipse V8.5.3 fogPhase + phaseRayleigh + BLOOMY_FOG = 0.5
+    float forwardPhase = eclipseFogPhase(cosTheta);
+    float rayleighLift = eclipsePhaseRayleigh(cosTheta) * 2.8;
     float skyLift = smoothstep(-0.22, 0.35, viewRay.y + 0.28);
 
-    vec3 fogInscatter = uFogBaseColor * (0.92 + 0.16 * max(cosTheta, 0.0));
-    fogInscatter += uFogSunColor * (forwardScatter * (0.44 + 0.48 * mistMod) * skyLift);
-    fogInscatter += uFogSunRimColor * pow(max(cosTheta, 0.0), 2.4) * clamp(groundOptical * 1.25, 0.0, 0.55);
+    vec3 fogInscatter = uFogBaseColor * (0.90 + 0.18 * rayleighLift);
+    fogInscatter += uFogSunColor * (clamp(forwardPhase * 0.34, 0.0, 1.25) * (0.58 + 0.42 * mistMod) * skyLift);
+    fogInscatter += uFogSunRimColor * ${ECLIPSE_CONSTANTS.BLOOMY_FOG.toFixed(2)} * pow(max(cosTheta, 0.0), 2.8) * clamp(groundOptical * 1.15, 0.0, 0.48);
 
     gl_FragColor.rgb = mix(gl_FragColor.rgb, fogInscatter, fogAmount);
   }
@@ -218,23 +226,22 @@ const MIST_LAYER_FRAGMENT = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
 
+  ${ECLIPSE_FOG_PHASE_GLSL}
+
   void main() {
     vec3 toFrag = vWorldPos - cameraPosition;
     float dist = length(toFrag);
     vec3 V = toFrag / max(dist, 0.0001);
     vec3 L = normalize(uFogSunDir);
 
-    // Keep immediate 10m combat sightline clean; swell smoothly into misty mid-ground and horizon
     float innerFade = smoothstep(8.5, 28.0, dist);
     float outerFade = 1.0 - smoothstep(105.0, 210.0, dist);
     if (innerFade * outerFade < 0.004) discard;
 
-    // Soft grazing-angle fade prevents any sharp horizontal sheet edges when looking level
     float viewGrazing = pow(clamp(abs(dot(normalize(vWorldNormal), V)), 0.0, 1.0), 0.78);
     float baseMask = uLayerOpacity * viewGrazing * innerFade * outerFade;
     if (baseMask < 0.003) discard;
 
-    // Soft hollow over the immediate center citadel so mist swirls around cover, towers, trees & water
     float arenaDist = length(vWorldPos.xz);
     float basinMask = smoothstep(6.0, 23.0, arenaDist);
     float preAlpha = baseMask * (0.28 + 0.72 * basinMask);
@@ -249,11 +256,10 @@ const MIST_LAYER_FRAGMENT = /* glsl */ `
     if (alpha < 0.003) discard;
 
     float cosTheta = dot(V, L);
-    float hgForward = 0.55 / pow(max(1.36 - 1.2 * cosTheta, 0.06), 1.5);
-    float sunReflect = clamp(hgForward * 0.22 + pow(max(cosTheta, 0.0), 3.0) * 0.58, 0.0, 1.65);
+    float sunReflect = clamp(eclipseFogPhase(cosTheta) * 0.34 + eclipsePhaseRayleigh(cosTheta) * 1.4, 0.0, 1.55);
 
-    vec3 mistCol = mix(uFogBaseColor * 1.06, uFogSunColor, clamp(sunReflect * 0.68, 0.0, 0.85));
-    mistCol += uFogSunRimColor * pow(max(cosTheta, 0.0), 6.0) * 0.42;
+    vec3 mistCol = mix(uFogBaseColor * 1.04, uFogSunColor, clamp(sunReflect * 0.65, 0.0, 0.85));
+    mistCol += uFogSunRimColor * pow(max(cosTheta, 0.0), 5.5) * 0.38;
 
     gl_FragColor = vec4(mistCol, clamp(alpha, 0.0, 0.42));
     #include <tonemapping_fragment>
@@ -389,9 +395,9 @@ export function createVolumetricFogSystem(
   const disposables: Array<{ dispose: () => void }> = [];
 
   const sunDir = options.sunDirection.clone().normalize();
-  const baseColor = (options.horizonColor ?? new THREE.Color('#98c5f0')).clone();
-  const sunScatterColor = (options.sunScatterColor ?? new THREE.Color('#ffd996')).clone();
-  const sunRimColor = (options.sunRimColor ?? new THREE.Color('#ffb66e')).clone();
+  const baseColor = (options.horizonColor ?? new THREE.Color(ECLIPSE_CONSTANTS.COLORS.horizon)).clone();
+  const sunScatterColor = (options.sunScatterColor ?? new THREE.Color(ECLIPSE_CONSTANTS.COLORS.sunGlow)).clone();
+  const sunRimColor = (options.sunRimColor ?? new THREE.Color(ECLIPSE_CONSTANTS.COLORS.bounceLight)).clone();
   const noiseTex = createVolumetricMistNoiseTexture(128);
   disposables.push(noiseTex);
 
@@ -402,8 +408,8 @@ export function createVolumetricFogSystem(
     uFogSunRimColor: { value: sunRimColor },
     uFogHeightBase: { value: -0.35 },
     uFogHeightFalloff: { value: options.heightFalloff ?? 0.22 },
-    uFogGroundDensity: { value: options.groundDensity ?? 0.0155 },
-    uFogGlobalDensity: { value: options.globalDensity ?? 0.0052 },
+    uFogGroundDensity: { value: options.groundDensity ?? 0.0145 },
+    uFogGlobalDensity: { value: options.globalDensity ?? 0.0048 },
     uFogTime: { value: 0 },
     uFogNoiseTex: { value: noiseTex },
   };
