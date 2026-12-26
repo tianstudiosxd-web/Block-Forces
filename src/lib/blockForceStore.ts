@@ -439,7 +439,10 @@ export function loadAccount(): PlayerAccount | null {
       settings: {
         ...createDefaultSettings(),
         ...(parsed.settings ?? {}),
-        cameraMode: parsed.settings?.cameraMode === 'tpp' ? 'tpp' : 'fps',
+        cameraMode:
+          parsed.settings?.cameraMode === 'tpp' || parsed.settings?.cameraMode === 'front'
+            ? parsed.settings.cameraMode
+            : 'fps',
         touchHud: sanitizeTouchHudLayout(parsed.settings?.touchHud),
       },
     };

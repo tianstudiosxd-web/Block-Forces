@@ -1053,11 +1053,12 @@ export function SettingsModal({
           <h3 className="font-mc-ten text-sm tracking-wider text-[#ffd24d] uppercase">Display</h3>
           <div>
             <div className="mb-1.5 font-mc-ten text-xs text-[#cfd4dc]">Camera Mode</div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { id: 'fps', label: 'FPS (Main)' },
-                  { id: 'tpp', label: 'TPP (Right Shoulder)' },
+                  { id: 'fps', label: 'FPS' },
+                  { id: 'tpp', label: 'TPP' },
+                  { id: 'front', label: 'FRONT' },
                 ] as const
               ).map((camOpt) => {
                 const active = (settings.cameraMode ?? 'fps') === camOpt.id;

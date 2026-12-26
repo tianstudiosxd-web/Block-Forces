@@ -603,16 +603,16 @@ export function createOperatorCharacter(
   const isAwp = weaponId === 'awp';
   const isM870 = weaponId === 'm870';
   const oldPreviewScale = isAwp ? 7.8 : isM870 ? 8.4 : 9.2;
-  const WEAPON_SCALE_MULTIPLIER = isAwp ? 11.4 : isM870 ? 12.6 : 12.2;
+  const WEAPON_SCALE_MULTIPLIER = isAwp ? 6.5 : isM870 ? 7.0 : 6.8;
   const previewScaleRatio = WEAPON_SCALE_MULTIPLIER / oldPreviewScale;
-  const baseMountZ = isAwp ? 3.55 : isM870 ? 3.48 : 3.42;
+  const baseMountZ = isAwp ? 2.65 : isM870 ? 2.58 : 2.52;
   const weaponMount = new THREE.Group();
   weaponMount.rotation.order = 'ZYX';
   const baseMountPos = isAwp
-    ? new THREE.Vector3(0.95, -5.70, baseMountZ)
+    ? new THREE.Vector3(0.82, -5.35, baseMountZ)
     : isM870
-      ? new THREE.Vector3(1.18, -5.78, baseMountZ)
-      : new THREE.Vector3(1.35, -5.85, baseMountZ);
+      ? new THREE.Vector3(1.02, -5.45, baseMountZ)
+      : new THREE.Vector3(1.12, -5.50, baseMountZ);
   const baseMountRot = new THREE.Vector3(0, -Math.PI / 2, isAwp ? 0.88 : isM870 ? 0.85 : 0.82);
   weaponMount.position.copy(baseMountPos);
   weaponMount.rotation.set(baseMountRot.x, baseMountRot.y, baseMountRot.z);
@@ -823,29 +823,29 @@ interface WeaponHoldPreset {
 
 const WEAPON_HOLD_PRESETS: Record<PrimaryWeaponId, WeaponHoldPreset> = {
   ak47: {
-    scaleMultiplier: 12.2,
-    rootOffset: [-2.291, -16.641, 4.788],
-    gripR: [0.0, -0.35, 0.25],
-    gripL: [-0.074, 0.096, -6.891],
-    pocketDepth: 5.2,
+    scaleMultiplier: 8.8,
+    rootOffset: [-1.653, -12.003, 3.454],
+    gripR: [0.0, -0.252, 0.18],
+    gripL: [-0.053, 0.069, -4.971],
+    pocketDepth: 5.5,
     hipOffsetY: -0.5,
     sprintYaw: 0.42,
   },
   awp: {
-    scaleMultiplier: 11.4,
-    rootOffset: [-2.175, -16.05, 6.45],
-    gripR: [0.0, -0.3, 0.3],
-    gripL: [-0.075, 0.12, -7.575],
-    pocketDepth: 5.1,
+    scaleMultiplier: 7.6,
+    rootOffset: [-1.45, -10.7, 4.3],
+    gripR: [0.0, -0.2, 0.2],
+    gripL: [-0.05, 0.08, -5.05],
+    pocketDepth: 5.5,
     hipOffsetY: -0.45,
     sprintYaw: 0.36,
   },
   m870: {
-    scaleMultiplier: 12.6,
-    rootOffset: [-2.392, -18.341, 8.001],
-    gripR: [0.0, -0.35, 0.25],
-    gripL: [-0.08, -0.079, -7.087],
-    pocketDepth: 5.4,
+    scaleMultiplier: 8.6,
+    rootOffset: [-1.633, -12.518, 5.461],
+    gripR: [0.0, -0.239, 0.171],
+    gripL: [-0.055, -0.054, -4.837],
+    pocketDepth: 5.7,
     hipOffsetY: -0.52,
     sprintYaw: 0.40,
   },
@@ -863,6 +863,10 @@ interface TacticalAnimState {
   smoothAccelFwd: number;
   smoothAccelStrafe: number;
   smoothTurnRate: number;
+  smoothVelY: number;
+  prevAirVelY: number;
+  wasGrounded: boolean;
+  landSquash: number;
   prevX: number;
   prevZ: number;
   prevYaw: number;
@@ -886,6 +890,10 @@ function createTacticalAnimState(): TacticalAnimState {
     smoothAccelFwd: 0,
     smoothAccelStrafe: 0,
     smoothTurnRate: 0,
+    smoothVelY: 0,
+    prevAirVelY: 0,
+    wasGrounded: true,
+    landSquash: 0,
     prevX: 0,
     prevZ: 0,
     prevYaw: 0,
@@ -919,6 +927,7 @@ function stepTacticalLocomotion(
     aimPitch: number;
     crouch: number;
     grounded: boolean;
+    velY?: number;
     lowReady: number;
     recoilDecay?: number;
     dt: number;
@@ -945,8 +954,23 @@ function stepTacticalLocomotion(
     dt,
   );
   anim.smoothTurnRate = THREE.MathUtils.damp(anim.smoothTurnRate, params.turnRate, 10, dt);
-  anim.smoothCrouch = THREE.MathUtils.damp(anim.smoothCrouch, params.crouch, 13, dt);
+  anim.smoothCrouch = THREE.MathUtils.damp(anim.smoothCrouch, params.crouch, 14, dt);
   anim.smoothGrounded = THREE.MathUtils.damp(anim.smoothGrounded, params.grounded ? 1 : 0, 14, dt);
+  const rawVelY = params.velY ?? 0;
+  if (!params.grounded) {
+    anim.prevAirVelY = rawVelY;
+    anim.smoothVelY = THREE.MathUtils.damp(anim.smoothVelY, rawVelY, 16, dt);
+  } else {
+    if (!anim.wasGrounded && anim.prevAirVelY < -2.0) {
+      const impact = THREE.MathUtils.clamp(Math.abs(anim.prevAirVelY) / 11.5, 0.22, 1.0);
+      anim.landSquash = Math.max(anim.landSquash, impact);
+    }
+    anim.prevAirVelY = 0;
+    anim.smoothVelY = THREE.MathUtils.damp(anim.smoothVelY, 0, 14, dt);
+  }
+  anim.wasGrounded = params.grounded;
+  anim.landSquash = THREE.MathUtils.damp(anim.landSquash, 0, 8.5, dt);
+  if (anim.landSquash < 0.004) anim.landSquash = 0;
   anim.smoothLowReady = THREE.MathUtils.damp(anim.smoothLowReady, params.lowReady, 10, dt);
   anim.smoothPitch = THREE.MathUtils.damp(anim.smoothPitch, params.aimPitch, 15, dt);
   anim.recoilAmt = THREE.MathUtils.damp(anim.recoilAmt, 0, params.recoilDecay ?? 14, dt);
@@ -987,6 +1011,9 @@ function aimHumanoidArmToTarget(
   rollHintX: number,
   rollHintY: number,
   rollHintZ: number,
+  widthScale = 1,
+  minLenScale = 0.86,
+  maxLenScale = 1.24,
 ) {
   arm.position.copy(shoulderPos);
   // Arm's local +Y points back from fist toward shoulder
@@ -1006,8 +1033,8 @@ function aimHumanoidArmToTarget(
   _ikMat.makeBasis(_ikBasisX, _ikBasisY, _ikBasisZ);
   outQuat.setFromRotationMatrix(_ikMat);
   arm.quaternion.copy(outQuat);
-  // Normalize arm length cleanly so the fist (-10.5 along arm) sits flush on grip & foregrip/pump
-  arm.scale.set(1, THREE.MathUtils.clamp(reachDist / 10.5, 0.86, 1.24), 1);
+  // Normalize arm length cleanly so the fist (-10.5 along arm) sits flush on target
+  arm.scale.set(widthScale, THREE.MathUtils.clamp(reachDist / 10.5, minLenScale, maxLenScale), widthScale);
 }
 
 interface TacticalPoseParams {
@@ -1022,6 +1049,8 @@ interface TacticalPoseParams {
   accelFwd?: number;
   accelStrafe?: number;
   turnRate?: number;
+  velY?: number;
+  landSquash?: number;
   breathTime: number;
   aimPitch?: number;
   recoilAmt?: number;
@@ -1029,6 +1058,14 @@ interface TacticalPoseParams {
   weaponPivot?: THREE.Group;
   weaponSocket?: THREE.Group;
   weaponPreset?: WeaponHoldPreset;
+  handOffsetR?: THREE.Vector3;
+  handOffsetL?: THREE.Vector3;
+  leftRollHint?: THREE.Vector3;
+  headOffsetRot?: { x: number; y: number; z: number };
+  skipArmIk?: boolean;
+  weaponOffsetX?: number;
+  weaponLiftY?: number;
+  weaponOffsetZ?: number;
   bladeYaw?: number;
   torsoPitchLean?: number;
 }
@@ -1077,6 +1114,8 @@ function applyTacticalHumanoidPose({
   accelFwd = 0,
   accelStrafe = 0,
   turnRate = 0,
+  velY = 0,
+  landSquash = 0,
   breathTime,
   aimPitch = 0,
   recoilAmt = 0,
@@ -1084,6 +1123,14 @@ function applyTacticalHumanoidPose({
   weaponPivot,
   weaponSocket,
   weaponPreset,
+  handOffsetR,
+  handOffsetL,
+  leftRollHint,
+  headOffsetRot,
+  skipArmIk = false,
+  weaponOffsetX = 0,
+  weaponLiftY = 0,
+  weaponOffsetZ = 0,
   bladeYaw = -0.36,
   torsoPitchLean = 0,
 }: TacticalPoseParams) {
@@ -1094,37 +1141,38 @@ function applyTacticalHumanoidPose({
     sprintBlendOverride ??
     THREE.MathUtils.smoothstep(walkSpeed, 3.4, 5.9) * Math.max(0, fwdNorm);
   const airBlend = 1 - THREE.MathUtils.clamp(groundedBlend, 0, 1);
-  const groundMove = moveBlend * (1 - airBlend * 0.75);
+  const groundMove = moveBlend * (1 - airBlend * 0.78);
   const breath = Math.sin(breathTime * 2.15);
   const breathSlow = Math.sin(breathTime * 1.07 + 0.8);
 
   // Reverse stride direction naturally when backpedaling
   const backSign = fwdNorm < -0.18 ? -1 : 1;
-  const backScale = fwdNorm < -0.18 ? 0.80 : 1.0;
+  const backScale = fwdNorm < -0.18 ? 0.82 : 1.0;
   const effPhase = phase * backSign;
 
-  // Directional weights: clean transition between forward/back stride, lateral crossover strafe, and pivot shuffle
+  // Directional weights: clean transition between forward/back stride, lateral tactical strafe, and pivot shuffle
   const absFwd = Math.abs(fwdNorm);
   const absStrafe = Math.abs(strafeNorm);
   const dirMag = absFwd + absStrafe + 0.001;
-  const fwdWeight = THREE.MathUtils.clamp((absFwd + 0.12) / dirMag, 0.18, 1.0);
+  const fwdWeight = THREE.MathUtils.clamp(absFwd / dirMag, 0, 1);
   const sideWeight = THREE.MathUtils.clamp(absStrafe / dirMag, 0, 1) * groundMove;
+  const pureSideFactor = THREE.MathUtils.smoothstep(absStrafe / dirMag, 0.25, 0.85) * groundMove;
 
   // Compute left/right ground gait (p = 0 -> Left heel strike, p + PI -> Right heel strike)
   const baseStrideAmp =
     (THREE.MathUtils.lerp(0.0, 0.56, speedBlend) * backScale + sprintBlend * 0.34) *
-    (0.32 + 0.68 * fwdWeight) +
+    (0.18 + 0.82 * fwdWeight) +
     pivotShuffle * 0.22 * (1 - speedBlend);
-  const gaitActivity = Math.max(speedBlend * (0.45 + 0.55 * fwdWeight), sideWeight * 0.68, pivotShuffle * 0.55);
+  const gaitActivity = Math.max(speedBlend * (0.38 + 0.62 * fwdWeight), sideWeight * 0.45, pivotShuffle * 0.55);
 
-  const [gaitThighL, gaitKneeL] = evaluateBiomechanicalLegCycle(
+  const [fwdThighL, fwdKneeL] = evaluateBiomechanicalLegCycle(
     effPhase,
     baseStrideAmp,
     sprintBlend,
     crouchBlend,
     gaitActivity,
   );
-  const [gaitThighR, gaitKneeR] = evaluateBiomechanicalLegCycle(
+  const [fwdThighR, fwdKneeR] = evaluateBiomechanicalLegCycle(
     effPhase + Math.PI,
     baseStrideAmp,
     sprintBlend,
@@ -1132,45 +1180,110 @@ function applyTacticalHumanoidPose({
     gaitActivity,
   );
 
-  // Athletic grounded combat stagger & subtle crouch tuck
+  // Dedicated athletic lateral side-strafe cycle (crisp foot-lift, push-off extension & gather)
+  const sinS = Math.sin(phase);
+  const cosS = Math.cos(phase);
+  const liftL = Math.pow(Math.max(0, sinS), 1.35);
+  const liftR = Math.pow(Math.max(0, -sinS), 1.35);
+  const strafeCrouchExtra = crouchBlend * 0.34;
+  // Subtle alternating lead/trail depth offset so hips feel fluid & tactical instead of stiffly flat
+  const sThighL = 0.26 + strafeCrouchExtra + liftL * (0.34 + crouchBlend * 0.16) - liftR * 0.08 + cosS * 0.11 * Math.sign(strafeNorm || 1);
+  const sThighR = 0.06 + strafeCrouchExtra + liftR * (0.34 + crouchBlend * 0.16) - liftL * 0.08 - cosS * 0.11 * Math.sign(strafeNorm || 1);
+  const sKneeL = THREE.MathUtils.clamp(-(0.32 + crouchBlend * 0.68 + liftL * 0.58 + (1 - liftL) * 0.10), -1.56, -0.06);
+  const sKneeR = THREE.MathUtils.clamp(-(0.30 + crouchBlend * 0.72 + liftR * 0.58 + (1 - liftR) * 0.10), -1.56, -0.06);
+
+  const gaitThighL = THREE.MathUtils.lerp(fwdThighL, sThighL, pureSideFactor);
+  const gaitThighR = THREE.MathUtils.lerp(fwdThighR, sThighR, pureSideFactor);
+  const gaitKneeL = THREE.MathUtils.lerp(fwdKneeL, sKneeL, pureSideFactor);
+  const gaitKneeR = THREE.MathUtils.lerp(fwdKneeR, sKneeR, pureSideFactor);
+
+  // Asymmetric athletic gunfighter crouch (planted lead left leg + low kneeling rear right leg)
   const idleWeight = 1 - groundMove;
-  const idleThighL = 0.12 * idleWeight + crouchBlend * 0.58 * idleWeight;
-  const idleThighR = -0.10 * idleWeight + crouchBlend * 0.58 * idleWeight;
-  const idleKneeL = -(0.10 * idleWeight + crouchBlend * 0.96 * idleWeight);
-  const idleKneeR = -(0.14 * idleWeight + crouchBlend * 0.96 * idleWeight);
+  const crouchBreath = breath * 0.022 * crouchBlend;
+  const standThighL = 0.14;
+  const standThighR = -0.11;
+  const standKneeL = -0.12;
+  const standKneeR = -0.15;
+  const crouchThighL = 0.96 + crouchBreath;
+  const crouchThighR = 0.08 - crouchBreath * 0.6;
+  const crouchKneeL = -1.28 - crouchBreath * 1.1;
+  const crouchKneeR = -1.16 + crouchBreath * 0.5;
 
-  const groundThighL = THREE.MathUtils.lerp(idleThighL, gaitThighL, groundMove);
-  const groundThighR = THREE.MathUtils.lerp(idleThighR, gaitThighR, groundMove);
-  const groundKneeL = THREE.MathUtils.lerp(idleKneeL, gaitKneeL, groundMove);
-  const groundKneeR = THREE.MathUtils.lerp(idleKneeR, gaitKneeR, groundMove);
+  const idleThighL = THREE.MathUtils.lerp(standThighL, crouchThighL, crouchBlend);
+  const idleThighR = THREE.MathUtils.lerp(standThighR, crouchThighR, crouchBlend);
+  const idleKneeL = THREE.MathUtils.lerp(standKneeL, crouchKneeL, crouchBlend);
+  const idleKneeR = THREE.MathUtils.lerp(standKneeR, crouchKneeR, crouchBlend);
 
-  // Dynamic airborne leap / fall pose blended cleanly via airBlend
-  const airThighL = 0.58 + crouchBlend * 0.22;
-  const airKneeL = -0.96;
-  const airThighR = -0.24 + crouchBlend * 0.18;
-  const airKneeR = -0.36;
+  const squash = THREE.MathUtils.clamp(landSquash, 0, 1) * (1 - airBlend * 0.8);
+  const groundThighL = THREE.MathUtils.lerp(idleThighL, gaitThighL, groundMove) + squash * 0.44;
+  const groundThighR = THREE.MathUtils.lerp(idleThighR, gaitThighR, groundMove) + squash * 0.36;
+  const groundKneeL = THREE.MathUtils.clamp(
+    THREE.MathUtils.lerp(idleKneeL, gaitKneeL, groundMove) - squash * 0.72,
+    -1.62,
+    -0.03,
+  );
+  const groundKneeR = THREE.MathUtils.clamp(
+    THREE.MathUtils.lerp(idleKneeR, gaitKneeR, groundMove) - squash * 0.66,
+    -1.62,
+    -0.03,
+  );
+
+  // Realistic 3-phase jump kinematics: launch knee-drive -> apex hang -> descent landing brace
+  const riseBlend = THREE.MathUtils.smoothstep(velY, -0.5, 4.5);
+  const fallBlend = THREE.MathUtils.smoothstep(-velY, 0.8, 7.5);
+  const apexWeight = Math.max(0, 1 - riseBlend - fallBlend * 0.85);
+  const riseThighL = 0.88 + crouchBlend * 0.16;
+  const riseKneeL = -1.32;
+  const riseThighR = -0.44 + crouchBlend * 0.22;
+  const riseKneeR = -0.32;
+  const apexThighL = 0.52 + crouchBlend * 0.22;
+  const apexKneeL = -0.88;
+  const apexThighR = -0.06 + crouchBlend * 0.20;
+  const apexKneeR = -0.58;
+  const fallThighL = 0.56 + crouchBlend * 0.14;
+  const fallKneeL = -0.34;
+  const fallThighR = 0.28 + crouchBlend * 0.14;
+  const fallKneeR = -0.46;
+
+  const airNorm = Math.max(0.001, riseBlend + apexWeight + fallBlend);
+  const airThighL = (riseThighL * riseBlend + apexThighL * apexWeight + fallThighL * fallBlend) / airNorm;
+  const airKneeL = (riseKneeL * riseBlend + apexKneeL * apexWeight + fallKneeL * fallBlend) / airNorm;
+  const airThighR = (riseThighR * riseBlend + apexThighR * apexWeight + fallThighR * fallBlend) / airNorm;
+  const airKneeR = (riseKneeR * riseBlend + apexKneeR * apexWeight + fallKneeR * fallBlend) / airNorm;
 
   const thighL = THREE.MathUtils.lerp(groundThighL, airThighL, airBlend);
   const thighR = THREE.MathUtils.lerp(groundThighR, airThighR, airBlend);
   const kneeL = THREE.MathUtils.lerp(groundKneeL, airKneeL, airBlend);
   const kneeR = THREE.MathUtils.lerp(groundKneeR, airKneeR, airBlend);
 
-  // C∞ smooth-max foot-to-ground hip height: stance foot stays planted 100% flush with zero V-cusp snap!
-  const dropL = 6 * Math.cos(thighL) + 6 * Math.cos(thighL + kneeL);
-  const dropR = 6 * Math.cos(thighR) + 6 * Math.cos(thighR + kneeR);
+  // Tactical strafe abduction (clip-free wide-step / gather cycle), hip turnout, & crouch stance width
+  const strafeWideL = Math.max(0, cosS * 0.22) * pureSideFactor;
+  const strafeWideR = Math.max(0, -cosS * 0.22) * pureSideFactor;
+  const strafeLeanShift = THREE.MathUtils.clamp(strafeNorm, -1, 1) * 0.14 * groundMove;
+  const baseSpread = 0.055 * idleWeight + crouchBlend * 0.085 * idleWeight + pureSideFactor * 0.095 + airBlend * 0.07 + squash * 0.06;
+  const strafeTurnYaw = -strafeNorm * 0.28 * groundMove;
+
+  const leftLegRz = THREE.MathUtils.clamp(
+    strafeLeanShift - strafeWideL - baseSpread,
+    -0.58,
+    0.04,
+  );
+  const rightLegRz = THREE.MathUtils.clamp(
+    strafeLeanShift + strafeWideR + baseSpread,
+    -0.04,
+    0.58,
+  );
+
+  // C∞ smooth-max foot-to-ground hip height accounting for lateral abduction so feet stay 100% planted
+  const dropL = (6 * Math.cos(thighL) + 6 * Math.cos(thighL + kneeL)) * Math.cos(leftLegRz);
+  const dropR = (6 * Math.cos(thighR) + 6 * Math.cos(thighR + kneeR)) * Math.cos(rightLegRz);
   const groundDrop = THREE.MathUtils.clamp(
-    0.5 * (dropL + dropR + Math.hypot(dropL - dropR, 0.72)),
-    8.0,
+    0.5 * (dropL + dropR + Math.hypot(dropL - dropR, 0.58)),
+    7.2,
     12.0,
   );
-  const stanceDrop = THREE.MathUtils.lerp(groundDrop, 12.0 - crouchBlend * 1.4, airBlend);
-
-  // Tactical strafe scissoring, hip turnout into travel, and athletic idle stance width
-  const sinP = Math.sin(effPhase);
-  const cosP = Math.cos(effPhase);
-  const strafeStep = cosP * (0.24 * sideWeight);
-  const idleSpread = idleWeight * 0.055;
-  const strafeTurnYaw = -strafeNorm * 0.24 * groundMove;
+  const airHipLift = 11.9 - crouchBlend * 1.35 + riseBlend * 0.45 * airBlend;
+  const stanceDrop = THREE.MathUtils.lerp(groundDrop, airHipLift, airBlend);
 
   humanoid.leftLeg.rotation.order = 'YXZ';
   humanoid.rightLeg.rotation.order = 'YXZ';
@@ -1178,13 +1291,13 @@ function applyTacticalHumanoidPose({
   humanoid.rightLeg.position.y = stanceDrop;
   humanoid.leftLeg.rotation.set(
     thighL,
-    -0.07 * idleWeight + strafeTurnYaw,
-    strafeNorm * 0.11 * groundMove - strafeStep - idleSpread,
+    -0.08 * idleWeight - 0.06 * crouchBlend + strafeTurnYaw + liftL * 0.08 * pureSideFactor,
+    leftLegRz,
   );
   humanoid.rightLeg.rotation.set(
     thighR,
-    0.07 * idleWeight + strafeTurnYaw,
-    strafeNorm * 0.11 * groundMove + strafeStep + idleSpread,
+    0.10 * idleWeight + 0.14 * crouchBlend + strafeTurnYaw - liftR * 0.08 * pureSideFactor,
+    rightLegRz,
   );
 
   if (humanoid.leftKnee && humanoid.rightKnee) {
@@ -1193,58 +1306,63 @@ function applyTacticalHumanoidPose({
   }
 
   // --- Biomechanical Pelvis & Spine Kinematics ---
-  // Notice exact phase alignment:
-  // - At effPhase = PI/2 (sinP = +1): Left leg (-X) is directly under center -> pelvis shifts LEFT (-X),
-  //   unsupported right hip (+X) dips slightly (-Z roll).
-  // - At effPhase = 0 (cosP = +1): Left leg (-X) reaches forward -> torso counter-twists RIGHT (+Y).
   const hasWeapon = !!(weaponPivot && weaponSocket && weaponPreset);
   const effBladeYaw =
     hasWeapon || Math.abs(bladeYaw) > 1e-4
       ? THREE.MathUtils.lerp(bladeYaw, bladeYaw * 0.36, sprintBlend * (1 - airBlend * 0.5))
       : 0;
 
-  const weightAmp = 0.42 * groundMove + 0.32 * sprintBlend;
-  const twistAmp = 0.115 * groundMove + 0.095 * sprintBlend;
-  const rollAmp = 0.048 * groundMove + 0.036 * sprintBlend;
+  const weightAmp = 0.44 * groundMove + 0.28 * sprintBlend;
+  const twistAmp = 0.11 * groundMove + 0.095 * sprintBlend;
+  const rollAmp = 0.052 * groundMove + 0.036 * sprintBlend;
 
-  const pelvisSwayX = -sinP * weightAmp + strafeNorm * 0.16 * groundMove;
-  const counterTwist = cosP * twistAmp;
-  const pelvisRoll = -sinP * rollAmp;
-  // Double-frequency cushion dip at heel strike (cos(2*effPhase) < 0 at 0/PI) + lift at mid-stance
-  const strideBounceY = -Math.cos(effPhase * 2 - 0.35) * (0.20 * groundMove + 0.32 * sprintBlend);
+  const pelvisSwayX =
+    -sinS * weightAmp * (0.45 + 0.55 * pureSideFactor) +
+    strafeNorm * 0.24 * groundMove -
+    crouchBlend * 0.14 * idleWeight;
+  const counterTwist = cosS * twistAmp * (1 - pureSideFactor * 0.45);
+  const pelvisRoll = -sinS * rollAmp;
+  // Double-frequency cushion dip at heel strike / lateral plant + lift at mid-stance
+  const strideBounceY =
+    -Math.cos(effPhase * 2 - 0.35) * (0.20 * groundMove + 0.32 * sprintBlend + 0.10 * pureSideFactor);
 
   const forwardLean =
-    crouchBlend * 0.32 +
+    crouchBlend * 0.42 +
+    squash * 0.22 +
     groundMove * fwdNorm * 0.085 +
     sprintBlend * 0.22 +
+    airBlend * (riseBlend * 0.16 - fallBlend * 0.08) +
     THREE.MathUtils.clamp(accelFwd * 0.025, -0.10, 0.14) -
     recoilAmt * 0.08 +
     torsoPitchLean;
   const sideLean =
-    -strafeNorm * 0.11 * groundMove -
-    THREE.MathUtils.clamp(accelStrafe * 0.022, -0.09, 0.09) +
+    -strafeNorm * 0.14 * groundMove -
+    THREE.MathUtils.clamp(accelStrafe * 0.024, -0.10, 0.10) +
     THREE.MathUtils.clamp(turnRate * 0.042, -0.12, 0.12);
 
   humanoid.waist.rotation.order = 'YXZ';
   humanoid.waist.position.set(
     pelvisSwayX,
-    stanceDrop + strideBounceY + breath * 0.065,
-    -crouchBlend * 0.48 + Math.sin(effPhase * 2) * (0.08 * groundMove + 0.12 * sprintBlend),
+    stanceDrop + strideBounceY + breath * 0.06 - squash * 0.42,
+    -crouchBlend * 0.54 + Math.sin(effPhase * 2) * (0.08 * groundMove + 0.12 * sprintBlend),
   );
   humanoid.waist.rotation.set(
     -forwardLean - breathSlow * 0.015,
-    effBladeYaw + counterTwist - strafeNorm * 0.13 * groundMove + THREE.MathUtils.clamp(turnRate * 0.035, -0.12, 0.12),
+    effBladeYaw + counterTwist - strafeNorm * 0.16 * groundMove + THREE.MathUtils.clamp(turnRate * 0.035, -0.12, 0.12),
     pelvisRoll + sideLean,
   );
 
-  // --- Head Stabilization with subtle inertial counter-follow ---
-  const clampedPitch = THREE.MathUtils.clamp(aimPitch, -0.9, 0.9);
+  // --- Head Stabilization with subtle inertial counter-follow + FPS eye-lock sync ---
+  const clampedPitch = THREE.MathUtils.clamp(aimPitch, -1.05, 1.05);
   const headLagP = effPhase - 0.32;
+  const headAnimX = headOffsetRot ? THREE.MathUtils.clamp(headOffsetRot.x, -0.55, 0.55) : 0;
+  const headAnimY = headOffsetRot ? THREE.MathUtils.clamp(headOffsetRot.y, -0.65, 0.65) : 0;
+  const headAnimZ = headOffsetRot ? THREE.MathUtils.clamp(headOffsetRot.z, -0.35, 0.35) : 0;
   humanoid.head.rotation.order = 'YXZ';
   humanoid.head.rotation.set(
-    clampedPitch * 0.9 + forwardLean * 0.72 + Math.cos(headLagP * 2) * (0.014 * groundMove + 0.024 * sprintBlend) + breath * 0.014 + recoilAmt * 0.045,
-    -humanoid.waist.rotation.y * 0.94 - THREE.MathUtils.clamp(turnRate * 0.028, -0.10, 0.10),
-    -pelvisRoll * 0.62 - sideLean * 0.42,
+    clampedPitch * 0.9 + forwardLean * 0.72 + Math.cos(headLagP * 2) * (0.014 * groundMove + 0.024 * sprintBlend) + breath * 0.014 + recoilAmt * 0.045 + headAnimX,
+    -humanoid.waist.rotation.y * 0.94 - THREE.MathUtils.clamp(turnRate * 0.028, -0.10, 0.10) + headAnimY,
+    -pelvisRoll * 0.62 - sideLean * 0.42 + headAnimZ,
   );
 
   // --- Two-handed FPS shouldered weapon rig + phase-lagged inertial swing & analytical IK ---
@@ -1266,9 +1384,9 @@ function applyTacticalHumanoidPose({
     const recoilRoll = recoilAmt * 0.055;
 
     weaponPivot.position.set(
-      1.35 - crouchBlend * 0.18 - carryBlend * 0.30 + bobX * 0.42,
-      -3.55 - crouchBlend * 0.30 - carryBlend * 0.74 + bobY * 0.52,
-      -1.95 + crouchPullZ + recoilBack + bobZ,
+      1.35 + weaponOffsetX - crouchBlend * 0.18 - carryBlend * 0.30 + bobX * 0.42,
+      -4.55 + weaponLiftY - crouchBlend * 0.30 - carryBlend * 0.74 + bobY * 0.52,
+      -2.95 + weaponOffsetZ + crouchPullZ + recoilBack + bobZ,
     );
     weaponPivot.rotation.order = 'YXZ';
     weaponPivot.rotation.set(
@@ -1283,29 +1401,47 @@ function applyTacticalHumanoidPose({
     weaponPivot.updateMatrix();
     weaponSocket.updateMatrix();
 
-    _ikTargetR.set(weaponPreset.gripR[0], weaponPreset.gripR[1], weaponPreset.gripR[2]);
+    _ikTargetR.set(
+      weaponPreset.gripR[0] + (handOffsetR ? handOffsetR.x : 0),
+      weaponPreset.gripR[1] + (handOffsetR ? handOffsetR.y : 0),
+      weaponPreset.gripR[2] + (handOffsetR ? handOffsetR.z : 0),
+    );
     _ikTargetR.applyMatrix4(weaponSocket.matrix);
     _ikTargetR.applyMatrix4(weaponPivot.matrix);
 
-    _ikTargetL.set(weaponPreset.gripL[0], weaponPreset.gripL[1], weaponPreset.gripL[2]);
+    _ikTargetL.set(
+      weaponPreset.gripL[0] + (handOffsetL ? handOffsetL.x : 0),
+      weaponPreset.gripL[1] + (handOffsetL ? handOffsetL.y : 0),
+      weaponPreset.gripL[2] + (handOffsetL ? handOffsetL.z : 0),
+    );
     _ikTargetL.applyMatrix4(weaponSocket.matrix);
     _ikTargetL.applyMatrix4(weaponPivot.matrix);
 
     // 3. Natural shoulder pocket breathing + subtle stride pump
     _ikShoulderR.set(
       4.75 - sprintBlend * 0.14,
-      -2.15 - crouchBlend * 0.2 + recoilAmt * 0.08 + breath * 0.05 + bobY * 0.12,
-      0.85 + recoilAmt * 0.28 + Math.cos(effPhase) * 0.18 * groundMove,
+      -2.55 - crouchBlend * 0.2 + recoilAmt * 0.08 + breath * 0.05 + bobY * 0.12,
+      0.15 + recoilAmt * 0.28 + Math.cos(effPhase) * 0.18 * groundMove,
     );
     _ikShoulderL.set(
       -4.15 + sprintBlend * 0.18,
-      -2.15 - crouchBlend * 0.2 + breath * 0.05 + bobY * 0.12,
-      -2.25 - Math.max(0, clampedPitch) * 0.35 - Math.cos(effPhase) * 0.18 * groundMove,
+      -2.55 - crouchBlend * 0.2 + breath * 0.05 + bobY * 0.12,
+      -2.75 - Math.max(0, clampedPitch) * 0.35 - Math.cos(effPhase) * 0.18 * groundMove,
     );
 
-    // 4. Solve exact arm orientations so BOTH hands stay 100% locked onto the rifle in every pose
-    aimHumanoidArmToTarget(humanoid.rightArm, _ikShoulderR, _ikTargetR, _ikQuatR, 0.94, 0.22, 0.24);
-    aimHumanoidArmToTarget(humanoid.leftArm, _ikShoulderL, _ikTargetL, _ikQuatL, 0.92, -0.26, -0.26);
+    // 4. Solve exact arm orientations so BOTH hands stay 100% locked onto the rifle/magazine in every pose
+    if (!skipArmIk) {
+      aimHumanoidArmToTarget(humanoid.rightArm, _ikShoulderR, _ikTargetR, _ikQuatR, 0.94, 0.22, 0.24);
+      aimHumanoidArmToTarget(
+        humanoid.leftArm,
+        _ikShoulderL,
+        _ikTargetL,
+        _ikQuatL,
+        leftRollHint ? leftRollHint.x : 0.92,
+        leftRollHint ? leftRollHint.y : -0.26,
+        leftRollHint ? leftRollHint.z : -0.26,
+      );
+    }
   }
 }
 
@@ -1320,18 +1456,22 @@ export interface FirstPersonBodyRig {
     walkSpeed: number;
     stridePhase: number;
     grounded: boolean;
+    velY?: number;
     crouchBlend: number;
     adsBlend?: number;
-    cameraMode?: 'fps' | 'tpp';
+    cameraMode?: 'fps' | 'tpp' | 'front';
     reloading?: boolean;
     firing?: boolean;
     fwdNorm?: number;
     strafeNorm: number;
     elapsedSec: number;
     visible: boolean;
+    headAnimRot?: { x: number; y: number; z: number };
   }) => void;
   triggerRecoil: () => void;
   getMuzzleWorldPosition: (out: THREE.Vector3) => boolean;
+  getShellWorldTransform: (posOut: THREE.Vector3, quatOut: THREE.Quaternion) => boolean;
+  setAdditionalMagHidden: (hidden: boolean) => void;
   playAction: (clipName: string, opts?: any) => void;
   dispose: () => void;
 }
@@ -1339,7 +1479,7 @@ export interface FirstPersonBodyRig {
 /**
  * Creates the player's humanoid rig supporting both:
  * - `'fps'`: Layer 2 shadow-only silhouette (invisible to FPS camera Layers 0 & 1, casts grounded shadow)
- * - `'tpp'`: Full Layer 0 over-the-shoulder operator with equipped armor, helmet, held weapon IK & recoil
+ * - `'tpp'` / `'front'`: Full Layer 0 operator with equipped armor, helmet, held weapon IK, recoil & live hand animations
  */
 export function createFirstPersonBodyRig(
   wardrobe: WardrobeConfig,
@@ -1360,8 +1500,9 @@ export function createFirstPersonBodyRig(
 
   humanoid.head.visible = true;
   humanoid.hat.visible = true;
-  humanoid.rightArm.visible = true;
-  humanoid.leftArm.visible = true;
+  // Hide humanoid TPP/FRONT arms so the full, exact FPS animated hands replace them directly
+  humanoid.rightArm.visible = false;
+  humanoid.leftArm.visible = false;
 
   // Keep local -Z facing forward so group.rotation.y = camera yaw aligns torso & toes cleanly with look direction
   group.add(humanoid.root);
@@ -1392,14 +1533,38 @@ export function createFirstPersonBodyRig(
     {
       castShadow: true,
       receiveShadow: true,
-      onMounted: () => applyLayer(activeLayer),
+      onMounted: () => {
+        humanoid.rightArm.visible = false;
+        humanoid.leftArm.visible = false;
+        applyLayer(activeLayer);
+      },
     },
   );
 
   let disposed = false;
   let loadedWeapon: Ak47Rig | null = null;
+  let pendingAction: { clipName: string; opts?: any } | null = null;
+  const _fallbackHeadCamRot = new THREE.Vector3();
+  const _targetHeadAnimRot = new THREE.Vector3();
+  const _smoothHeadAnimRot = new THREE.Vector3();
+  const _tetherShoulderR = new THREE.Vector3();
+  const _tetherShoulderL = new THREE.Vector3();
+  let additionalMagHiddenState = false;
+  let smoothWeaponOffsetX = 0;
+  let hasSmoothWeaponOffsetX = false;
+
+  // Enlarge the real FPS hands outward/downward away from the weapon to match the 32px humanoid's
+  // arm proportions (~3.25px) while keeping the palm/receiver faces flush with zero clipping.
+  const tppHandWidthScale = THREE.MathUtils.clamp(
+    3.25 / (4 * (1 / 16) * preset.scaleMultiplier),
+    1.0,
+    1.50,
+  );
   void loadWeaponRig(weaponId, {
     showHands: true,
+    handTexture: skinTex,
+    handBackTrim: 0,
+    handWidthScale: tppHandWidthScale,
     scaleMultiplier: preset.scaleMultiplier,
     castShadow: true,
     receiveShadow: false,
@@ -1410,6 +1575,12 @@ export function createFirstPersonBodyRig(
         return;
       }
       rig.root.position.set(preset.rootOffset[0], preset.rootOffset[1], preset.rootOffset[2]);
+      rig.update(0);
+      rig.setAdditionalMagHidden(additionalMagHiddenState);
+      if (pendingAction) {
+        rig.playAction(pendingAction.clipName, pendingAction.opts);
+        pendingAction = null;
+      }
       loadedWeapon = rig;
       weaponSocket.add(rig.root);
       applyLayer(activeLayer);
@@ -1431,6 +1602,7 @@ export function createFirstPersonBodyRig(
     walkSpeed,
     stridePhase,
     grounded,
+    velY = 0,
     crouchBlend,
     adsBlend = 0,
     cameraMode = 'fps',
@@ -1440,8 +1612,10 @@ export function createFirstPersonBodyRig(
     strafeNorm,
     elapsedSec,
     visible,
+    headAnimRot,
   }) => {
-    const desiredLayer = cameraMode === 'tpp' ? 0 : 2;
+    const isThirdPerson = cameraMode !== 'fps';
+    const desiredLayer = isThirdPerson ? 0 : 2;
     if (desiredLayer !== activeLayer) {
       applyLayer(desiredLayer);
     }
@@ -1467,8 +1641,11 @@ export function createFirstPersonBodyRig(
     anim.hasPrev = true;
 
     const isLowReady =
-      cameraMode === 'tpp' &&
-      (reloading || (!firing && adsBlend < 0.12 && walkSpeed > 3.7 && fwdNorm > 0.25));
+      isThirdPerson &&
+      !firing &&
+      adsBlend < 0.12 &&
+      walkSpeed > 3.7 &&
+      fwdNorm > 0.25;
 
     const dir = stepTacticalLocomotion(anim, {
       rawSpeed: walkSpeed,
@@ -1478,13 +1655,76 @@ export function createFirstPersonBodyRig(
       aimPitch: pitch,
       crouch: crouchBlend,
       grounded,
-      lowReady: reloading ? 0.65 : isLowReady ? 0.72 : 0,
+      velY,
+      lowReady: reloading ? 0.18 : isLowReady ? 0.72 : 0,
       recoilDecay: 15,
       dt,
     });
 
     group.position.set(x, y, z);
     group.rotation.y = yaw;
+
+    // Advance weapon clip (keep ads=0 in TPP/FRONT so hands stay at normal shoulder position)
+    if (loadedWeapon) {
+      loadedWeapon.setAds(isThirdPerson ? 0 : adsBlend);
+      loadedWeapon.update(dt);
+    }
+
+    // Sync character head with FPS eye-lock camera animation across all weapon clips
+    const rawClipName = loadedWeapon ? loadedWeapon.getActiveAction() : null;
+    if (isThirdPerson) {
+      if (adsBlend > 0.01) {
+        // Head stays looking directly forward (yaw = 0) while tilting to the right (-Z roll) toward the scope/stock
+        _targetHeadAnimRot.set(-0.02 * adsBlend, 0, -0.18 * adsBlend);
+      } else {
+        _targetHeadAnimRot.set(0, 0, 0);
+      }
+    } else if (headAnimRot) {
+      _targetHeadAnimRot.set(headAnimRot.x, headAnimRot.y, headAnimRot.z);
+    } else if (loadedWeapon) {
+      loadedWeapon.getCameraRotationOffset(_fallbackHeadCamRot);
+      _targetHeadAnimRot.copy(_fallbackHeadCamRot);
+    } else {
+      _targetHeadAnimRot.set(0, 0, 0);
+    }
+    // Only apply gentle fallback gaze on M870 in FPS mode
+    if (!isThirdPerson && weaponId === 'm870' && rawClipName) {
+      if (rawClipName.includes('inspect')) {
+        _targetHeadAnimRot.x += -0.10;
+        _targetHeadAnimRot.y += -0.05;
+        _targetHeadAnimRot.z += 0.05;
+      } else if (rawClipName.includes('reload')) {
+        _targetHeadAnimRot.x += -0.08;
+        _targetHeadAnimRot.y += -0.035;
+        _targetHeadAnimRot.z += -0.025;
+      } else if (rawClipName.includes('draw')) {
+        _targetHeadAnimRot.x += -0.035;
+        _targetHeadAnimRot.z += 0.015;
+      }
+    }
+    const headDamp = isThirdPerson ? 14 : (rawClipName ? 18 : 12);
+    _smoothHeadAnimRot.x = THREE.MathUtils.damp(_smoothHeadAnimRot.x, _targetHeadAnimRot.x, headDamp, dt);
+    _smoothHeadAnimRot.y = THREE.MathUtils.damp(_smoothHeadAnimRot.y, _targetHeadAnimRot.y, headDamp, dt);
+    _smoothHeadAnimRot.z = THREE.MathUtils.damp(_smoothHeadAnimRot.z, _targetHeadAnimRot.z, headDamp, dt);
+
+    const isM870ReloadCenter =
+      isThirdPerson &&
+      weaponId === 'm870' &&
+      (rawClipName === 'animation.m870.fp.reload_start' ||
+        rawClipName === 'animation.m870.fp.reload' ||
+        (reloading && rawClipName === null));
+    const targetWeaponOffsetX = isThirdPerson ? (isM870ReloadCenter ? 0 : 0.95) : 0;
+    if (!hasSmoothWeaponOffsetX) {
+      smoothWeaponOffsetX = targetWeaponOffsetX;
+      hasSmoothWeaponOffsetX = true;
+    } else {
+      smoothWeaponOffsetX = THREE.MathUtils.damp(
+        smoothWeaponOffsetX,
+        targetWeaponOffsetX,
+        isM870ReloadCenter ? 10 : 6.5,
+        dt,
+      );
+    }
 
     applyTacticalHumanoidPose({
       humanoid,
@@ -1498,18 +1738,36 @@ export function createFirstPersonBodyRig(
       accelFwd: anim.smoothAccelFwd,
       accelStrafe: anim.smoothAccelStrafe,
       turnRate: anim.smoothTurnRate,
+      velY: anim.smoothVelY,
+      landSquash: anim.landSquash,
       breathTime: elapsedSec,
-      aimPitch: cameraMode === 'tpp' ? anim.smoothPitch : 0,
+      aimPitch: isThirdPerson ? anim.smoothPitch : 0,
       recoilAmt: anim.recoilAmt,
-      lowReady: cameraMode === 'tpp' ? anim.smoothLowReady : 0,
+      lowReady: isThirdPerson ? anim.smoothLowReady : 0,
       weaponPivot,
       weaponSocket,
       weaponPreset: preset,
-      bladeYaw: cameraMode === 'tpp' ? THREE.MathUtils.lerp(-0.34, -0.18, adsBlend) : -0.18,
+      headOffsetRot: _smoothHeadAnimRot,
+      skipArmIk: true,
+      weaponOffsetX: smoothWeaponOffsetX,
+      weaponLiftY: 1.85,
+      weaponOffsetZ: -1.1,
+      bladeYaw: isThirdPerson ? THREE.MathUtils.lerp(-0.34, -0.18, adsBlend) : -0.18,
     });
 
-    if (loadedWeapon) {
-      loadedWeapon.update(dt);
+    // Softly tether far FPS-animated hands closer to the shoulders during TPP/FRONT inspect/reload/draw
+    if (isThirdPerson && loadedWeapon && (rawClipName !== null || loadedWeapon.hasActiveTether())) {
+      group.updateMatrixWorld(true);
+      _tetherShoulderR.set(4.0, -2.0, 0).applyMatrix4(humanoid.body.matrixWorld);
+      _tetherShoulderL.set(-4.0, -2.0, 0).applyMatrix4(humanoid.body.matrixWorld);
+      const pxWorld = humanoid.root.scale.x;
+      loadedWeapon.applyHandShoulderTether(
+        _tetherShoulderR,
+        _tetherShoulderL,
+        dt,
+        12.0 * pxWorld,
+        3.0 * pxWorld,
+      );
     }
   };
 
@@ -1521,11 +1779,25 @@ export function createFirstPersonBodyRig(
     },
     getMuzzleWorldPosition: (out: THREE.Vector3) => {
       if (!loadedWeapon) return false;
+      group.updateMatrixWorld(true);
       loadedWeapon.getMuzzleWorldPosition(out);
       return true;
     },
+    getShellWorldTransform: (posOut: THREE.Vector3, quatOut: THREE.Quaternion) => {
+      if (!loadedWeapon) return false;
+      group.updateMatrixWorld(true);
+      return loadedWeapon.getShellWorldTransform(posOut, quatOut);
+    },
+    setAdditionalMagHidden: (hidden: boolean) => {
+      additionalMagHiddenState = hidden;
+      loadedWeapon?.setAdditionalMagHidden(hidden);
+    },
     playAction: (clipName: string, opts?: any) => {
-      loadedWeapon?.playAction(clipName, opts);
+      if (loadedWeapon) {
+        loadedWeapon.playAction(clipName, opts);
+      } else {
+        pendingAction = { clipName, opts };
+      }
     },
     dispose: () => {
       disposed = true;
@@ -1568,13 +1840,18 @@ export interface EnemyBotRig {
     walkSpeed: number;
     velX?: number;
     velZ?: number;
+    velY?: number;
+    grounded?: boolean;
     crouch?: boolean;
+    reloading?: boolean;
     lowReady?: number;
     phase: number;
     elapsedSec: number;
     dt: number;
   }) => void;
   triggerRecoil: () => void;
+  playAction: (clipName: string, opts?: any) => void;
+  setAdditionalMagHidden: (hidden: boolean) => void;
   detachWeapon: () => DetachedWeaponDrop | null;
   dispose: () => void;
 }
@@ -1595,6 +1872,10 @@ export function createEnemyBot(
     articulatedLegs: true,
   });
 
+  // Replace humanoid arms with full, exact FPS animated hands (matching player TPP/FRONT rig)
+  humanoid.rightArm.visible = false;
+  humanoid.leftArm.visible = false;
+
   // Equip bots with the exact provided Bedrock armor & helmet models matched directly to their body/head/arms
   const botGear: EquippedArmorGear = {
     ...pickBotArmorPreset(variant, armorSeed),
@@ -1603,13 +1884,17 @@ export function createEnemyBot(
   const armorHandle = attachArmorToHumanoid(humanoid, botGear, {
     castShadow: false,
     receiveShadow: false,
+    onMounted: () => {
+      humanoid.rightArm.visible = false;
+      humanoid.leftArm.visible = false;
+    },
   });
 
   // Rotate humanoid so its -Z front faces +Z toward the player (matching game yaw atan2)
   humanoid.root.rotation.y = Math.PI;
   group.add(humanoid.root);
 
-  // Mount body-parented FPS shouldered weapon pivot so both hands stay 100% locked on grip & handguard/pump
+  // Mount body-parented FPS shouldered weapon pivot so real FPS hands stay locked on grip/handguard/mag
   const preset = WEAPON_HOLD_PRESETS[weaponId];
   const weaponPivot = new THREE.Group();
   weaponPivot.name = 'fps_weapon_pivot';
@@ -1623,10 +1908,25 @@ export function createEnemyBot(
   let disposed = false;
   let weaponDetached = false;
   let loadedWeapon: Ak47Rig | null = null;
+  let pendingAction: { clipName: string; opts?: any } | null = null;
+  let additionalMagHiddenState = false;
   let smoothLowReady = 0;
+  const _targetHeadAnimRot = new THREE.Vector3();
+  const _smoothHeadAnimRot = new THREE.Vector3();
+  const _tetherShoulderR = new THREE.Vector3();
+  const _tetherShoulderL = new THREE.Vector3();
   const anim = createTacticalAnimState();
+
+  const botHandWidthScale = THREE.MathUtils.clamp(
+    3.25 / (4 * (1 / 16) * preset.scaleMultiplier),
+    1.0,
+    1.50,
+  );
   void loadWeaponRig(weaponId, {
-    showHands: false,
+    showHands: true,
+    handTexture: skinTex,
+    handBackTrim: 0,
+    handWidthScale: botHandWidthScale,
     scaleMultiplier: preset.scaleMultiplier,
     castShadow: true,
     receiveShadow: false,
@@ -1637,6 +1937,12 @@ export function createEnemyBot(
         return;
       }
       rig.root.position.set(preset.rootOffset[0], preset.rootOffset[1], preset.rootOffset[2]);
+      rig.update(0);
+      rig.setAdditionalMagHidden(additionalMagHiddenState);
+      if (pendingAction) {
+        rig.playAction(pendingAction.clipName, pendingAction.opts);
+        pendingAction = null;
+      }
       loadedWeapon = rig;
       weaponSocket.add(rig.root);
     })
@@ -1655,6 +1961,9 @@ export function createEnemyBot(
     weaponPivot,
     weaponSocket,
     weaponPreset: preset,
+    skipArmIk: true,
+    weaponLiftY: 1.85,
+    weaponOffsetZ: -1.1,
   });
 
   const setPose: EnemyBotRig['setPose'] = ({
@@ -1666,7 +1975,10 @@ export function createEnemyBot(
     walkSpeed,
     velX,
     velZ,
+    velY = 0,
+    grounded = true,
     crouch = false,
+    reloading = false,
     lowReady = 0,
     elapsedSec,
     dt,
@@ -1699,8 +2011,9 @@ export function createEnemyBot(
       turnRate,
       aimPitch,
       crouch: crouch ? 1 : 0,
-      grounded: true,
-      lowReady,
+      grounded,
+      velY,
+      lowReady: reloading ? 0.14 : lowReady,
       recoilDecay: variant === 'heavy' ? 11 : 15,
       dt: safeDt,
     });
@@ -1708,6 +2021,18 @@ export function createEnemyBot(
 
     group.position.set(x, y, z);
     group.rotation.y = yaw;
+
+    // Advance weapon animation clip first so hands, mag & camera-bone eye-lock are on the current frame
+    if (loadedWeapon) {
+      loadedWeapon.update(dt);
+    }
+
+    const rawClipName = loadedWeapon ? loadedWeapon.getActiveAction() : null;
+    _targetHeadAnimRot.set(0, 0, 0);
+    const headDamp = 14;
+    _smoothHeadAnimRot.x = THREE.MathUtils.damp(_smoothHeadAnimRot.x, _targetHeadAnimRot.x, headDamp, safeDt);
+    _smoothHeadAnimRot.y = THREE.MathUtils.damp(_smoothHeadAnimRot.y, _targetHeadAnimRot.y, headDamp, safeDt);
+    _smoothHeadAnimRot.z = THREE.MathUtils.damp(_smoothHeadAnimRot.z, _targetHeadAnimRot.z, headDamp, safeDt);
 
     applyTacticalHumanoidPose({
       humanoid,
@@ -1721,6 +2046,8 @@ export function createEnemyBot(
       accelFwd: anim.smoothAccelFwd,
       accelStrafe: anim.smoothAccelStrafe,
       turnRate: anim.smoothTurnRate,
+      velY: anim.smoothVelY,
+      landSquash: anim.landSquash,
       breathTime: elapsedSec,
       aimPitch: anim.smoothPitch,
       recoilAmt: anim.recoilAmt,
@@ -1728,10 +2055,25 @@ export function createEnemyBot(
       weaponPivot,
       weaponSocket,
       weaponPreset: preset,
+      headOffsetRot: _smoothHeadAnimRot,
+      skipArmIk: true,
+      weaponLiftY: 1.85,
+      weaponOffsetZ: -1.1,
     });
 
-    if (loadedWeapon) {
-      loadedWeapon.update(dt);
+    // Softly tether far FPS-animated hands closer to the bot shoulders during active weapon animations
+    if (loadedWeapon && (rawClipName !== null || loadedWeapon.hasActiveTether())) {
+      group.updateMatrixWorld(true);
+      _tetherShoulderR.set(4.0, -2.0, 0).applyMatrix4(humanoid.body.matrixWorld);
+      _tetherShoulderL.set(-4.0, -2.0, 0).applyMatrix4(humanoid.body.matrixWorld);
+      const pxWorld = humanoid.root.scale.x;
+      loadedWeapon.applyHandShoulderTether(
+        _tetherShoulderR,
+        _tetherShoulderL,
+        safeDt,
+        11.5 * pxWorld,
+        3.0 * pxWorld,
+      );
     }
   };
 
@@ -1739,11 +2081,28 @@ export function createEnemyBot(
     anim.recoilAmt = 1;
   };
 
+  const playAction = (clipName: string, opts?: any) => {
+    // Safety guard: bots never play inspect animations
+    if (clipName.toLowerCase().includes('inspect')) return;
+    if (loadedWeapon) {
+      loadedWeapon.playAction(clipName, opts);
+    } else if (!weaponDetached) {
+      pendingAction = { clipName, opts };
+    }
+  };
+
+  const setAdditionalMagHidden = (hidden: boolean) => {
+    additionalMagHiddenState = hidden;
+    loadedWeapon?.setAdditionalMagHidden(hidden);
+  };
+
   const detachWeapon = (): DetachedWeaponDrop | null => {
     weaponDetached = true;
     if (!loadedWeapon) return null;
     const weapon = loadedWeapon;
     loadedWeapon = null;
+    // Hide FPS skin hands so dropped ground weapons do not carry disembodied floating hands
+    weapon.setHandsVisible(false);
 
     group.updateMatrixWorld(true);
     const worldPos = new THREE.Vector3();
@@ -1796,6 +2155,8 @@ export function createEnemyBot(
     bodyMeshes: humanoid.bodyMeshes,
     setPose,
     triggerRecoil,
+    playAction,
+    setAdditionalMagHidden,
     detachWeapon,
     dispose: () => {
       disposed = true;

@@ -123,20 +123,32 @@ function buildBoxUvCubeGeometry(
   bonePivot: Vec3Tuple,
   texW: number,
   texH: number,
+  boneName?: string,
 ): THREE.BufferGeometry {
   const [ox, oy, oz] = cube.origin;
   const [sx, sy, sz] = cube.size;
   const inf = cube.inflate ?? 0;
   const [u, v] = cube.uv;
 
+  let infX = inf;
+  let infYTop = inf;
+  let infYBot = inf;
+  let infZ = inf;
+
+  if (boneName === 'hat' || inf === 0.5) {
+    infYBot = 0; // Hat bottom does not extend below head
+  } else if (boneName === 'body' && inf > 0) {
+    infYTop = 0; // Body jacket top does not extend above body / into neck
+  }
+
   // Mirror X to convert Bedrock coords (-Z forward, -X player right) into Three.js right-handed coords
   // In mirrored Three.js coords: -Z is front, +X is player right, -X is player left, +Y is up.
-  const x0 = -(ox + sx + inf - bonePivot[0]);
-  const x1 = -(ox - inf - bonePivot[0]);
-  const y0 = oy - inf - bonePivot[1];
-  const y1 = oy + sy + inf - bonePivot[1];
-  const z0 = oz - inf - bonePivot[2];
-  const z1 = oz + sz + inf - bonePivot[2];
+  const x0 = -(ox + sx + infX - bonePivot[0]);
+  const x1 = -(ox - infX - bonePivot[0]);
+  const y0 = oy - infYBot - bonePivot[1];
+  const y1 = oy + sy + infYTop - bonePivot[1];
+  const z0 = oz - infZ - bonePivot[2];
+  const z1 = oz + sz + infZ - bonePivot[2];
 
   const positions: number[] = [];
   const normals: number[] = [];
@@ -829,7 +841,14 @@ function build3DHumanoidLayerGeometry(
 
   const infZ = inf;
   const infX = Math.max(0.05, inf - 0.002);
-  const infY = Math.max(0.05, inf - 0.004);
+  let infYTop = Math.max(0.05, inf - 0.004);
+  let infYBot = Math.max(0.05, inf - 0.004);
+
+  if (boneName === 'body') {
+    infYTop = 0;
+  } else if (boneName === 'hat') {
+    infYBot = 0;
+  }
 
   const faces: ExtrudedLayerFaceSpec[] = [
     // Front (-Z)
@@ -878,25 +897,25 @@ function build3DHumanoidLayerGeometry(
     },
     // Top (+Y)
     {
-      origin: [bx1 + infY, by1, bz1 + infY],
+      origin: [bx1 + infYTop, by1, bz1 + infYTop],
       axisU: [-1, 0, 0],
       axisV: [0, 0, -1],
       normal: [0, 1, 0],
-      spanU: sx + 2 * infY,
-      spanV: sz + 2 * infY,
+      spanU: sx + 2 * infYTop,
+      spanV: sz + 2 * infYTop,
       uv: [u + sz, v, sx, sz],
-      dOuter: infY,
+      dOuter: infYTop,
     },
     // Bottom (-Y): vTop is back (+Z), vBot is front (-Z)
     {
-      origin: [bx1 + infY, by0, bz1 + infY],
+      origin: [bx1 + infYBot, by0, bz1 + infYBot],
       axisU: [-1, 0, 0],
       axisV: [0, 0, -1],
       normal: [0, -1, 0],
-      spanU: sx + 2 * infY,
-      spanV: sz + 2 * infY,
+      spanU: sx + 2 * infYBot,
+      spanV: sz + 2 * infYBot,
       uv: [u + sz + sx, v, sx, sz],
-      dOuter: infY,
+      dOuter: infYBot,
     },
   ];
 

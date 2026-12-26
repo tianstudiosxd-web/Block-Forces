@@ -1007,6 +1007,10 @@ async function loadGearAsset(
 
       for (const bone of geoDef.bones) {
         if (!bone.cubes || bone.cubes.length === 0) continue;
+        const lowerName = bone.name.toLowerCase();
+        if (slot === 'armor' && (lowerName.includes('strap') || lowerName.includes('tali') || lowerName.includes('harness') || lowerName.includes('cable'))) {
+          continue;
+        }
         const anchor = resolveAttachBone(bone.name, slot, boneMap);
         let boneWorldMat = computeBoneMatrixRelativeToAnchor(
           bone.name,
@@ -1015,7 +1019,7 @@ async function loadGearAsset(
           matrixCache,
         );
         // Keep LBT-6094 tall rear radio antenna clear of the rotating head corner diagonal
-        const isRearAntenna = slot === 'armor' && bone.name.toLowerCase() === 'antena';
+        const isRearAntenna = slot === 'armor' && lowerName === 'antena';
         if (isRearAntenna) {
           boneWorldMat = boneWorldMat.clone().premultiply(
             new THREE.Matrix4().makeTranslation(-0.55, 0, 0.55),
@@ -1040,8 +1044,7 @@ async function loadGearAsset(
         }
 
         // Prevent vest shoulder straps & high collars from penetrating upward into the solid head (y > 0)
-        // across its entire rotation sweep (diagonal radius = sqrt(4^2+4^2) = 5.66px), using a strictly
-        // monotonic compression below y = -0.02 so stacked strap layers keep ordering with zero Z-fighting.
+        // and tuck in any protruding shoulder strap vertices so they hug the body tightly
         if (slot === 'armor' && anchor === 'body' && !isRearAntenna) {
           const pos = bucket.positions;
           const headSweepSq = 5.75 * 5.75;
@@ -1051,6 +1054,10 @@ async function loadGearAsset(
             const vz = pos[i + 2];
             if (vy > -0.06 && vx * vx + vz * vz < headSweepSq) {
               pos[i + 1] = -0.06 + (vy + 0.06) * 0.01;
+            }
+            if (vy > 3.5 && Math.abs(vx) > 3.0) {
+              pos[i] *= 0.90;
+              pos[i + 2] *= 0.90;
             }
           }
         }

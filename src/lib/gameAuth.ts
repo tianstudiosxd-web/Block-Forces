@@ -304,7 +304,10 @@ function hydrateAccount(
       ? {
           ...createDefaultSettings(),
           ...existing.settings,
-          cameraMode: existing.settings.cameraMode === 'tpp' ? 'tpp' : 'fps',
+          cameraMode:
+            existing.settings.cameraMode === 'tpp' || existing.settings.cameraMode === 'front'
+              ? existing.settings.cameraMode
+              : 'fps',
           touchHud: sanitizeTouchHudLayout(existing.settings.touchHud),
         }
       : createDefaultSettings(),

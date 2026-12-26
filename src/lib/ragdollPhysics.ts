@@ -35,6 +35,8 @@ export interface HumanoidRagdoll {
   sleepTimer: number;
   settled: boolean;
   lastPushSoundAt: number;
+  fadeMats?: THREE.Material[];
+  fadeShadowMeshes?: THREE.Mesh[];
   dispose: () => void;
 }
 
@@ -271,11 +273,20 @@ export function createHumanoidRagdoll(
     scaleMultiplier: s,
     life: 0,
     maxLife: options.maxLife ?? 22,
-    fadeSec: 2.0,
+    fadeSec: 2.4,
     sleepTimer: 0,
     settled: false,
     lastPushSoundAt: -10,
     dispose: () => {
+      if (ragdoll.fadeMats) {
+        for (let i = 0; i < ragdoll.fadeMats.length; i++) {
+          ragdoll.fadeMats[i].dispose();
+        }
+        ragdoll.fadeMats.length = 0;
+      }
+      if (ragdoll.fadeShadowMeshes) {
+        ragdoll.fadeShadowMeshes.length = 0;
+      }
       visual.dispose();
     },
   };
@@ -638,11 +649,47 @@ export function stepRagdollPhysics(
     return false;
   }
 
-  // Fade body down slightly into ground right at end of life instead of abrupt pop
+  // Smoothly fade opacity to zero at end of life without shrinking the ragdoll body
   const remain = ragdoll.maxLife - ragdoll.life;
   if (remain < ragdoll.fadeSec) {
-    const t = Math.max(0.01, remain / ragdoll.fadeSec);
-    ragdoll.visual.humanoid.root.scale.setScalar(ragdoll.pixelScale * (0.2 + 0.8 * t));
+    if (!ragdoll.fadeMats) {
+      const matMap = new Map<THREE.Material, THREE.Material>();
+      const clonedList: THREE.Material[] = [];
+      const shadowMeshes: THREE.Mesh[] = [];
+      const cloneFadeMat = (m: THREE.Material): THREE.Material => {
+        const existing = matMap.get(m);
+        if (existing) return existing;
+        const cm = m.clone();
+        cm.transparent = true;
+        cm.depthWrite = false;
+        if (cm.alphaTest > 0.01) cm.alphaTest = 0.01;
+        cm.needsUpdate = true;
+        matMap.set(m, cm);
+        clonedList.push(cm);
+        return cm;
+      };
+      ragdoll.visual.group.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh) || !obj.material) return;
+        if (obj.castShadow) shadowMeshes.push(obj);
+        if (Array.isArray(obj.material)) {
+          obj.material = obj.material.map(cloneFadeMat);
+        } else {
+          obj.material = cloneFadeMat(obj.material);
+        }
+      });
+      ragdoll.fadeMats = clonedList;
+      ragdoll.fadeShadowMeshes = shadowMeshes;
+    }
+    const alpha = Math.max(0, Math.min(1, remain / ragdoll.fadeSec));
+    for (let i = 0; i < ragdoll.fadeMats.length; i++) {
+      ragdoll.fadeMats[i].opacity = alpha;
+    }
+    if (alpha < 0.45 && ragdoll.fadeShadowMeshes && ragdoll.fadeShadowMeshes.length > 0) {
+      for (let i = 0; i < ragdoll.fadeShadowMeshes.length; i++) {
+        ragdoll.fadeShadowMeshes[i].castShadow = false;
+      }
+      ragdoll.fadeShadowMeshes.length = 0;
+    }
   }
 
   if (ragdoll.settled) {

@@ -95,7 +95,7 @@ export interface TouchHudButtonConfig {
 
 export type TouchHudLayout = Record<TouchHudControlId, TouchHudButtonConfig>;
 
-export type CameraViewMode = 'fps' | 'tpp';
+export type CameraViewMode = 'fps' | 'tpp' | 'front';
 
 export interface GameSettings {
   masterVolume: number; // 0..1

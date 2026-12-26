@@ -344,17 +344,23 @@ export function BlockForceMenu({
     scene.add(initialHero.root);
     heroRigRef.current = initialHero;
 
+    let cachedW = container.clientWidth || window.innerWidth;
+    let cachedH = container.clientHeight || window.innerHeight;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = keyLight.castShadow;
+
     const onResize = () => {
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || window.innerHeight;
-      camera.aspect = w / Math.max(1, h);
+      cachedW = container.clientWidth || window.innerWidth;
+      cachedH = container.clientHeight || window.innerHeight;
+      camera.aspect = cachedW / Math.max(1, cachedH);
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(cachedW, cachedH);
     };
     window.addEventListener('resize', onResize);
 
     const clock = new THREE.Clock();
     let elapsed = 0;
+    let frameCount = 0;
     let disposed = false;
     let timerId = 0;
     let isTimeout = false;
@@ -420,8 +426,8 @@ export function BlockForceMenu({
         heroRigRef.current.update(elapsed, 0, 0);
       }
 
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || window.innerHeight;
+      const w = cachedW;
+      const h = cachedH;
       for (let i = 0; i < teammateRigsRef.current.length; i++) {
         const entry = teammateRigsRef.current[i];
         entry.rig.root.rotation.y = entry.baseYaw + Math.sin(elapsed * 0.42 + i * 1.4) * 0.04;
@@ -442,6 +448,10 @@ export function BlockForceMenu({
       }
 
       bunkerLobby.update(elapsed);
+      if (keyLight.castShadow && (dragRef.current.active || (frameCount & 1) === 0)) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+      frameCount += 1;
       renderer.render(scene, camera);
 
       scheduleNextFrame(renderer, isSoftwareGl, tick, (id, t) => {
@@ -546,17 +556,32 @@ export function BlockForceMenu({
       void renderWeaponThumbnail('m870');
     });
     let timer = 0;
+    let idleId = 0;
+    const idleWin = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const scheduleIdle = (fn: () => void) => {
+      if (typeof idleWin.requestIdleCallback === 'function') {
+        idleId = idleWin.requestIdleCallback(fn, { timeout: 600 });
+      } else {
+        timer = window.setTimeout(fn, 180);
+      }
+    };
     const runNext = () => {
       if (cancelled || step >= tasks.length) return;
       if (!pauseLobbyLoopRef.current) {
         tasks[step++]();
       }
-      timer = window.setTimeout(runNext, 40);
+      timer = window.setTimeout(() => scheduleIdle(runNext), 180);
     };
-    timer = window.setTimeout(runNext, 450);
+    timer = window.setTimeout(() => scheduleIdle(runNext), 1100);
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      if (idleId && typeof idleWin.cancelIdleCallback === 'function') {
+        idleWin.cancelIdleCallback(idleId);
+      }
     };
   }, [account.wardrobe.skin]);
 
