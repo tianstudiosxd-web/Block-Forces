@@ -387,7 +387,7 @@ export function BlockForceLogin({
 
           <div className="ore-inset mt-3 px-3 py-2 text-center">
             <p className="font-mc-ten text-[10px] leading-snug text-[#cfd4dc]">
-              Ready for Squad Play (up to 4 players) &amp; 1v1 Duels with no email required.
+              Ready for Skirmish vs Bots &amp; Target Range training with no email required.
             </p>
           </div>
         </form>

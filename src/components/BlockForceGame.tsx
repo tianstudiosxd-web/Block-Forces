@@ -12,17 +12,12 @@ import {
 } from 'lucide-react';
 import type {
   ArenaMapId,
-  ArmorHelmetId,
-  ArmorVestId,
   CameraViewMode,
-  DuelRoomSnapshot,
-  DuelTransformPacket,
   GameModeId,
   GameResult,
   GameSettings,
   PlayerAccount,
   PrimaryWeaponId,
-  WardrobeConfig,
 } from '../types/blockForce';
 import {
   getArmorHelmetSpec,
@@ -37,13 +32,10 @@ import {
   PLAYABLE_BOUND,
   type ArenaCollider,
   type BlockSurfaceKind,
-  type DuelOpponentRig,
   type EnemyBotRig,
   applyStudioEnvironment,
   createBlockForceArena,
   createBulletHoleTexture,
-  createDuelOpponentRig,
-  createDuelRagdollRig,
   createEnemyBot,
   createFirstPersonBodyRig,
   createFlashbangMesh,
@@ -67,7 +59,8 @@ import { createHollowGroundBlockGeometry } from '../lib/voxelMeshBuilder';
 import { type WeaponRig, loadWeaponRig, preloadWeaponAssets } from '../lib/bedrockModel';
 import {
   SKINS,
-  createDefaultWardrobe,
+  computeWeaponRangeFalloff,
+  getRecoilPatternStep,
   getSkinSpec,
   getTacticalSpec,
   getWeaponSpec,
@@ -76,7 +69,6 @@ import {
   createPlayerSkinTexture,
   preloadSkinImages,
 } from '../lib/minecraftHumanoid';
-import { multiplayerClient } from '../lib/multiplayerClient';
 import { soundEngine } from '../lib/soundEngine';
 import {
   clampTouchControlToViewport,
@@ -90,7 +82,6 @@ import { WeaponSilhouetteIcon } from './WeaponSilhouetteIcon';
 interface BlockForceGameProps {
   mode: GameModeId;
   account: PlayerAccount;
-  duelRoom?: DuelRoomSnapshot | null;
   onFinishMatch: (result: Omit<GameResult, 'leveledUp' | 'newLevel'>) => GameResult;
   onUpdateSettings?: (settings: GameSettings) => void;
   onExitMenu: () => void;
@@ -122,14 +113,6 @@ interface HudState {
   aiming: boolean;
   enemyAimed: boolean;
   crosshairSpread: number;
-  duelRound: number;
-  duelMaxRounds: number;
-  duelMyWins: number;
-  duelOppWins: number;
-  duelOppHp: number;
-  duelOppName: string;
-  duelPhase: 'countdown' | 'fighting' | 'round_end' | 'match_end';
-  duelCountdown: number;
 }
 
 type BotAIState =
@@ -209,6 +192,10 @@ interface Projectile {
   fromPlayer: boolean;
   damage: number;
   hitLeaves?: Set<ArenaCollider>;
+  origin?: THREE.Vector3;
+  distTraveled?: number;
+  maxRange?: number;
+  weaponId?: PrimaryWeaponId;
 }
 
 interface TntBomb {
@@ -268,7 +255,6 @@ const DEFAULT_GAME_FOV = 65;
 export function BlockForceGame({
   mode,
   account,
-  duelRoom = null,
   onFinishMatch,
   onUpdateSettings,
   onExitMenu,
@@ -336,9 +322,6 @@ export function BlockForceGame({
   const equippedArmor = getArmorVestSpec(account.loadout.armor);
   const equippedHelmet = getArmorHelmetSpec(account.loadout.helmet);
 
-  const initialDuelMe = duelRoom?.players.find((p) => p.idNumber === account.idNumber);
-  const initialDuelOpp = duelRoom?.players.find((p) => p.idNumber !== account.idNumber);
-
   const inputRef = useRef({
     moveX: 0,
     moveZ: 0,
@@ -393,23 +376,10 @@ export function BlockForceGame({
     killFlash: false,
     damageFlash: 0,
     paused: false,
-    banner:
-      mode === 'duel'
-        ? `Duel Round ${duelRoom?.round ?? 1}`
-        : mode === 'skirmish'
-          ? 'Wave 1'
-          : 'Training Mode',
+    banner: mode === 'skirmish' ? 'Wave 1' : 'Training Mode',
     aiming: false,
     enemyAimed: false,
     crosshairSpread: 6,
-    duelRound: duelRoom?.round ?? 1,
-    duelMaxRounds: duelRoom?.maxRounds ?? 5,
-    duelMyWins: initialDuelMe?.roundWins ?? 0,
-    duelOppWins: initialDuelOpp?.roundWins ?? 0,
-    duelOppHp: initialDuelOpp?.hp ?? 100,
-    duelOppName: initialDuelOpp?.name ?? 'Opponent',
-    duelPhase: duelRoom?.phase ?? 'countdown',
-    duelCountdown: duelRoom?.countdownSec ?? 3,
   });
 
   useEffect(() => {
@@ -1151,9 +1121,20 @@ export function BlockForceGame({
     let shotsInBurst = 0;
     let recoilCamPitch = 0;
     let recoilCamYaw = 0;
+    let recoilCamRoll = 0;
+    let recoilTargetPitch = 0;
+    let recoilTargetYaw = 0;
+    let recoilTargetRoll = 0;
+    let recoilRecoverHoldTimer = 0;
     let weaponRecoilZ = 0;
+    let recoilTargetZ = 0;
+    let recoilVmPitch = 0;
+    let recoilVmPitchTarget = 0;
+    let recoilVmRoll = 0;
+    let recoilVmRollTarget = 0;
     let shakeTrauma = 0;
     let fovPunch = 0;
+    let fovPunchTarget = 0;
     let blastLightIntensity = 0;
     let kitCharges = tacticalKit.charges;
     let medkits = MEDKIT_START_CHARGES;
@@ -1184,7 +1165,6 @@ export function BlockForceGame({
     let deathFloorHits = 0;
     let deathImpactAt = -1;
     let deathEyeClose = 0;
-    let duelOppRagdollSpawned = false;
 
     const smooth01 = (a: number, b: number, x: number): number => {
       const t = THREE.MathUtils.clamp((x - a) / Math.max(1e-4, b - a), 0, 1);
@@ -2048,70 +2028,10 @@ export function BlockForceGame({
       damageFlash = THREE.MathUtils.clamp(Math.max(damageFlash * 0.5, 0) + dmgSeverity + lowHpBoost * 0.65, 0, 1);
       persistentBlood = Math.max(persistentBlood, THREE.MathUtils.clamp((100 - hp) / 100, 0, 1));
     };
-    let banner =
-      mode === 'duel'
-        ? `Duel Round ${duelRoom?.round ?? 1}`
-        : mode === 'skirmish'
-          ? 'Wave 1'
-          : 'Training Mode';
+    let banner = mode === 'skirmish' ? 'Wave 1' : 'Training Mode';
     let bannerTimer = 2.0;
     let nextId = 1;
     let waveTransitionTimer = 0;
-
-    // 1v1 Duel PvP runtime state
-    const duelRoomId = duelRoom?.roomId ?? '';
-    const duelMySlot = initialDuelMe?.slot ?? 0;
-    let duelRound = duelRoom?.round ?? 1;
-    const duelMaxRounds = duelRoom?.maxRounds ?? 5;
-    let duelMyWins = initialDuelMe?.roundWins ?? 0;
-    let duelOppWins = initialDuelOpp?.roundWins ?? 0;
-    let duelOppHp = initialDuelOpp?.hp ?? 100;
-    let duelOppAlive = initialDuelOpp?.alive ?? true;
-    const duelOppName = initialDuelOpp?.name ?? 'Opponent';
-    let duelOppWardrobe: WardrobeConfig = initialDuelOpp?.wardrobe ?? createDefaultWardrobe();
-    let duelOppWeaponId: PrimaryWeaponId = initialDuelOpp?.primaryWeapon ?? 'ak47';
-    let duelOppArmorId: ArmorVestId = initialDuelOpp?.armor ?? 'ala_spc';
-    let duelOppHelmetId: ArmorHelmetId = initialDuelOpp?.helmet ?? 'ocf_gpnvg18';
-    let duelPhase: 'countdown' | 'fighting' | 'round_end' | 'match_end' =
-      duelRoom?.phase ?? 'countdown';
-    let duelCountdown = duelRoom?.countdownSec ?? 3;
-    const duelOppStartZ = duelMySlot === 0 ? -18 : 18;
-    const duelOppStartYaw = duelMySlot === 0 ? Math.PI : 0;
-    const oppPos = new THREE.Vector3(0, 0, duelOppStartZ);
-    const oppTarget = {
-      x: 0,
-      y: 0,
-      z: duelOppStartZ,
-      yaw: duelOppStartYaw,
-      pitch: 0,
-      crouch: false,
-      aiming: false,
-      walkSpeed: 0,
-    };
-    let oppRig: DuelOpponentRig | null = null;
-    let oppRigGearKey = '';
-    let duelMoveSyncTimer = 0;
-
-    const ensureDuelOpponentRig = (
-      wardrobe: WardrobeConfig,
-      weaponId: PrimaryWeaponId,
-      armorId: ArmorVestId = duelOppArmorId,
-      helmetId: ArmorHelmetId = duelOppHelmetId,
-    ) => {
-      if (mode !== 'duel') return;
-      const nextGearKey = `${wardrobe.skin}:${wardrobe.headgear}:${weaponId}:${armorId}:${helmetId}`;
-      if (oppRig && oppRig.weaponId === weaponId && oppRigGearKey === nextGearKey) return;
-      if (oppRig) {
-        dynamicGroup.remove(oppRig.group);
-        oppRig.dispose();
-        oppRig = null;
-      }
-      oppRigGearKey = nextGearKey;
-      oppRig = createDuelOpponentRig(wardrobe, weaponId, { armor: armorId, helmet: helmetId });
-      oppRig.group.position.copy(oppPos);
-      volumetricFog.applyToObject(oppRig.group);
-      dynamicGroup.add(oppRig.group);
-    };
 
     const getCurrentWeapon = () => primaryWeapon;
 
@@ -3436,101 +3356,12 @@ export function BlockForceGame({
       });
     };
 
-    const resetDuelSpawn = (roundNum: number) => {
-      clearDynamicEntities();
-      const mySpawnX = duelMySlot === 0 ? 0 : -3;
-      const mySpawnZ = duelMySlot === 0 ? 26 : -24;
-      const mySpawnYaw = duelMySlot === 0 ? 0 : Math.PI;
-      const oppSpawnX = duelMySlot === 0 ? -3 : 0;
-      const oppSpawnZ = duelMySlot === 0 ? -24 : 26;
-      const oppSpawnYaw = duelMySlot === 0 ? Math.PI : 0;
-
-      const myGroundY = Math.max(0, getArenaTerrainY(mySpawnX, mySpawnZ));
-      playerPos.set(mySpawnX, myGroundY + PLAYER_HEIGHT, mySpawnZ);
-      playerVel.set(0, 0, 0);
-      playerHorizVel.set(0, 0, 0);
-      yaw = mySpawnYaw;
-      pitch = 0;
-      grounded = true;
-      hp = 100;
-      ammo = primaryWeapon.magSize;
-      reloading = false;
-      reloadTimer = 0;
-      m870ReloadShellsRemaining = 0;
-      pendingAwpShell = false;
-      pendingAkShellTimers.length = 0;
-      boltDelayTimer = -1;
-      pendingEmptyReloadTimer = -1;
-      recoilCamPitch = 0;
-      recoilCamYaw = 0;
-      weaponRecoilZ = 0;
-      sprayHeat = 0;
-      shotsInBurst = 0;
-      medkits = MEDKIT_START_CHARGES;
-      kitCharges = tacticalKit.charges;
-      flashBlindTimer = 0;
-      duelOppHp = 100;
-      duelOppAlive = true;
-      duelOppRagdollSpawned = false;
-      duelRound = roundNum;
-      playerDying = false;
-      deathPendingFinish = false;
-      deathTimer = 0;
-      deathEyeClose = 0;
-      vmPivot.visible = cameraModeRef.current === 'fps';
-      tppSafeArmDist = 2.35;
-      tppSmoothStrafeLag = 0;
-      tppSmoothSprintBlend = 0;
-      tppCamBlend = cameraModeRef.current !== 'fps' ? 1 : 0;
-      lastThirdPersonMode = cameraModeRef.current;
-      camera.fov = DEFAULT_GAME_FOV;
-      camera.updateProjectionMatrix();
-      updateEyelidOverlayDom(0);
-      ragdolls.forEach((rg) => {
-        dynamicGroup.remove(rg.visual.group);
-        rg.dispose();
-      });
-      ragdolls.length = 0;
-
-      const oppGroundY = Math.max(0, getArenaTerrainY(oppSpawnX, oppSpawnZ));
-      oppPos.set(oppSpawnX, oppGroundY, oppSpawnZ);
-      oppTarget.x = oppSpawnX;
-      oppTarget.y = oppGroundY;
-      oppTarget.z = oppSpawnZ;
-      oppTarget.yaw = oppSpawnYaw;
-      oppTarget.pitch = 0;
-      oppTarget.crouch = false;
-      oppTarget.walkSpeed = 0;
-      ensureDuelOpponentRig(duelOppWardrobe, duelOppWeaponId, duelOppArmorId, duelOppHelmetId);
-      if (oppRig) {
-        oppRig.group.visible = true;
-        oppRig.setPose({
-          x: oppPos.x,
-          y: oppPos.y,
-          z: oppPos.z,
-          yaw: oppTarget.yaw,
-          pitch: 0,
-          crouch: false,
-          walkSpeed: 0,
-          dt: 0,
-        });
-      }
-      playPlayerWeaponAction(
-        primaryWeapon.id === 'm870'
-          ? 'animation.m870.fp.draw'
-          : `animation.${weaponAnimPrefix}.draw`,
-      );
-      banner = `Duel Round ${roundNum}`;
-      bannerTimer = 2.0;
-    };
-
     const resetMatch = () => {
       clearDynamicEntities();
       playerDying = false;
       deathPendingFinish = false;
       deathTimer = 0;
       deathEyeClose = 0;
-      duelOppRagdollSpawned = false;
       vmPivot.visible = cameraModeRef.current === 'fps';
       tppSafeArmDist = 2.35;
       tppSmoothStrafeLag = 0;
@@ -3540,13 +3371,13 @@ export function BlockForceGame({
       camera.fov = DEFAULT_GAME_FOV;
       camera.updateProjectionMatrix();
       updateEyelidOverlayDom(0);
-      const startX = mode === 'duel' ? (duelMySlot === 0 ? 0 : -3) : mode === 'target_range' ? -8 : 0;
-      const startZ = mode === 'duel' ? (duelMySlot === 0 ? 26 : -24) : mode === 'target_range' ? 2 : 26;
+      const startX = mode === 'target_range' ? -8 : 0;
+      const startZ = mode === 'target_range' ? 2 : 26;
       const startGroundY = Math.max(0, getArenaTerrainY(startX, startZ));
       playerPos.set(startX, startGroundY + PLAYER_HEIGHT, startZ);
       playerVel.set(0, 0, 0);
       playerHorizVel.set(0, 0, 0);
-      yaw = mode === 'duel' && duelMySlot === 1 ? Math.PI : 0;
+      yaw = 0;
       pitch = 0;
       grounded = true;
       hp = 100;
@@ -3567,9 +3398,20 @@ export function BlockForceGame({
       shotsInBurst = 0;
       recoilCamPitch = 0;
       recoilCamYaw = 0;
+      recoilCamRoll = 0;
+      recoilTargetPitch = 0;
+      recoilTargetYaw = 0;
+      recoilTargetRoll = 0;
+      recoilRecoverHoldTimer = 0;
       weaponRecoilZ = 0;
+      recoilTargetZ = 0;
+      recoilVmPitch = 0;
+      recoilVmPitchTarget = 0;
+      recoilVmRoll = 0;
+      recoilVmRollTarget = 0;
       shakeTrauma = 0;
       fovPunch = 0;
+      fovPunchTarget = 0;
       blastLightIntensity = 0;
       blastFlashLight.intensity = 0;
       muzzleFlashTimer = 0;
@@ -3622,9 +3464,7 @@ export function BlockForceGame({
       );
       setResult(null);
 
-      if (mode === 'duel') {
-        resetDuelSpawn(duelRound);
-      } else if (mode === 'skirmish') {
+      if (mode === 'skirmish') {
         spawnWave(1);
       } else {
         spawnRangeTargets();
@@ -3681,24 +3521,14 @@ export function BlockForceGame({
         document.exitPointerLock?.();
       }
       const accuracy = shotsFired > 0 ? Math.min(100, Math.round((shotsHit / shotsFired) * 100)) : 0;
-      const xpEarned =
-        mode === 'duel'
-          ? (victory ? 160 : 65) + kills * 24
-          : mode === 'skirmish'
-            ? (victory ? 120 : 45) + kills * 18
-            : 0;
-      const coinsEarned =
-        mode === 'duel'
-          ? (victory ? 240 : 80) + kills * 30
-          : mode === 'skirmish'
-            ? (victory ? 180 : 60) + kills * 20
-            : 0;
+      const xpEarned = mode === 'skirmish' ? (victory ? 120 : 45) + kills * 18 : 0;
+      const coinsEarned = mode === 'skirmish' ? (victory ? 180 : 60) + kills * 20 : 0;
       const full = onFinishMatch({
         mode,
         victory,
-        score: mode === 'target_range' ? 0 : mode === 'duel' ? duelMyWins * 250 + kills * 100 : score,
+        score: mode === 'target_range' ? 0 : score,
         kills,
-        wave: mode === 'duel' ? duelRound : wave,
+        wave,
         accuracy,
         xpEarned,
         coinsEarned,
@@ -3706,262 +3536,6 @@ export function BlockForceGame({
       setResult(full);
       soundEngine.playClaim();
     };
-
-    const unsubscribeDuel =
-      mode === 'duel'
-        ? multiplayerClient.subscribe((msgType, payload) => {
-            if (disposed) return;
-            if (
-              msgType === 'duel:round_start' ||
-              msgType === 'duel:state' ||
-              msgType === 'duel:round_end' ||
-              msgType === 'duel:match_end'
-            ) {
-              const snap = payload as DuelRoomSnapshot;
-              if (!snap || (duelRoomId && snap.roomId !== duelRoomId)) return;
-              const meSnap = snap.players.find((pl) => pl.idNumber === account.idNumber);
-              const oppSnap = snap.players.find((pl) => pl.idNumber !== account.idNumber);
-              const prevPhase = duelPhase;
-              duelPhase = snap.phase;
-              duelCountdown = snap.countdownSec;
-              duelRound = snap.round;
-
-              if (oppSnap) {
-                const wasOppAlive = duelOppAlive;
-                duelOppHp = oppSnap.hp;
-                duelOppAlive = oppSnap.alive;
-                duelOppWins = oppSnap.roundWins;
-                duelOppWardrobe = oppSnap.wardrobe;
-                duelOppWeaponId = oppSnap.primaryWeapon;
-                duelOppArmorId = oppSnap.armor ?? 'ala_spc';
-                duelOppHelmetId = oppSnap.helmet ?? 'ocf_gpnvg18';
-                ensureDuelOpponentRig(
-                  duelOppWardrobe,
-                  duelOppWeaponId,
-                  duelOppArmorId,
-                  duelOppHelmetId,
-                );
-                if (oppRig) {
-                  oppRig.group.visible = oppSnap.alive;
-                }
-                if (wasOppAlive && !oppSnap.alive && !duelOppRagdollSpawned && msgType !== 'duel:round_start') {
-                  duelOppRagdollSpawned = true;
-                  const corpseRig = createDuelRagdollRig(
-                    duelOppWardrobe,
-                    duelOppWeaponId,
-                    { armor: duelOppArmorId, helmet: duelOppHelmetId },
-                    {
-                      x: oppPos.x,
-                      y: oppPos.y,
-                      z: oppPos.z,
-                      yaw: oppTarget.yaw,
-                      pitch: oppTarget.pitch,
-                      crouch: oppTarget.crouch,
-                    },
-                  );
-                  volumetricFog.applyToObject(corpseRig.group);
-                  dynamicGroup.add(corpseRig.group);
-                  const pushAway = oppPos.clone().sub(playerPos);
-                  pushAway.y = 0;
-                  if (pushAway.lengthSq() < 1e-4) pushAway.set(0, 0, 1);
-                  else pushAway.normalize();
-                  pushRagdoll(
-                    createHumanoidRagdoll(corpseRig, {
-                      hitOrigin: oppPos.clone().add(new THREE.Vector3(0, 1.25, 0)),
-                      hitDir: pushAway,
-                      hitPower: 1.15,
-                      maxLife: 18,
-                    }),
-                  );
-                }
-              }
-              if (meSnap) {
-                duelMyWins = meSnap.roundWins;
-                const prevHp = hp;
-                hp = meSnap.hp;
-                if (msgType !== 'duel:round_start' && hp < prevHp) {
-                  lastDamageDir.subVectors(playerPos, oppPos).setY(0);
-                  triggerBloodHit(Math.max(0, prevHp - hp));
-                  soundEngine.playHit(false);
-                }
-                if (msgType !== 'duel:round_start' && !meSnap.alive && !playerDying && !gameOver) {
-                  lastDamageDir.subVectors(playerPos, oppPos).setY(0);
-                  startPlayerDeath(lastDamageDir, msgType === 'duel:match_end');
-                }
-              }
-
-              if (msgType === 'duel:round_start') {
-                resetDuelSpawn(snap.round);
-              } else if (
-                msgType === 'duel:state' &&
-                prevPhase === 'countdown' &&
-                snap.phase === 'fighting'
-              ) {
-                banner = 'DUEL!';
-                bannerTimer = 1.25;
-                soundEngine.playShot('awp');
-              } else if (msgType === 'duel:round_end') {
-                const iWonRound = snap.roundWinnerId === account.idNumber;
-                if (iWonRound) {
-                  kills += 1;
-                  score += 250;
-                  killTimer = 0.35;
-                  soundEngine.playHit(true);
-                  spawnParticles(
-                    oppPos.clone().add(new THREE.Vector3(0, 1.1, 0)),
-                    '#ff453a',
-                    14,
-                    6.5,
-                  );
-                } else if (!playerDying && !gameOver) {
-                  lastDamageDir.subVectors(playerPos, oppPos).setY(0);
-                  startPlayerDeath(lastDamageDir, false);
-                }
-                banner = iWonRound ? 'Round Won!' : 'Round Lost!';
-                bannerTimer = 2.4;
-              } else if (msgType === 'duel:match_end') {
-                const iWonMatch = snap.matchWinnerId === account.idNumber;
-                if (iWonMatch && snap.roundWinnerId === account.idNumber && oppRig?.group.visible) {
-                  kills += 1;
-                  score += 250;
-                  oppRig.group.visible = false;
-                }
-                if (iWonMatch) {
-                  finishGame(true);
-                } else if (!playerDying) {
-                  lastDamageDir.subVectors(playerPos, oppPos).setY(0);
-                  startPlayerDeath(lastDamageDir, true);
-                } else {
-                  deathPendingFinish = true;
-                }
-              }
-              return;
-            }
-
-            if (msgType === 'duel:opponent_move') {
-              const pkt = payload as DuelTransformPacket;
-              if (!pkt) return;
-              oppTarget.x = pkt.x;
-              oppTarget.y = pkt.y;
-              oppTarget.z = pkt.z;
-              oppTarget.yaw = pkt.yaw;
-              oppTarget.pitch = pkt.pitch;
-              oppTarget.crouch = pkt.crouch;
-              oppTarget.aiming = pkt.aiming;
-              oppTarget.walkSpeed = pkt.walkSpeed;
-              if (pkt.weaponId && pkt.weaponId !== duelOppWeaponId) {
-                duelOppWeaponId = pkt.weaponId;
-                ensureDuelOpponentRig(
-                  duelOppWardrobe,
-                  duelOppWeaponId,
-                  duelOppArmorId,
-                  duelOppHelmetId,
-                );
-              }
-              return;
-            }
-
-            if (msgType === 'duel:opponent_shoot') {
-              const pkt = payload as {
-                origin?: [number, number, number];
-                dir?: [number, number, number];
-                weaponId?: PrimaryWeaponId;
-              };
-              const dist = oppPos.distanceTo(playerPos);
-              soundEngine.playEnemyShot(dist);
-              oppRig?.triggerRecoil();
-              if (pkt.origin && pkt.dir) {
-                const start = new THREE.Vector3(pkt.origin[0], pkt.origin[1], pkt.origin[2]);
-                const dir = new THREE.Vector3(pkt.dir[0], pkt.dir[1], pkt.dir[2]).normalize();
-                const mesh = createBulletObject(false);
-                mesh.position.copy(start);
-                _projTarget.copy(start).add(dir);
-                mesh.lookAt(_projTarget);
-                dynamicGroup.add(mesh);
-                projectiles.push({
-                  mesh,
-                  pos: start,
-                  vel: dir.multiplyScalar(
-                    pkt.weaponId === 'awp' ? 210 : pkt.weaponId === 'm870' ? 145 : 120,
-                  ),
-                  life: 1.5,
-                  fromPlayer: false,
-                  damage: 0,
-                  hitLeaves: new Set<ArenaCollider>(),
-                });
-              }
-              return;
-            }
-
-            if (msgType === 'duel:opponent_block') {
-              const pkt = payload as {
-                kind?: string;
-                x: number;
-                y: number;
-                z: number;
-                vx: number;
-                vy: number;
-                vz: number;
-              };
-              if (pkt.kind === 'tnt_charge' || pkt.kind === 'frag_grenade' || pkt.kind === 'flashbang') {
-                const start = new THREE.Vector3(pkt.x, pkt.y, pkt.z);
-                if (pkt.kind === 'frag_grenade' || pkt.kind === 'flashbang') {
-                  const vis = pkt.kind === 'frag_grenade' ? createFragGrenadeMesh() : createFlashbangMesh();
-                  vis.group.position.copy(start);
-                  dynamicGroup.add(vis.group);
-                  tntBombs.push({
-                    kind: pkt.kind === 'frag_grenade' ? 'frag' : 'flash',
-                    mesh: vis.group,
-                    pos: start,
-                    vel: new THREE.Vector3(pkt.vx, pkt.vy, pkt.vz),
-                    fuse: pkt.kind === 'frag_grenade' ? 1.65 : 1.3,
-                    smokeAccum: 0,
-                    bounces: 0,
-                    ledMat: vis.ledMat,
-                    disposeVisual: vis.dispose,
-                  });
-                  soundEngine.playGrenadeThrow();
-                } else {
-                  const bombMats = tntMats.map((m) => m.clone());
-                  const mesh = new THREE.Mesh(tntGeo, bombMats);
-                  mesh.position.copy(start);
-                  mesh.castShadow = true;
-                  dynamicGroup.add(mesh);
-                  tntBombs.push({
-                    kind: 'tnt',
-                    mesh,
-                    pos: start,
-                    vel: new THREE.Vector3(pkt.vx, pkt.vy, pkt.vz),
-                    fuse: 1.45,
-                    smokeAccum: 0,
-                    bounces: 0,
-                  });
-                  soundEngine.playBlockDrop(2);
-                }
-              } else {
-                const placedBaseY = Math.max(0, getArenaTerrainY(pkt.x, pkt.z));
-                const mesh = new THREE.Mesh(blockGeo, placedMat);
-                mesh.position.set(pkt.x, placedBaseY + 0.8, pkt.z);
-                mesh.castShadow = true;
-                mesh.receiveShadow = true;
-                dynamicGroup.add(mesh);
-                placedMeshes.push(mesh);
-                colliders.push({
-                  minX: pkt.x - 0.9,
-                  maxX: pkt.x + 0.9,
-                  minY: placedBaseY,
-                  maxY: placedBaseY + 1.6,
-                  minZ: pkt.z - 0.9,
-                  maxZ: pkt.z + 0.9,
-                  mesh,
-                  surface: 'cobble',
-                  walkSolid: true,
-                });
-                soundEngine.playBlockDrop(0);
-              }
-            }
-          })
-        : null;
 
     const raycastColliders = (
       origin: THREE.Vector3,
@@ -4336,25 +3910,7 @@ export function BlockForceGame({
         best = terrainDist;
       }
 
-      if (mode === 'duel') {
-        if (duelOppAlive) {
-          const ex = oppPos.x - origin.x;
-          const ey = oppPos.y + (oppTarget.crouch ? 0.82 : 1.15) - origin.y;
-          const ez = oppPos.z - origin.z;
-          const along = ex * dir.x + ey * dir.y + ez * dir.z;
-          if (along > minEntityDist && along < best) {
-            const px = origin.x + dir.x * along;
-            const py = origin.y + dir.y * along;
-            const pz = origin.z + dir.z * along;
-            const dx = px - oppPos.x;
-            const dz = pz - oppPos.z;
-            const oppTopY = oppTarget.crouch ? 1.48 : 2.22;
-            if (dx * dx + dz * dz <= 0.62 * 0.62 && py >= oppPos.y - 0.05 && py <= oppPos.y + oppTopY) {
-              best = along;
-            }
-          }
-        }
-      } else if (mode === 'skirmish') {
+      if (mode === 'skirmish') {
         for (let ei = 0; ei < enemies.length; ei++) {
           const e = enemies[ei];
           const ex = e.pos.x - origin.x;
@@ -4467,26 +4023,47 @@ export function BlockForceGame({
       const spreadCrouchMult = THREE.MathUtils.lerp(1, 0.68, crouchBlend);
       const heatCrouchMult = THREE.MathUtils.lerp(1, 0.72, crouchBlend);
 
-      sprayHeat = Math.min(1, sprayHeat + w.sprayHeatPerShot * (adsBlend > 0.4 ? 0.72 : 1) * heatCrouchMult);
-      sprayPauseTimer = 0.13;
+      // Escalate spread & recoil continuously as the player keeps firing longer without pausing
+      const burstShotNorm = Math.max(0, shotsInBurst - 1) / Math.max(1, w.magSize - 1);
+      const spreadEscalation = 1 + Math.pow(burstShotNorm, 1.15) * w.spraySpreadRamp;
+      const recoilEscalation = 1 + Math.pow(burstShotNorm, 1.1) * w.sprayRecoilRamp;
 
-      // Dynamic camera kick & horizontal weave driven by weapon recoil stats + crouch stability
-      const upKick = w.recoilVertical * (0.82 + sprayHeat * 0.95) * recoilAdsMult * recoilCrouchMult;
-      const sideWeave =
-        (Math.sin(shotsInBurst * 1.15) * w.recoilHorizontal * (0.5 + sprayHeat * 0.9) +
-          (Math.random() - 0.5) * w.recoilHorizontal * (0.35 + sprayHeat * 0.75)) *
+      sprayHeat = Math.min(1, sprayHeat + w.sprayHeatPerShot * (adsBlend > 0.4 ? 0.78 : 1) * heatCrouchMult);
+      sprayPauseTimer = 0.18;
+
+      // Clean straight vertical FPS recoil climb with zero camera shake, zero horizontal rattle, and zero tilt
+      const [patPitch] = getRecoilPatternStep(w.id, shotsInBurst - 1);
+      const patternScale =
+        (1 + Math.pow(burstShotNorm, 1.15) * (w.sprayRecoilRamp * 0.45)) *
         recoilAdsMult *
         recoilCrouchMult;
-      recoilCamPitch = Math.min(w.recoilMaxClimb, recoilCamPitch + upKick);
-      const maxYaw = Math.max(0.06, w.recoilMaxClimb * 0.58);
-      recoilCamYaw = THREE.MathUtils.clamp(recoilCamYaw + sideWeave, -maxYaw, maxYaw);
-      weaponRecoilZ = Math.min(w.recoilKickback * 1.9, weaponRecoilZ + w.recoilKickback * recoilCrouchMult);
-      recoilKick = Math.min(1, recoilKick + (0.28 + w.recoilVertical * 12) * recoilAdsMult * recoilCrouchMult);
+      const upKick = patPitch * patternScale;
 
-      const shotFovKick = w.id === 'awp' ? 1.45 : w.id === 'm870' ? 1.15 : 0.34;
-      fovPunch = Math.min(4.2, fovPunch + shotFovKick * (1 - adsBlend * 0.45));
-      const shotTrauma = w.id === 'awp' ? 0.22 : w.id === 'm870' ? 0.18 : 0.065;
-      shakeTrauma = Math.max(shakeTrauma, shotTrauma * (1 - adsBlend * 0.35) * recoilCrouchMult);
+      recoilTargetPitch = Math.min(w.recoilMaxClimb, recoilTargetPitch + upKick);
+      recoilTargetYaw = 0;
+      recoilCamYaw = 0;
+      recoilTargetRoll = 0;
+      recoilCamRoll = 0;
+
+      // Hold recovery briefly at the apex of each shot so rapid fire climbs cleanly without sawtooth bob
+      recoilRecoverHoldTimer = w.id === 'awp' ? 0.16 : w.id === 'm870' ? 0.12 : 0.095;
+
+      // Independent weapon model kick: straight back into shoulder + crisp muzzle rise (zero shake/tilt)
+      recoilTargetZ = Math.min(
+        w.recoilKickback * 2.0,
+        recoilTargetZ + w.recoilKickback * 0.95 * recoilCrouchMult,
+      );
+      const vmPitchKick =
+        (w.id === 'awp' ? 0.085 : w.id === 'm870' ? 0.078 : 0.034) *
+        recoilCrouchMult *
+        (1 - adsBlend * 0.42);
+      recoilVmPitchTarget = Math.min(0.22, recoilVmPitchTarget + vmPitchKick);
+      recoilVmRollTarget = 0;
+      recoilVmRoll = 0;
+      recoilKick = Math.min(
+        1.0,
+        recoilKick + (0.24 + w.recoilVertical * 9) * recoilAdsMult * recoilCrouchMult,
+      );
 
       muzzleFlashTimer = 0.05;
       muzzleLightIntensity = 3.6;
@@ -4558,11 +4135,13 @@ export function BlockForceGame({
       spawnGunSmoke(_muzzlePos, _aimDir);
 
       // Single-projectile weapons fire dead-center on the first shot; shotguns always scatter in a wide radial cone
-      const sprayAdsMult = THREE.MathUtils.lerp(1, Math.max(0.4, w.adsSpreadMult), adsBlend);
+      const sprayAdsMult = THREE.MathUtils.lerp(1, Math.max(0.45, w.adsSpreadMult), adsBlend);
       const dynamicSpread =
         isCleanFirstShot && w.pellets <= 1
           ? 0
-          : (w.spread * spreadAdsMult + sprayHeat * sprayHeat * w.maxSpraySpread * sprayAdsMult) * spreadCrouchMult;
+          : (w.spread * spreadAdsMult + sprayHeat * sprayHeat * w.maxSpraySpread * sprayAdsMult) *
+            spreadEscalation *
+            spreadCrouchMult;
 
       const tppPlayerPlaneDist =
         isTppShot && !isFrontCamShot
@@ -4582,7 +4161,7 @@ export function BlockForceGame({
             // Dynamic progressive shotgun spread: inner tight core pellets with outer cascading buckshot rings
             const ringIndex = p < 4 ? 0 : p < 9 ? 1 : 2;
             const ringMult = ringIndex === 0 ? 0.35 : ringIndex === 1 ? 0.75 : 1.25;
-            const heatProgression = 1.0 + sprayHeat * 1.8; // wider spread dynamically as you keep firing fast
+            const heatProgression = 1.0 + sprayHeat * 2.1; // wider spread dynamically as you keep firing fast
             const angle = (p / w.pellets) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
             const radius =
               p === 0 && !isCleanFirstShot
@@ -4621,7 +4200,7 @@ export function BlockForceGame({
           } else {
             _probeOrigin.copy(camera.position);
           }
-          const aimDist = findClosestCrosshairDist(_probeOrigin, _rayDir, 65, tppPlayerPlaneDist);
+          const aimDist = findClosestCrosshairDist(_probeOrigin, _rayDir, w.range, tppPlayerPlaneDist);
           _tppTargetPt.copy(_probeOrigin).addScaledVector(_rayDir, aimDist);
 
           _breechOrigin.set(playerPos.x, playerPos.y - 0.16, playerPos.z);
@@ -4668,7 +4247,7 @@ export function BlockForceGame({
           if (forwardProj < 0.35 || invertedDownAim || bulletLenSq < 0.04) {
             // Very steep close downward shot where barrel reaches near/past ground target:
             // originate cleanly from shoulder breech so bullet travels straight into the ground under crosshair
-            const aimFromBreech = findClosestCrosshairDist(_breechOrigin, _rayDir, 65, 0.35);
+            const aimFromBreech = findClosestCrosshairDist(_breechOrigin, _rayDir, w.range, 0.35);
             const safeSpawn = Math.min(0.45, Math.max(0.02, aimFromBreech * 0.25));
             _tmpV2.copy(_breechOrigin).addScaledVector(_rayDir, safeSpawn);
             _bulletDir.copy(_tppTargetPt).sub(_tmpV2);
@@ -4683,7 +4262,7 @@ export function BlockForceGame({
         } else {
           // Spawn and propel bullet directly along the exact crosshair ray so steep downward & close shots
           // emerge cleanly at the crosshair position and hit the exact spot aimed at
-          const aimDist = findClosestCrosshairDist(camera.position, _rayDir, 65);
+          const aimDist = findClosestCrosshairDist(camera.position, _rayDir, w.range);
           const spawnDist = Math.min(0.65, Math.max(0.02, aimDist * 0.25));
           _tmpV2.copy(camera.position).addScaledVector(_rayDir, spawnDist);
           _bulletDir.copy(_rayDir);
@@ -4703,16 +4282,11 @@ export function BlockForceGame({
           fromPlayer: true,
           damage: w.damage,
           hitLeaves: new Set<ArenaCollider>(),
+          origin: _tmpV2.clone(),
+          distTraveled: 0,
+          maxRange: w.range,
+          weaponId: w.id,
         });
-
-        if (mode === 'duel' && duelRoomId) {
-          multiplayerClient.sendDuelShoot(
-            duelRoomId,
-            [_tmpV2.x, _tmpV2.y, _tmpV2.z],
-            [_bulletDir.x, _bulletDir.y, _bulletDir.z],
-            w.id,
-          );
-        }
       }
 
       if (ammo === 0) {
@@ -4753,18 +4327,6 @@ export function BlockForceGame({
             ledMat: vis.ledMat,
             disposeVisual: vis.dispose,
           });
-          if (mode === 'duel' && duelRoomId) {
-            multiplayerClient.sendDuelPlaceBlock(
-              duelRoomId,
-              tacticalKit.id,
-              start.x,
-              start.y,
-              start.z,
-              vel.x,
-              vel.y,
-              vel.z,
-            );
-          }
           soundEngine.playGrenadeThrow();
         } else {
           // Clone shared TNT materials once per primed bomb so fuse blinking doesn't affect others
@@ -4783,18 +4345,6 @@ export function BlockForceGame({
             smokeAccum: 0,
             bounces: 0,
           });
-          if (mode === 'duel' && duelRoomId) {
-            multiplayerClient.sendDuelPlaceBlock(
-              duelRoomId,
-              'tnt_charge',
-              start.x,
-              start.y,
-              start.z,
-              vel.x,
-              vel.y,
-              vel.z,
-            );
-          }
           soundEngine.playBlockDrop(2);
         }
       } else {
@@ -4829,9 +4379,6 @@ export function BlockForceGame({
           surface: placedSurface,
           walkSolid: true,
         });
-        if (mode === 'duel' && duelRoomId) {
-          multiplayerClient.sendDuelPlaceBlock(duelRoomId, tacticalKit.id, bx, placedBaseY + 0.8, bz);
-        }
         soundEngine.playBlockDrop(0);
       }
     };
@@ -4929,9 +4476,31 @@ export function BlockForceGame({
       const moveX = THREE.MathUtils.clamp(e.movementX, -120, 120);
       const moveY = THREE.MathUtils.clamp(e.movementY, -120, 120);
       const sens = 0.0022 * account.settings.sensitivity * (adsBlend > 0.4 ? 0.68 : 1);
-      yaw -= moveX * sens;
+      const dYaw = -moveX * sens;
       const ySign = account.settings.invertY ? 1 : -1;
-      pitch = Math.max(-1.05, Math.min(1.05, pitch + moveY * sens * ySign));
+      const dPitch = moveY * sens * ySign;
+      // Smart FPS recoil compensation: counter-pulling absorbs active recoil instead of snapping view down on release
+      let remPitch = dPitch;
+      if (dPitch < 0 && recoilTargetPitch > 0) {
+        const absorb = Math.min(recoilTargetPitch, -dPitch);
+        recoilTargetPitch -= absorb;
+        recoilCamPitch = Math.max(0, recoilCamPitch - absorb);
+        remPitch += absorb;
+      }
+      let remYaw = dYaw;
+      if (dYaw < 0 && recoilTargetYaw > 0) {
+        const absorb = Math.min(recoilTargetYaw, -dYaw);
+        recoilTargetYaw -= absorb;
+        recoilCamYaw = Math.max(0, recoilCamYaw - absorb);
+        remYaw += absorb;
+      } else if (dYaw > 0 && recoilTargetYaw < 0) {
+        const absorb = Math.min(-recoilTargetYaw, dYaw);
+        recoilTargetYaw += absorb;
+        recoilCamYaw = Math.min(0, recoilCamYaw + absorb);
+        remYaw -= absorb;
+      }
+      yaw += remYaw;
+      pitch = Math.max(-1.05, Math.min(1.05, pitch + remPitch));
       lookInertiaX = THREE.MathUtils.clamp(lookInertiaX - moveX * 0.0006, -0.04, 0.04);
       lookInertiaY = THREE.MathUtils.clamp(lookInertiaY + moveY * 0.0006 * ySign, -0.04, 0.04);
     };
@@ -4971,9 +4540,31 @@ export function BlockForceGame({
       const cdx = THREE.MathUtils.clamp(dx, -90, 90);
       const cdy = THREE.MathUtils.clamp(dy, -90, 90);
       const sens = (pointerType === 'touch' ? 0.0052 : 0.0034) * account.settings.sensitivity;
-      yaw -= cdx * sens;
+      const dYaw = -cdx * sens;
       const ySign = account.settings.invertY ? 1 : -1;
-      pitch = Math.max(-1.05, Math.min(1.05, pitch + cdy * sens * ySign));
+      const dPitch = cdy * sens * ySign;
+      // Smart FPS recoil compensation for touch drag too
+      let remPitch = dPitch;
+      if (dPitch < 0 && recoilTargetPitch > 0) {
+        const absorb = Math.min(recoilTargetPitch, -dPitch);
+        recoilTargetPitch -= absorb;
+        recoilCamPitch = Math.max(0, recoilCamPitch - absorb);
+        remPitch += absorb;
+      }
+      let remYaw = dYaw;
+      if (dYaw < 0 && recoilTargetYaw > 0) {
+        const absorb = Math.min(recoilTargetYaw, -dYaw);
+        recoilTargetYaw -= absorb;
+        recoilCamYaw = Math.max(0, recoilCamYaw - absorb);
+        remYaw += absorb;
+      } else if (dYaw > 0 && recoilTargetYaw < 0) {
+        const absorb = Math.min(-recoilTargetYaw, dYaw);
+        recoilTargetYaw += absorb;
+        recoilCamYaw = Math.min(0, recoilCamYaw + absorb);
+        remYaw -= absorb;
+      }
+      yaw += remYaw;
+      pitch = Math.max(-1.05, Math.min(1.05, pitch + remPitch));
       lookInertiaX = THREE.MathUtils.clamp(lookInertiaX - cdx * 0.0008, -0.04, 0.04);
       lookInertiaY = THREE.MathUtils.clamp(lookInertiaY + cdy * 0.0008 * ySign, -0.04, 0.04);
     };
@@ -5152,9 +4743,8 @@ export function BlockForceGame({
 
       let isAdsReload = false;
       let fpBodyUpdatedThisFrame = false;
-      const duelFrozen = mode === 'duel' && duelPhase !== 'fighting';
-      if ((!pausedRef.current || mode === 'duel') && !gameOver) {
-        const allowCombatInput = !pausedRef.current && !duelFrozen && !playerDying;
+      if (!pausedRef.current && !gameOver) {
+        const allowCombatInput = !pausedRef.current && !playerDying;
         let speedNorm = 0;
         let wantCrouch = false;
         let actualSpeed = 0;
@@ -5306,7 +4896,7 @@ export function BlockForceGame({
           medkitCooldown = Math.max(0, medkitCooldown - dt);
           if (inputRef.current.wantMedkit) {
             inputRef.current.wantMedkit = false;
-            if (allowCombatInput && mode !== 'duel' && medkitCooldown <= 0) {
+            if (allowCombatInput && medkitCooldown <= 0) {
               if (medkits <= 0) {
                 banner = 'No Medkits';
                 bannerTimer = 1.0;
@@ -5376,9 +4966,7 @@ export function BlockForceGame({
           _fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
           _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
           _moveVec.set(0, 0, 0).addScaledVector(_fwd, -mz).addScaledVector(_right, mx);
-          if (duelFrozen) {
-            _moveVec.set(0, 0, 0);
-          } else if (_moveVec.lengthSq() > 1) {
+          if (_moveVec.lengthSq() > 1) {
             _moveVec.normalize();
           }
 
@@ -5417,7 +5005,12 @@ export function BlockForceGame({
         const vestSpec = getArmorVestSpec(account.loadout.armor);
         const helmSpec = getArmorHelmetSpec(account.loadout.helmet);
         const armorMobilityMult = ((vestSpec.stats.mobility ?? 100) * 0.7 + (helmSpec.stats.mobility ?? 100) * 0.3) / 100;
-        const speed = Math.max(1.05, baseSpeed * adsSpeedMult * armorMobilityMult);
+        const recoilSlowNorm = Math.min(
+          1,
+          Math.max(sprayHeat, Math.max(0, shotsInBurst - 1) / Math.max(1, primaryWeapon.magSize - 1)),
+        );
+        const recoilMobilityMult = THREE.MathUtils.lerp(1, 0.56, Math.pow(recoilSlowNorm, 1.15));
+        const speed = Math.max(1.0, baseSpeed * adsSpeedMult * armorMobilityMult * recoilMobilityMult);
         playerPos.x += _moveVec.x * speed * dt;
         playerPos.z += _moveVec.z * speed * dt;
         resolveHorizontal(playerPos, PLAYER_RADIUS, prevFootY, !grounded, curEyeOffset);
@@ -5432,7 +5025,7 @@ export function BlockForceGame({
         );
         targetEyeHeight = postGroundY + curEyeOffset;
 
-        if (!duelFrozen && inputRef.current.wantJump && grounded) {
+        if (inputRef.current.wantJump && grounded) {
           playerVel.y = 8.6;
           grounded = false;
         }
@@ -5561,12 +5154,31 @@ export function BlockForceGame({
           sprayHeat = Math.max(0, sprayHeat - dt * wActive.sprayRecoveryRate);
           if (sprayHeat <= 0.04) shotsInBurst = 0;
         }
-        const recoilRecoverSpeed =
-          (inputRef.current.firing ? wActive.recoilRecoveryRate * 0.42 : wActive.recoilRecoveryRate) *
-          THREE.MathUtils.lerp(1, 1.25, crouchBlend);
-        recoilCamPitch = THREE.MathUtils.damp(recoilCamPitch, 0, recoilRecoverSpeed, dt);
-        recoilCamYaw = THREE.MathUtils.damp(recoilCamYaw, 0, recoilRecoverSpeed, dt);
-        weaponRecoilZ = THREE.MathUtils.damp(weaponRecoilZ, 0, 16, dt);
+        const activeShotNorm = Math.max(0, shotsInBurst - 1) / Math.max(1, wActive.magSize - 1);
+        // Asymmetric FPS punch-and-glide: crisp fast rise to shot apex, brief hold while firing, silky smooth return after release
+        if (recoilRecoverHoldTimer > 0) {
+          recoilRecoverHoldTimer = Math.max(0, recoilRecoverHoldTimer - dt);
+        } else {
+          const recoilRecoverSpeed =
+            (inputRef.current.firing ? wActive.recoilRecoveryRate * 0.35 : wActive.recoilRecoveryRate * 1.15) *
+            THREE.MathUtils.lerp(1, 1.25, crouchBlend);
+          recoilTargetPitch = THREE.MathUtils.damp(recoilTargetPitch, 0, recoilRecoverSpeed, dt);
+          recoilTargetYaw = THREE.MathUtils.damp(recoilTargetYaw, 0, recoilRecoverSpeed, dt);
+        }
+        recoilTargetRoll = THREE.MathUtils.damp(recoilTargetRoll, 0, 10.5, dt);
+
+        const recoilAttackRate = wActive.id === 'awp' ? 24 : wActive.id === 'm870' ? 28 : 34;
+        recoilCamPitch = THREE.MathUtils.damp(recoilCamPitch, recoilTargetPitch, recoilAttackRate, dt);
+        recoilCamYaw = THREE.MathUtils.damp(recoilCamYaw, recoilTargetYaw, recoilAttackRate, dt);
+        recoilCamRoll = THREE.MathUtils.damp(recoilCamRoll, recoilTargetRoll, 26, dt);
+
+        // Independent weapon model spring: crisp snap back & muzzle flip, smooth hydraulic settle
+        recoilTargetZ = THREE.MathUtils.damp(recoilTargetZ, 0, 13.5, dt);
+        weaponRecoilZ = THREE.MathUtils.damp(weaponRecoilZ, recoilTargetZ, 34, dt);
+        recoilVmPitchTarget = THREE.MathUtils.damp(recoilVmPitchTarget, 0, 11.5, dt);
+        recoilVmPitch = THREE.MathUtils.damp(recoilVmPitch, recoilVmPitchTarget, 32, dt);
+        recoilVmRollTarget = THREE.MathUtils.damp(recoilVmRollTarget, 0, 12.0, dt);
+        recoilVmRoll = THREE.MathUtils.damp(recoilVmRoll, recoilVmRollTarget, 28, dt);
 
         if (reloading) {
           reloadTimer -= dt;
@@ -5636,7 +5248,8 @@ export function BlockForceGame({
             : 0;
         tppSmoothStrafeLag = THREE.MathUtils.damp(tppSmoothStrafeLag, targetStrafeLag, 7.2, dt);
 
-        fovPunch = THREE.MathUtils.damp(fovPunch, 0, 8.5, dt);
+        fovPunchTarget = THREE.MathUtils.damp(fovPunchTarget, 0, 7.5, dt);
+        fovPunch = THREE.MathUtils.damp(fovPunch, fovPunchTarget, 18, dt);
         const adsZoomDrop =
           wActive.id === 'awp'
             ? 30
@@ -5722,9 +5335,9 @@ export function BlockForceGame({
           vmBasePos.z + weaponRecoilZ * (1 - adsBlend * 0.35) + vmZShift + idlePosZ + Math.sin(stridePhase * 2) * 0.005 * walkWeight * bobScale,
         );
         vmPivot.rotation.set(
-          -lookInertiaY * 0.38 * vmInertiaScale + reloadCamKickPitch * vmSpringScale + adsSwayPitch * 0.35 + idleRotPitch + vmLagPitch * 0.009 * walkWeight * bobScale + landDip * 0.016,
+          recoilVmPitch - lookInertiaY * 0.38 * vmInertiaScale + reloadCamKickPitch * vmSpringScale + adsSwayPitch * 0.35 + idleRotPitch + vmLagPitch * 0.009 * walkWeight * bobScale + landDip * 0.016,
           lookInertiaX * 0.38 * vmInertiaScale + reloadCamKickYaw * vmSpringScale + adsSwayYaw * 0.35 + idleRotYaw - vmLagX * 0.014 * walkWeight * bobScale,
-          shakeRoll * 0.4 + reloadCamKickRoll * vmSpringScale + adsSwayRoll * 0.35 + idleRotRoll + vmLagX * 0.018 * walkWeight * bobScale + strafeTilt * 0.85,
+          reloadCamKickRoll * vmSpringScale + adsSwayRoll * 0.35 + idleRotRoll + vmLagX * 0.018 * walkWeight * bobScale + strafeTilt * 0.85,
         );
 
         // Anchor FPS eye pose & viewmodel matrix BEFORE updating ak47Rig or shifting camera for TPP/FRONT,
@@ -5842,8 +5455,7 @@ export function BlockForceGame({
             fpsInspectLookRoll * baseCamAnimScale +
             reloadCamKickRoll +
             adsSwayRoll +
-            moveSwayRoll +
-            shakeRoll * 0.4;
+            moveSwayRoll;
 
           // Record exact FPS camera quaternion & aim direction for world-space shell/mag drops
           _camEuler.set(effPitch, effYaw, 0, 'YXZ');
@@ -5867,8 +5479,7 @@ export function BlockForceGame({
           const totalRoll =
             (_camAnimRot.z * baseCamAnimScale + fpsInspectLookRoll * baseCamAnimScale + reloadCamKickRoll) * animWeight +
             adsSwayRoll +
-            moveSwayRoll * THREE.MathUtils.lerp(1, 0.65, tppFactor) +
-            shakeRoll * 0.4;
+            moveSwayRoll * THREE.MathUtils.lerp(1, 0.65, tppFactor);
 
           camera.quaternion.copy(_fpsEyeQuat);
           camera.updateMatrixWorld();
@@ -6097,7 +5708,7 @@ export function BlockForceGame({
           const shakePosAmp = THREE.MathUtils.lerp(0.14, 0.09, tppCamBlend);
           camera.position.x += shakeX * shakePosAmp;
           camera.position.y += shakeY * shakePosAmp;
-          _camAnimEuler.set(shakeY * 0.045, shakeX * 0.035, shakeRoll, 'ZYX');
+          _camAnimEuler.set(shakeY * 0.045, shakeX * 0.035, 0, 'ZYX');
           camera.quaternion.multiply(_projQuat.setFromEuler(_camAnimEuler));
           shakeTrauma = Math.max(0, shakeTrauma - dt * 2.15);
         }
@@ -6174,30 +5785,27 @@ export function BlockForceGame({
           _probeOrigin.copy(camera.position);
         }
 
+        const activeWeaponRange = Math.min(220, wActive.range);
         let shouldAutoFire = false;
-        if (account.settings.autoFire && !reloading && !duelFrozen && !pausedRef.current) {
-          if (mode === 'duel') {
-            if (duelOppAlive) {
-              _tmpV1
-                .set(oppPos.x, oppPos.y + (oppTarget.crouch ? 0.8 : 1.15), oppPos.z)
-                .sub(_probeOrigin)
-                .normalize();
-              if (_tmpV1.dot(_aimDir) > 0.965) {
-                shouldAutoFire = true;
-              }
-            }
-          } else {
-            for (let ei = 0; ei < enemies.length; ei++) {
-              const e = enemies[ei];
-              _tmpV1.set(e.pos.x, e.pos.y + 1.15, e.pos.z).sub(_probeOrigin).normalize();
+        if (account.settings.autoFire && !reloading && !pausedRef.current) {
+          for (let ei = 0; ei < enemies.length; ei++) {
+            const e = enemies[ei];
+            _tmpV1.set(e.pos.x, e.pos.y + 1.15, e.pos.z).sub(_probeOrigin);
+            const eDist = _tmpV1.length();
+            if (eDist <= activeWeaponRange && eDist > 1e-4) {
+              _tmpV1.multiplyScalar(1 / eDist);
               if (_tmpV1.dot(_aimDir) > 0.965) {
                 shouldAutoFire = true;
                 break;
               }
             }
-            if (!shouldAutoFire) {
-              for (let ti = 0; ti < targets.length; ti++) {
-                _tmpV1.copy(targets[ti].mesh.position).sub(_probeOrigin).normalize();
+          }
+          if (!shouldAutoFire) {
+            for (let ti = 0; ti < targets.length; ti++) {
+              _tmpV1.copy(targets[ti].mesh.position).sub(_probeOrigin);
+              const tDist = _tmpV1.length();
+              if (tDist <= activeWeaponRange && tDist > 1e-4) {
+                _tmpV1.multiplyScalar(1 / tDist);
                 if (_tmpV1.dot(_aimDir) > 0.965) {
                   shouldAutoFire = true;
                   break;
@@ -6207,37 +5815,19 @@ export function BlockForceGame({
           }
         }
 
-        if (!duelFrozen && !pausedRef.current && (inputRef.current.firing || shouldAutoFire)) {
+        if (!pausedRef.current && (inputRef.current.firing || shouldAutoFire)) {
           fireWeapon();
         }
 
-        // Crosshair enemy detection (occluded by solid cover and voxel terrain, starting past player plane in TPP)
-        const wallSightHit = raycastColliders(_probeOrigin, _aimDir, 65, false);
-        let maxSightDist = wallSightHit ? wallSightHit.dist : 65;
+        // Crosshair enemy detection (occluded by solid cover and voxel terrain, bounded by weapon range)
+        const wallSightHit = raycastColliders(_probeOrigin, _aimDir, activeWeaponRange, false);
+        let maxSightDist = wallSightHit ? wallSightHit.dist : activeWeaponRange;
         const terrainSightDist = raycastTerrain(_probeOrigin, _aimDir, maxSightDist, _terrainHitPt, _terrainHitNorm);
         if (terrainSightDist >= 0 && terrainSightDist < maxSightDist) {
           maxSightDist = terrainSightDist;
         }
         enemyAimedNow = false;
-        if (mode === 'duel') {
-          if (duelOppAlive) {
-            const ex = oppPos.x - _probeOrigin.x;
-            const ey = oppPos.y + (oppTarget.crouch ? 0.82 : 1.15) - _probeOrigin.y;
-            const ez = oppPos.z - _probeOrigin.z;
-            const along = ex * _aimDir.x + ey * _aimDir.y + ez * _aimDir.z;
-            if (along > sightMinEntityDist && along < maxSightDist) {
-              const px = _probeOrigin.x + _aimDir.x * along;
-              const py = _probeOrigin.y + _aimDir.y * along;
-              const pz = _probeOrigin.z + _aimDir.z * along;
-              const dx = px - oppPos.x;
-              const dz = pz - oppPos.z;
-              const oppTopY = oppTarget.crouch ? 1.48 : 2.22;
-              if (dx * dx + dz * dz <= 0.62 * 0.62 && py >= oppPos.y && py <= oppPos.y + oppTopY) {
-                enemyAimedNow = true;
-              }
-            }
-          }
-        } else if (mode === 'skirmish') {
+        if (mode === 'skirmish') {
           for (let ei = 0; ei < enemies.length; ei++) {
             const e = enemies[ei];
             const ex = e.pos.x - _probeOrigin.x;
@@ -6277,8 +5867,12 @@ export function BlockForceGame({
           }
         }
         const crouchSpreadMult = THREE.MathUtils.lerp(1, 0.68, crouchBlend);
+        const hudSpreadEscalation = 1 + Math.pow(activeShotNorm, 1.15) * wActive.spraySpreadRamp;
         crosshairSpreadNow = Math.round(
-          (1.5 + wActive.spread * 105 + sprayHeat * (3 + wActive.maxSpraySpread * 90) + speedNorm * 2) *
+          (1.5 +
+            (wActive.spread * 105 + sprayHeat * (3 + wActive.maxSpraySpread * 90)) *
+              hudSpreadEscalation +
+            speedNorm * 2) *
             crouchSpreadMult,
         );
 
@@ -6460,14 +6054,6 @@ export function BlockForceGame({
                   );
                 }
               }
-              if (mode === 'duel' && duelOppAlive && duelPhase === 'fighting' && duelRoomId) {
-                const distOpp = oppPos.distanceTo(b.pos);
-                if (distOpp < (isFrag ? 7.2 : 6.4)) {
-                  multiplayerClient.sendDuelHit(duelRoomId, 'awp', true);
-                  hitTimer = 0.2;
-                  soundEngine.playHit(true);
-                }
-              }
               // AoE blast damage & knockback
               for (let eIdx = enemies.length - 1; eIdx >= 0; eIdx--) {
                 const e = enemies[eIdx];
@@ -6512,41 +6098,7 @@ export function BlockForceGame({
         }
 
         // Mode-specific simulation
-        if (mode === 'duel') {
-          oppPos.x = THREE.MathUtils.damp(oppPos.x, oppTarget.x, 18, dt);
-          oppPos.y = THREE.MathUtils.damp(oppPos.y, oppTarget.y, 18, dt);
-          oppPos.z = THREE.MathUtils.damp(oppPos.z, oppTarget.z, 18, dt);
-          if (oppRig) {
-            oppRig.setPose({
-              x: oppPos.x,
-              y: oppPos.y,
-              z: oppPos.z,
-              yaw: oppTarget.yaw,
-              pitch: oppTarget.pitch,
-              crouch: oppTarget.crouch,
-              walkSpeed: oppTarget.walkSpeed,
-              dt,
-              lookTargetWorld: playerPos,
-              aiming: oppTarget.aiming,
-            });
-          }
-          duelMoveSyncTimer += dt;
-          if (duelRoomId && !playerDying && duelMoveSyncTimer >= 0.04) {
-            duelMoveSyncTimer = 0;
-            multiplayerClient.sendDuelMove({
-              roomId: duelRoomId,
-              x: playerPos.x,
-              y: playerPos.y - THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend),
-              z: playerPos.z,
-              yaw,
-              pitch,
-              crouch: wantCrouch,
-              aiming: adsBlend > 0.35,
-              walkSpeed: actualSpeed,
-              weaponId: primaryWeapon.id,
-            });
-          }
-        } else if (mode === 'skirmish') {
+        if (mode === 'skirmish') {
           const startBotReload = (bot: EnemyEntity) => {
             if (bot.reloadTimer > 0) return;
             const isEmpty = bot.ammo <= 0;
@@ -7108,7 +6660,8 @@ export function BlockForceGame({
             // Bots fire predictive lead-aimed bursts during engage OR while peeking out from cover!
             e.fireTimer -= dt;
             const aimedAtPlayer = Math.abs(wrapBotAngle(yawToPlayer - e.yaw)) < 0.42;
-            const maxEngageRange = e.weaponId === 'm870' ? 25 : 38;
+            const botWeaponSpec = getWeaponSpec(e.weaponId);
+            const maxEngageRange = e.weaponId === 'm870' ? Math.min(25, botWeaponSpec.range) : Math.min(38, botWeaponSpec.range);
             const canFireState = e.aiState === 'engage' || e.aiState === 'cover_peek';
             if (
               e.blindTimer <= 0 &&
@@ -7267,6 +6820,12 @@ export function BlockForceGame({
 
           _tmpV1.copy(p.pos).sub(_tmpPrevPos);
           const segLen = _tmpV1.length();
+          if (p.maxRange !== undefined) {
+            p.distTraveled = (p.distTraveled ?? 0) + segLen;
+            if (p.distTraveled >= p.maxRange) {
+              remove = true;
+            }
+          }
           let solidDist = segLen;
           let solidHit: ReturnType<typeof raycastColliders> = null;
           let terrainHitDist = -1;
@@ -7349,60 +6908,9 @@ export function BlockForceGame({
             }
           }
 
-          // Check player projectile against enemies / targets / duel opponent BEFORE solid cover behind them
+          // Check player projectile against enemies / targets BEFORE solid cover behind them
           if (p.fromPlayer && segLen > 1e-4) {
-            if (mode === 'duel') {
-              if (duelOppAlive && duelPhase === 'fighting') {
-                const segXZx = p.pos.x - _tmpPrevPos.x;
-                const segXZz = p.pos.z - _tmpPrevPos.z;
-                const segXZLenSq = segXZx * segXZx + segXZz * segXZz;
-                const oppTopY = oppTarget.crouch ? 1.45 : 2.25;
-                let hitU = -1;
-                let cy = _tmpPrevPos.y;
-                if (segXZLenSq <= 1e-6) {
-                  const dx = _tmpPrevPos.x - oppPos.x;
-                  const dz = _tmpPrevPos.z - oppPos.z;
-                  if (dx * dx + dz * dz <= 0.68 * 0.68) {
-                    hitU = 0;
-                  }
-                } else {
-                  const u = THREE.MathUtils.clamp(
-                    ((oppPos.x - _tmpPrevPos.x) * segXZx + (oppPos.z - _tmpPrevPos.z) * segXZz) / segXZLenSq,
-                    0,
-                    1,
-                  );
-                  if (u * segLen <= solidDist) {
-                    const cx = _tmpPrevPos.x + segXZx * u;
-                    const cz = _tmpPrevPos.z + segXZz * u;
-                    cy = _tmpPrevPos.y + (p.pos.y - _tmpPrevPos.y) * u;
-                    const dx = cx - oppPos.x;
-                    const dz = cz - oppPos.z;
-                    if (
-                      dx * dx + dz * dz <= 0.68 * 0.68 &&
-                      cy >= oppPos.y - 0.05 &&
-                      cy <= oppPos.y + oppTopY
-                    ) {
-                      hitU = u;
-                    }
-                  }
-                }
-                if (hitU >= 0) {
-                  const hitDist = hitU * segLen;
-                  _tmpV2.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, hitDist);
-                  const headshot = cy - oppPos.y >= (oppTarget.crouch ? 0.96 : 1.42);
-                  shotsHit += 1;
-                  hitTimer = 0.16;
-                  if (headshot) hitHeadshotTimer = 0.22;
-                  remove = true;
-                  solidHit = null;
-                  soundEngine.playHit(headshot);
-                  spawnParticles(_tmpV2, headshot ? '#ff3b30' : '#ffd24d', headshot ? 9 : 4, 4.2);
-                  if (duelRoomId) {
-                    multiplayerClient.sendDuelHit(duelRoomId, primaryWeapon.id, headshot);
-                  }
-                }
-              }
-            } else if (mode === 'skirmish') {
+            if (mode === 'skirmish') {
               let bestEnemyIdx = -1;
               let bestT = solidDist;
               let bestHitY = _tmpPrevPos.y;
@@ -7450,14 +6958,19 @@ export function BlockForceGame({
               if (bestEnemyIdx !== -1) {
                 const e = enemies[bestEnemyIdx];
                 _tmpV2.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, bestT);
-                const headshot = bestHitY - e.pos.y >= (e.crouching ? 1.02 : 1.44);
-                const finalDmg = headshot ? Math.round(p.damage * 1.65) : p.damage;
-                e.hp -= finalDmg;
-                shotsHit += 1;
-                hitTimer = 0.16;
-                if (headshot) hitHeadshotTimer = 0.22;
-                remove = true;
-                solidHit = null;
+                const totalHitDist = p.origin ? p.origin.distanceTo(_tmpV2) : (p.distTraveled ?? bestT);
+                if (totalHitDist <= (p.maxRange ?? Infinity)) {
+                  const weaponForFalloff = getWeaponSpec(p.weaponId ?? primaryWeapon.id);
+                  const rangeFalloff = computeWeaponRangeFalloff(weaponForFalloff, totalHitDist);
+                  const headshot = bestHitY - e.pos.y >= (e.crouching ? 1.02 : 1.44);
+                  const rawDmg = headshot ? p.damage * 1.65 : p.damage;
+                  const finalDmg = Math.max(1, Math.round(rawDmg * rangeFalloff));
+                  e.hp -= finalDmg;
+                  shotsHit += 1;
+                  hitTimer = 0.16;
+                  if (headshot) hitHeadshotTimer = 0.22;
+                  remove = true;
+                  solidHit = null;
                 if (e.hp <= 0) {
                   kills += 1;
                   score += (e.variant === 'heavy' ? 180 : 120) + (headshot ? 30 : 0);
@@ -7486,9 +6999,10 @@ export function BlockForceGame({
                       e.aiState = 'alert_turn';
                       e.aiTimer = 0.6;
                     }
-                  } else if (e.aiState === 'patrol' || e.aiState === 'flank' || e.aiState === 'cover_hide') {
-                    e.aiState = 'alert_turn';
-                    e.aiTimer = 0.75;
+                    } else if (e.aiState === 'patrol' || e.aiState === 'flank' || e.aiState === 'cover_hide') {
+                      e.aiState = 'alert_turn';
+                      e.aiTimer = 0.75;
+                    }
                   }
                 }
               }
@@ -7507,16 +7021,19 @@ export function BlockForceGame({
                 }
               }
               if (hitTarget) {
-                shotsHit += 1;
-                kills += 1;
-                hitTimer = 0.14;
-                killTimer = 0.2;
-                soundEngine.playHit(true);
-                spawnParticles(hitTarget.mesh.position, '#ff594d', 8, 5);
-                hitTarget.basePos.x = (Math.random() - 0.5) * 20;
-                hitTarget.basePos.y = 2.0 + Math.random() * 2.2;
-                remove = true;
-                solidHit = null;
+                const totalHitDist = p.origin ? p.origin.distanceTo(hitTarget.mesh.position) : (p.distTraveled ?? bestT);
+                if (totalHitDist <= (p.maxRange ?? Infinity)) {
+                  shotsHit += 1;
+                  kills += 1;
+                  hitTimer = 0.14;
+                  killTimer = 0.2;
+                  soundEngine.playHit(true);
+                  spawnParticles(hitTarget.mesh.position, '#ff594d', 8, 5);
+                  hitTarget.basePos.x = (Math.random() - 0.5) * 20;
+                  hitTarget.basePos.y = 2.0 + Math.random() * 2.2;
+                  remove = true;
+                  solidHit = null;
+                }
               }
             }
           } else if (!p.fromPlayer && p.damage > 0 && segLen > 1e-4 && !playerDying) {
@@ -9117,7 +8634,7 @@ export function BlockForceGame({
         const w = getCurrentWeapon();
         const activeBanner = bannerTimer > 0 ? banner : '';
         const tLeft = Math.ceil(timeLeft);
-        const key = `${hp}|${ammo}|${reloading}|${kitCharges}|${medkits}|${score}|${kills}|${wave}|${enemies.length}|${tLeft}|${fpsDisplay}|${pausedRef.current}|${activeBanner}|${duelRound}|${duelMyWins}|${duelOppWins}|${duelOppHp}|${duelPhase}|${duelCountdown}`;
+        const key = `${hp}|${ammo}|${reloading}|${kitCharges}|${medkits}|${score}|${kills}|${wave}|${enemies.length}|${tLeft}|${fpsDisplay}|${pausedRef.current}|${activeBanner}`;
         if (key !== lastHudKey) {
           lastHudKey = key;
           setHud({
@@ -9146,14 +8663,6 @@ export function BlockForceGame({
             aiming: isAimingNow,
             enemyAimed: enemyAimedNow,
             crosshairSpread: crosshairSpreadNow,
-            duelRound,
-            duelMaxRounds,
-            duelMyWins,
-            duelOppWins,
-            duelOppHp,
-            duelOppName,
-            duelPhase,
-            duelCountdown,
           });
         }
       }
@@ -9174,12 +8683,6 @@ export function BlockForceGame({
 
     return () => {
       disposed = true;
-      unsubscribeDuel?.();
-      if (oppRig) {
-        dynamicGroup.remove(oppRig.group);
-        oppRig.dispose();
-        oppRig = null;
-      }
       if (isTimeout) clearTimeout(timerId);
       else cancelAnimationFrame(timerId);
       window.removeEventListener('keydown', onKeyDown);
@@ -9737,19 +9240,7 @@ export function BlockForceGame({
         {(mode !== 'target_range' || account.settings.showFps) && (
           <div className="ore-dock-panel ore-skew-left -ml-[3px] flex min-h-[44px] items-center border-t-0 px-4 sm:min-h-[48px] sm:px-5">
             <div className="ore-unskew-left flex items-center gap-3 text-xs sm:text-sm">
-              {mode === 'duel' ? (
-                <>
-                  <span className="font-mc-ten text-[#ffd24d] uppercase">
-                    Duel R{hud.duelRound}/{hud.duelMaxRounds}
-                  </span>
-                  <span className="font-mc-ten text-[#8fe06a] tabular-nums">
-                    {hud.duelMyWins} - {hud.duelOppWins}
-                  </span>
-                  <span className="font-mc-ten hidden text-[#cfd4dc] sm:inline">
-                    vs {hud.duelOppName}
-                  </span>
-                </>
-              ) : mode === 'skirmish' ? (
+              {mode === 'skirmish' ? (
                 <>
                   <span className="font-mc-ten text-[#ffd24d]">W{hud.wave}/{MAX_WAVES}</span>
                   <span className="font-mc-ten text-white tabular-nums">LEFT: {hud.enemiesLeft}</span>
@@ -9780,45 +9271,6 @@ export function BlockForceGame({
             <span className="font-mc-ten leading-none text-[#8fe06a] tabular-nums">
               {hud.kills}
             </span>
-          </div>
-        </div>
-      )}
-
-      {/* Duel 1v1 Live Round Scoreboard (top-center) */}
-      {mode === 'duel' && !result && (
-        <div className="pointer-events-none fixed inset-x-0 top-1.5 z-20 flex justify-center px-4">
-          <div className="ore-panel flex items-center gap-3 px-3.5 py-1.5 shadow-[0_4px_0_rgba(0,0,0,0.45)] sm:px-5">
-            <div className="text-right">
-              <div className="font-mc-ten text-[9px] text-[#8fe06a] uppercase">You</div>
-              <div className="font-mc-ten text-base leading-none text-white tabular-nums sm:text-lg">
-                {hud.duelMyWins}
-              </div>
-            </div>
-            <div className="font-mc-ten border-x border-white/15 px-2.5 text-center text-[10px] text-[#ffd24d] uppercase">
-              BO{hud.duelMaxRounds}
-            </div>
-            <div className="text-left">
-              <div className="font-mc-ten max-w-[96px] truncate text-[9px] text-[#ff8a80] uppercase">
-                {hud.duelOppName} ({hud.duelOppHp}HP)
-              </div>
-              <div className="font-mc-ten text-base leading-none text-white tabular-nums sm:text-lg">
-                {hud.duelOppWins}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Duel Pre-Round 3-2-1 Countdown Overlay */}
-      {mode === 'duel' && hud.duelPhase === 'countdown' && hud.duelCountdown > 0 && !result && (
-        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
-          <div className="text-center">
-            <div className="font-mc-ten text-sm tracking-widest text-[#ffd24d] uppercase [text-shadow:0_2px_0_#141516]">
-              Round {hud.duelRound} Ready
-            </div>
-            <div className="font-mc-ten mt-1.5 text-6xl text-white tabular-nums [text-shadow:0_4px_0_#141516] sm:text-7xl">
-              {hud.duelCountdown}
-            </div>
           </div>
         </div>
       )}
@@ -10400,31 +9852,26 @@ export function BlockForceGame({
                 <Eye className="h-4 w-4" />
                 Camera: {cameraModeUi === 'tpp' ? 'TPP' : cameraModeUi === 'front' ? 'FRONT' : 'FPS'}
               </button>
-              {mode !== 'duel' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    restartSignalRef.current?.();
-                  }}
-                  className="ore-btn-stone font-mc-ten flex min-h-[44px] cursor-pointer items-center justify-center gap-2 text-sm uppercase"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  Restart
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.playClick();
-                  if (mode === 'duel') {
-                    multiplayerClient.leaveDuel();
-                  }
+                  restartSignalRef.current?.();
+                }}
+                className="ore-btn-stone font-mc-ten flex min-h-[44px] cursor-pointer items-center justify-center gap-2 text-sm uppercase"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Restart
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
                   onExitMenu();
                 }}
                 className="ore-btn-stone font-mc-ten min-h-[44px] cursor-pointer text-sm uppercase"
               >
-                {mode === 'duel' ? 'Leave Duel' : 'Main Menu'}
+                Main Menu
               </button>
             </div>
           </div>
@@ -10450,12 +9897,8 @@ export function BlockForceGame({
 
             <div className="mt-4 grid grid-cols-2 gap-2.5">
               <div className="ore-inset p-2.5">
-                <div className="font-mc-ten text-[10px] text-[#9ea4ab]">
-                  {mode === 'duel' ? 'Skor Duel' : 'Score'}
-                </div>
-                <div className="font-mc-ten text-lg text-white tabular-nums">
-                  {mode === 'duel' ? `${hud.duelMyWins} - ${hud.duelOppWins}` : result.score}
-                </div>
+                <div className="font-mc-ten text-[10px] text-[#9ea4ab]">Score</div>
+                <div className="font-mc-ten text-lg text-white tabular-nums">{result.score}</div>
               </div>
               <div className="ore-inset p-2.5">
                 <div className="font-mc-ten text-[10px] text-[#9ea4ab]">
@@ -10488,18 +9931,16 @@ export function BlockForceGame({
               >
                 Menu
               </button>
-              {mode !== 'duel' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    restartSignalRef.current?.();
-                  }}
-                  className="ore-btn-green font-mc-ten min-h-[46px] flex-1 cursor-pointer text-sm uppercase"
-                >
-                  Play Again
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  restartSignalRef.current?.();
+                }}
+                className="ore-btn-green font-mc-ten min-h-[46px] flex-1 cursor-pointer text-sm uppercase"
+              >
+                Play Again
+              </button>
             </div>
           </div>
         </div>

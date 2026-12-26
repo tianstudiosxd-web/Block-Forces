@@ -11,7 +11,6 @@ import {
   RotateCcw,
   Shield,
   SlidersHorizontal,
-  Swords,
   Trash2,
   Volume2,
   VolumeX,
@@ -57,16 +56,22 @@ function OreModalShell({
   title,
   onClose,
   maxWidth = 'max-w-[780px]',
+  bodyScrollable = true,
+  compact = false,
   children,
 }: {
   title: string;
   onClose: () => void;
   maxWidth?: string;
+  bodyScrollable?: boolean;
+  compact?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-2.5 sm:p-5 select-none"
+      className={`fixed inset-0 z-40 flex items-center justify-center bg-black/72 select-none ${
+        compact ? 'p-1.5 sm:p-3' : 'p-2.5 sm:p-5'
+      }`}
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
@@ -77,10 +82,18 @@ function OreModalShell({
       }}
     >
       <div
-        className={`ore-panel flex max-h-[92dvh] w-full ${maxWidth} flex-col overflow-hidden text-white`}
+        className={`ore-panel flex ${compact ? 'max-h-[90dvh]' : 'max-h-[92dvh]'} w-full ${maxWidth} flex-col overflow-hidden text-white`}
       >
-        <div className="ore-header flex shrink-0 items-center justify-between gap-3 px-3.5 py-2.5 sm:px-5 sm:py-3">
-          <h2 className="font-mc-ten truncate text-lg tracking-wider text-white [text-shadow:0_2px_0_#1e1e1f] sm:text-2xl">
+        <div
+          className={`ore-header flex shrink-0 items-center justify-between gap-2 ${
+            compact ? 'px-2.5 py-1.5' : 'px-3.5 py-2.5 sm:px-5 sm:py-3'
+          }`}
+        >
+          <h2
+            className={`font-mc-ten truncate tracking-wider text-white [text-shadow:0_2px_0_#1e1e1f] ${
+              compact ? 'text-sm sm:text-base' : 'text-lg sm:text-2xl'
+            }`}
+          >
             {title}
           </h2>
           <button
@@ -90,12 +103,20 @@ function OreModalShell({
               soundEngine.playClick();
               onClose();
             }}
-            className="ore-btn-stone flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center"
+            className={`ore-btn-stone flex shrink-0 cursor-pointer items-center justify-center ${
+              compact ? 'h-7 w-7' : 'h-9 w-9'
+            }`}
           >
-            <X className="h-4 w-4" />
+            <X className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
           </button>
         </div>
-        <div className="ore-scroll min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-5">
+        <div
+          className={
+            bodyScrollable
+              ? `ore-scroll min-h-0 flex-1 overflow-y-auto ${compact ? 'p-2' : 'p-3.5 sm:p-5'}`
+              : `flex min-h-0 flex-1 flex-col overflow-hidden ${compact ? 'p-2' : 'p-3.5 sm:p-5'}`
+          }
+        >
           {children}
         </div>
       </div>
@@ -110,16 +131,13 @@ export function ModeSelectModal({
   selectedMap = 'emerald_island',
   onSelectMap,
   onClose,
-  teammateCount = 0,
 }: {
   selectedMode: GameModeId | null;
   onSelectMode: (mode: GameModeId | null) => void;
   selectedMap?: ArenaMapId;
   onSelectMap?: (mapId: ArenaMapId) => void;
   onClose: () => void;
-  teammateCount?: number;
 }) {
-  const duelTooManyPlayers = teammateCount > 1;
   const modes: Array<{
     id: GameModeId;
     title: string;
@@ -128,45 +146,22 @@ export function ModeSelectModal({
     color: string;
     icon: React.ReactNode;
     primary?: boolean;
-    disabled?: boolean;
     cta?: string;
   }> = [
     {
-      id: 'duel',
-      title: 'Duel 1v1',
-      subtitle: duelTooManyPlayers
-        ? '2 Players Max'
-        : teammateCount === 1
-          ? '1v1 Friend Duel Ready'
-          : 'Live 1v1 PvP Arena',
-      detail: duelTooManyPlayers
-        ? `Your lobby currently has ${teammateCount + 1} players. 1v1 Duel can only start with at most 2 players in the lobby.`
-        : teammateCount === 1
-          ? 'Challenge your lobby friend in a real-time 1v1 Best-of-5 gunfight inside the arena.'
-          : 'Enter live 1v1 matchmaking or invite 1 friend via Team Code to duel head-to-head.',
-      color: duelTooManyPlayers ? 'bg-[#5a5c60]' : 'bg-[#b33827]',
-      icon: <Swords className="h-6 w-6" />,
-      primary: !duelTooManyPlayers,
-      disabled: duelTooManyPlayers,
-      cta: duelTooManyPlayers
-        ? 'Max 2 Players'
-        : selectedMode === 'duel'
-          ? 'Cancel Selection'
-          : 'Select',
-    },
-    {
       id: 'skirmish',
       title: 'Skirmish Arena',
-      subtitle: '3D Wave Combat',
-      detail: 'Battle waves of voxel raiders inside the arena with your equipped weapons and tactical kit.',
+      subtitle: 'Bot Combat',
+      detail: 'Battle waves of voxel raider bots inside the arena with your equipped weapons and tactical kit.',
       color: 'bg-[#3c8527]',
       icon: <Shield className="h-6 w-6" />,
+      primary: true,
       cta: selectedMode === 'skirmish' ? 'Cancel Selection' : 'Select',
     },
     {
       id: 'target_range',
       title: 'Target Range',
-      subtitle: 'Free Aim Practice',
+      subtitle: 'Training',
       detail: 'Practice shooting against moving redstone targets with no timer and no points earned.',
       color: 'bg-[#2d5d9f]',
       icon: <Crosshair className="h-6 w-6" />,
@@ -237,16 +232,14 @@ export function ModeSelectModal({
       <div className="mb-2 text-xs tracking-wider text-[#cfd4dc] uppercase">
         <span className="font-mc-ten">Game Mode</span>
       </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {modes.map((m) => {
           const isSelected = selectedMode === m.id;
           return (
             <button
               key={m.id}
               type="button"
-              disabled={m.disabled}
               onClick={() => {
-                if (m.disabled) return;
                 soundEngine.playClick();
                 if (isSelected) {
                   onSelectMode(null);
@@ -255,12 +248,8 @@ export function ModeSelectModal({
                   onClose();
                 }
               }}
-              className={`ore-inset group flex flex-col justify-between p-3.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] ${
-                isSelected
-                  ? 'border-[#ffd24d] bg-[#2c281e]'
-                  : m.disabled
-                    ? 'cursor-not-allowed opacity-75'
-                    : 'cursor-pointer hover:bg-[#323438]'
+              className={`ore-inset group flex cursor-pointer flex-col justify-between p-3.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] ${
+                isSelected ? 'border-[#ffd24d] bg-[#2c281e]' : 'hover:bg-[#323438]'
               }`}
             >
               <div>
@@ -272,11 +261,7 @@ export function ModeSelectModal({
                 <h3 className="font-mc-ten text-lg leading-tight tracking-wide text-white [text-shadow:0_2px_0_#141516] sm:text-xl">
                   {m.title}
                 </h3>
-                <p
-                  className={`font-mc-ten mt-1 text-xs tracking-wide ${
-                    m.disabled ? 'text-[#ffd24d]' : 'text-[#8fe06a]'
-                  }`}
-                >
+                <p className="font-mc-ten mt-1 text-xs tracking-wide text-[#8fe06a]">
                   {m.subtitle}
                 </p>
                 <p className="font-mc-ten mt-2.5 text-[11px] leading-relaxed text-[#cfd4dc]">
@@ -285,13 +270,11 @@ export function ModeSelectModal({
               </div>
               <div
                 className={`mt-4 flex min-h-[40px] w-full items-center justify-center px-3 py-1.5 font-mc-ten text-sm tracking-wider uppercase ${
-                  m.disabled
-                    ? 'ore-btn-locked'
-                    : isSelected
-                      ? 'ore-btn-amber'
-                      : m.primary
-                        ? 'ore-btn-green'
-                        : 'ore-btn-stone'
+                  isSelected
+                    ? 'ore-btn-amber'
+                    : m.primary
+                      ? 'ore-btn-green'
+                      : 'ore-btn-stone'
                 }`}
               >
                 {m.cta ?? (isSelected ? 'Cancel Selection' : 'Select')}
@@ -314,6 +297,7 @@ export function LoadoutModal({
   onChange: (next: LoadoutConfig) => void;
   onClose: () => void;
 }) {
+  const isTouch = useIsTouchHudDevice();
   const [tab, setTab] = useState<'primary' | 'armor' | 'helmet' | 'tactical'>('primary');
   const activePrimary = PRIMARY_WEAPONS.find((w) => w.id === loadout.primary) || PRIMARY_WEAPONS[0];
   const activeTactical = TACTICAL_KITS.find((t) => t.id === loadout.tactical) || TACTICAL_KITS[0];
@@ -329,15 +313,17 @@ export function LoadoutModal({
   ) => {
     const pct = Math.max(8, Math.min(100, Math.round((val / max) * 100)));
     return (
-      <div className="flex items-center gap-2.5">
+      <div className={`flex items-center ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
         <span
-          className={`w-[62px] shrink-0 font-sans text-[11px] font-medium leading-none ${
-            equipped ? 'text-[#e5f5e0]' : 'text-[#c5cbd4]'
-          }`}
+          className={`shrink-0 font-sans font-medium leading-none ${
+            isTouch ? 'w-[46px] text-[9px]' : 'w-[62px] text-[11px]'
+          } ${equipped ? 'text-[#e5f5e0]' : 'text-[#c5cbd4]'}`}
         >
           {label}
         </span>
-        <div className="h-1.5 min-w-0 flex-1 overflow-hidden border border-[#141516] bg-[#17181a]">
+        <div
+          className={`${isTouch ? 'h-1' : 'h-1.5'} min-w-0 flex-1 overflow-hidden border border-[#141516] bg-[#17181a]`}
+        >
           <div
             className={`h-full transition-[width] duration-200 ${
               equipped ? 'bg-[#d1d5db]' : 'bg-[#9ca3af]'
@@ -345,7 +331,11 @@ export function LoadoutModal({
             style={{ width: `${pct}%` }}
           />
         </div>
-        <span className="w-[40px] shrink-0 text-right font-mono text-[11px] font-semibold leading-none text-white tabular-nums">
+        <span
+          className={`shrink-0 text-right font-mono font-semibold leading-none text-white tabular-nums ${
+            isTouch ? 'w-[30px] text-[9px]' : 'w-[40px] text-[11px]'
+          }`}
+        >
           {displayValue}
         </span>
       </div>
@@ -353,9 +343,15 @@ export function LoadoutModal({
   };
 
   return (
-    <OreModalShell title="Loadout" onClose={onClose} maxWidth="max-w-[820px]">
-      {/* Slot tabs */}
-      <div className="mb-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <OreModalShell
+      title="Loadout"
+      onClose={onClose}
+      maxWidth={isTouch ? 'max-w-[600px]' : 'max-w-[960px]'}
+      bodyScrollable={false}
+      compact={isTouch}
+    >
+      {/* Slot tabs (same 4-column layout on Windows, Android phone & tablet) */}
+      <div className={`grid shrink-0 grid-cols-4 ${isTouch ? 'mb-1.5 gap-1.5' : 'mb-2.5 gap-2'}`}>
         {(
           [
             { id: 'primary', label: 'Primary' },
@@ -371,19 +367,23 @@ export function LoadoutModal({
               soundEngine.playClick();
               setTab(t.id);
             }}
-            className={`font-mc-ten min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap px-2.5 py-1.5 text-xs tracking-wider uppercase sm:text-sm ${
-              tab === t.id ? 'ore-btn-green' : 'ore-btn-stone'
-            }`}
+            className={`font-mc-ten shrink-0 cursor-pointer whitespace-nowrap tracking-wider uppercase ${
+              isTouch ? 'min-h-[26px] px-1.5 py-0.5 text-[9.5px]' : 'min-h-[38px] px-2.5 py-1.5 text-sm'
+            } ${tab === t.id ? 'ore-btn-green' : 'ore-btn-stone'}`}
           >
             {t.label}
           </button>
         ))}
       </div>
 
-      {/* Currently equipped summary bar */}
-      <div className="ore-inset mb-3 grid grid-cols-2 items-center gap-2 px-3 py-1.5 sm:grid-cols-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-8 w-12 shrink-0 items-center justify-center">
+      {/* Currently equipped summary bar (same 4-column layout on Windows, Android phone & tablet) */}
+      <div
+        className={`ore-inset grid shrink-0 grid-cols-4 items-center ${
+          isTouch ? 'mb-1.5 gap-1 px-2 py-1' : 'mb-3 gap-2 px-3 py-1.5'
+        }`}
+      >
+        <div className={`flex min-w-0 items-center ${isTouch ? 'gap-1' : 'gap-2'}`}>
+          <div className={`flex shrink-0 items-center justify-center ${isTouch ? 'h-5 w-7' : 'h-8 w-12'}`}>
             <WeaponIcon3D
               weaponId={activePrimary.id}
               alt={activePrimary.name}
@@ -391,16 +391,16 @@ export function LoadoutModal({
             />
           </div>
           <div className="min-w-0">
-            <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
+            <div className={`font-sans font-medium leading-tight text-[#9ea4ab] ${isTouch ? 'text-[7.5px]' : 'text-[10px]'}`}>
               Primary
             </div>
-            <div className="font-mc-ten truncate text-xs leading-tight text-white">
+            <div className={`font-mc-ten truncate leading-tight text-white ${isTouch ? 'text-[9px]' : 'text-xs'}`}>
               {activePrimary.name}
             </div>
           </div>
         </div>
-        <div className="flex min-w-0 items-center gap-2 border-l-2 border-[#1e1e1f] pl-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+        <div className={`flex min-w-0 items-center border-l-2 border-[#1e1e1f] ${isTouch ? 'gap-1 pl-1.5' : 'gap-2 pl-2.5'}`}>
+          <div className={`flex shrink-0 items-center justify-center ${isTouch ? 'h-5 w-5' : 'h-8 w-8'}`}>
             <ArmorIcon3D
               slot="armor"
               itemId={activeArmor.id}
@@ -409,16 +409,16 @@ export function LoadoutModal({
             />
           </div>
           <div className="min-w-0">
-            <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
-              Armor · {activeArmor.stats.defense > 0 ? `${activeArmor.stats.defense} DEF` : 'None'}
+            <div className={`truncate font-sans font-medium leading-tight text-[#9ea4ab] ${isTouch ? 'text-[7.5px]' : 'text-[10px]'}`}>
+              {isTouch ? 'Armor' : `Armor · ${activeArmor.stats.defense > 0 ? `${activeArmor.stats.defense} DEF` : 'None'}`}
             </div>
-            <div className="font-mc-ten truncate text-xs leading-tight text-white">
+            <div className={`font-mc-ten truncate leading-tight text-white ${isTouch ? 'text-[9px]' : 'text-xs'}`}>
               {activeArmor.name}
             </div>
           </div>
         </div>
-        <div className="flex min-w-0 items-center gap-2 sm:border-l-2 sm:border-[#1e1e1f] sm:pl-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+        <div className={`flex min-w-0 items-center border-l-2 border-[#1e1e1f] ${isTouch ? 'gap-1 pl-1.5' : 'gap-2 pl-2.5'}`}>
+          <div className={`flex shrink-0 items-center justify-center ${isTouch ? 'h-5 w-5' : 'h-8 w-8'}`}>
             <ArmorIcon3D
               slot="helmet"
               itemId={activeHelmet.id}
@@ -427,16 +427,16 @@ export function LoadoutModal({
             />
           </div>
           <div className="min-w-0">
-            <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
-              Helmet · {activeHelmet.stats.headProtection > 0 ? `${activeHelmet.stats.headProtection} HEAD` : 'None'}
+            <div className={`truncate font-sans font-medium leading-tight text-[#9ea4ab] ${isTouch ? 'text-[7.5px]' : 'text-[10px]'}`}>
+              {isTouch ? 'Helmet' : `Helmet · ${activeHelmet.stats.headProtection > 0 ? `${activeHelmet.stats.headProtection} HEAD` : 'None'}`}
             </div>
-            <div className="font-mc-ten truncate text-xs leading-tight text-white">
+            <div className={`font-mc-ten truncate leading-tight text-white ${isTouch ? 'text-[9px]' : 'text-xs'}`}>
               {activeHelmet.name}
             </div>
           </div>
         </div>
-        <div className="flex min-w-0 items-center gap-2 border-l-2 border-[#1e1e1f] pl-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+        <div className={`flex min-w-0 items-center border-l-2 border-[#1e1e1f] ${isTouch ? 'gap-1 pl-1.5' : 'gap-2 pl-2.5'}`}>
+          <div className={`flex shrink-0 items-center justify-center ${isTouch ? 'h-5 w-5' : 'h-8 w-8'}`}>
             <BlockKitIcon3D
               kitId={activeTactical.id}
               alt={activeTactical.name}
@@ -444,260 +444,405 @@ export function LoadoutModal({
             />
           </div>
           <div className="min-w-0">
-            <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
+            <div className={`font-sans font-medium leading-tight text-[#9ea4ab] ${isTouch ? 'text-[7.5px]' : 'text-[10px]'}`}>
               Kit
             </div>
-            <div className="font-mc-ten truncate text-xs leading-tight text-white">
+            <div className={`font-mc-ten truncate leading-tight text-white ${isTouch ? 'text-[9px]' : 'text-xs'}`}>
               {activeTactical.name}
             </div>
           </div>
         </div>
       </div>
 
-      {tab === 'primary' && (
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {PRIMARY_WEAPONS.map((w) => {
-            const equipped = loadout.primary === w.id;
-            const recoilScore = Math.min(
-              100,
-              Math.round(
-                w.recoilVertical * 2400 +
-                  w.recoilHorizontal * 1800 +
-                  w.recoilMaxClimb * 60,
-              ),
-            );
-            const spreadScore = Math.min(
-              100,
-              Math.round(w.spread * 1600 + w.maxSpraySpread * 420),
-            );
-            return (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onChange({ ...loadout, primary: w.id as LoadoutConfig['primary'] });
-                }}
-                className={`flex cursor-pointer flex-col gap-2 p-2.5 text-left sm:p-3 ${
-                  equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="font-mc-ten truncate text-base leading-tight text-white sm:text-lg">
-                      {w.name}
-                    </h3>
-                    <p
-                      className={`mt-0.5 truncate font-sans text-[11px] font-medium leading-tight ${
-                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
-                      }`}
+      {tab === 'primary' && (() => {
+        const recoilScore = Math.min(
+          100,
+          Math.round(
+            activePrimary.recoilVertical * 1120 +
+              activePrimary.recoilHorizontal * 1000 +
+              activePrimary.recoilMaxClimb * 34 +
+              activePrimary.sprayRecoilRamp * 12,
+          ),
+        );
+        const spreadScore = Math.min(
+          100,
+          Math.round(
+            activePrimary.spread * 520 +
+              activePrimary.maxSpraySpread * 180 +
+              activePrimary.spraySpreadRamp * 12,
+          ),
+        );
+        return (
+          <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
+            {/* Independently scrollable 4-column landscape weapon grid (identical on Windows & Android/tablet) */}
+            <div className="ore-scroll min-h-0 flex-1 overflow-y-auto pr-1 pb-0.5">
+              <div className={`grid grid-cols-4 ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
+                {PRIMARY_WEAPONS.map((w) => {
+                  const equipped = loadout.primary === w.id;
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onChange({ ...loadout, primary: w.id as LoadoutConfig['primary'] });
+                      }}
+                      className={`group flex aspect-[16/10] w-full cursor-pointer flex-col overflow-hidden text-left ${
+                        isTouch ? 'p-1.5' : 'p-2.5'
+                      } ${equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'}`}
                     >
-                      {w.role}
-                    </p>
-                  </div>
-                  <span
-                    className={`font-mc-ten flex shrink-0 items-center gap-1 whitespace-nowrap pt-0.5 text-[11px] tracking-wide uppercase ${
-                      equipped ? 'text-white' : 'text-[#aeb5bf]'
-                    }`}
-                  >
-                    {equipped && <Check className="h-3.5 w-3.5" />}
-                    {equipped ? 'Equipped' : 'Equip'}
+                      <div className="flex shrink-0 items-center justify-between gap-1">
+                        <h3
+                          className={`font-mc-ten truncate leading-none text-white ${
+                            isTouch ? 'text-[10px]' : 'text-[15px]'
+                          }`}
+                        >
+                          {w.name}
+                        </h3>
+                        {equipped ? (
+                          <Check className={`${isTouch ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5'} shrink-0 text-white`} />
+                        ) : (
+                          <span
+                            className={`shrink-0 font-mono leading-none text-[#aeb5bf] ${
+                              isTouch ? 'text-[8px]' : 'text-[10px]'
+                            }`}
+                          >
+                            {w.range}m
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="relative my-0.5 flex min-h-0 flex-1 items-center justify-center overflow-hidden px-0.5">
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
+                        />
+                        <WeaponIcon3D
+                          weaponId={w.id}
+                          alt={`${w.name} 3D model`}
+                          className="relative z-10 h-full w-full object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.72)] transition-transform duration-150 group-hover:scale-[1.04]"
+                        />
+                      </div>
+
+                      <div className="flex shrink-0 items-center justify-between gap-1">
+                        <p
+                          className={`truncate font-sans font-medium leading-none ${
+                            isTouch ? 'text-[7.5px]' : 'text-[10px]'
+                          } ${equipped ? 'text-[#ddf2d6]' : 'text-[#aeb5bf]'}`}
+                        >
+                          {w.role}
+                        </p>
+                        {equipped && !isTouch && (
+                          <span className="font-mc-ten shrink-0 text-[9px] leading-none tracking-wide text-white uppercase">
+                            Equipped
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Pinned selected weapon stats panel (2-column layout on both Windows & Android/tablet) */}
+            <div className={`ore-inset shrink-0 ${isTouch ? 'p-1.5 px-2' : 'p-2.5 sm:p-3'}`}>
+              <div className={`flex items-baseline justify-between gap-2 ${isTouch ? 'mb-1' : 'mb-2'}`}>
+                <div className="flex min-w-0 items-baseline gap-1.5">
+                  <h3 className={`font-mc-ten truncate leading-none text-white ${isTouch ? 'text-xs' : 'text-base'}`}>
+                    {activePrimary.name}
+                  </h3>
+                  <span className={`truncate font-sans font-medium text-[#b6bdc6] ${isTouch ? 'text-[9px]' : 'text-[11px]'}`}>
+                    {activePrimary.role} · {activePrimary.effectiveRange}m eff. / {activePrimary.range}m max
                   </span>
                 </div>
-
-                {/* 3D Rendered Weapon Preview */}
-                <div className="ore-inset relative flex h-24 w-full items-center justify-center overflow-hidden px-3 py-1.5 sm:h-25">
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
-                  />
-                  <WeaponIcon3D
-                    weaponId={w.id}
-                    alt={`${w.name} 3D model`}
-                    className="relative z-10 h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(0,0,0,0.7)]"
-                  />
-                </div>
-
-                {/* Compact slim stat bars */}
-                <div className="space-y-1.5 pt-0.5">
-                  {renderStatBar('Damage', w.damage * w.pellets, 120, `${w.damage * w.pellets}`, equipped)}
-                  {renderStatBar('Fire Rate', w.fireRate, 11.5, `${w.fireRate.toFixed(1)}/s`, equipped)}
-                  {renderStatBar('Mag Size', w.magSize, 35, `${w.magSize}`, equipped)}
-                  {renderStatBar('Recoil', recoilScore, 100, `${recoilScore}`, equipped)}
-                  {renderStatBar('Spread', spreadScore, 100, `${spreadScore}`, equipped)}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {tab === 'armor' && (
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {ARMOR_VESTS.map((v) => {
-            const equipped = loadout.armor === v.id;
-            return (
-              <button
-                key={v.id}
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onChange({ ...loadout, armor: v.id });
-                }}
-                className={`flex cursor-pointer flex-col gap-2 p-2.5 text-left sm:p-3 ${
-                  equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="font-mc-ten truncate text-base leading-tight text-white sm:text-lg">
-                      {v.name}
-                    </h3>
-                    <p
-                      className={`mt-0.5 truncate font-sans text-[11px] font-medium leading-tight ${
-                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
-                      }`}
-                    >
-                      {v.role}
-                    </p>
-                  </div>
-                  <span
-                    className={`font-mc-ten flex shrink-0 items-center gap-1 whitespace-nowrap pt-0.5 text-[11px] tracking-wide uppercase ${
-                      equipped ? 'text-white' : 'text-[#aeb5bf]'
-                    }`}
-                  >
-                    {equipped && <Check className="h-3.5 w-3.5" />}
-                    {equipped ? 'Equipped' : 'Equip'}
-                  </span>
-                </div>
-
-                {/* 3D Rendered Armor Preview */}
-                <div className="ore-inset relative flex h-24 w-full items-center justify-center overflow-hidden px-3 py-1.5 sm:h-25">
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
-                  />
-                  <ArmorIcon3D
-                    slot="armor"
-                    itemId={v.id}
-                    alt={`${v.name} 3D model`}
-                    className="relative z-10 h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(0,0,0,0.72)]"
-                  />
-                </div>
-
-                {/* Compact slim stat bars */}
-                <div className="space-y-1.5 pt-0.5">
-                  {renderStatBar('Defense', v.stats.defense, 100, `${v.stats.defense}`, equipped)}
-                  {renderStatBar(
-                    'Damage Red.',
-                    Math.round(v.stats.damageReduction * 100),
-                    50,
-                    v.stats.damageReduction > 0 ? `-${Math.round(v.stats.damageReduction * 100)}%` : '0%',
-                    equipped,
-                  )}
-                  {renderStatBar('Mobility', v.stats.mobility, 100, `${v.stats.mobility}%`, equipped)}
-                  {renderStatBar('Blast Resist', v.stats.blastResist, 100, `${v.stats.blastResist}%`, equipped)}
-                </div>
-
-                {/* Tactical perk note */}
-                <div
-                  className={`border-t border-[#1e1e1f] pt-1.5 text-[10.5px] font-medium leading-tight ${
-                    equipped ? 'text-[#e5f5e0]' : 'text-[#a0a6b0]'
+                <span
+                  className={`font-mc-ten shrink-0 tracking-wide text-[#76dc50] uppercase ${
+                    isTouch ? 'text-[8px]' : 'text-[10px]'
                   }`}
                 >
-                  <span className="font-mc-ten text-[10px] text-[#ffd24d] uppercase mr-1.5">Trait:</span>
-                  {v.stats.special}
-                </div>
-              </button>
-            );
-          })}
+                  Equipped
+                </span>
+              </div>
+              <div className={`grid grid-cols-2 ${isTouch ? 'gap-x-3 gap-y-1' : 'gap-x-5 gap-y-1.5'}`}>
+                {renderStatBar(
+                  'Damage',
+                  activePrimary.damage * activePrimary.pellets,
+                  120,
+                  `${activePrimary.damage * activePrimary.pellets}`,
+                  true,
+                )}
+                {renderStatBar('Mag Size', activePrimary.magSize, 35, `${activePrimary.magSize}`, true)}
+                {renderStatBar(
+                  'Fire Rate',
+                  activePrimary.fireRate,
+                  11.5,
+                  `${activePrimary.fireRate.toFixed(1)}/s`,
+                  true,
+                )}
+                {renderStatBar('Recoil', recoilScore, 100, `${recoilScore}`, true)}
+                {renderStatBar('Range', activePrimary.range, 220, `${activePrimary.range}m`, true)}
+                {renderStatBar('Spread', spreadScore, 100, `${spreadScore}`, true)}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {tab === 'armor' && (
+        <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
+          {/* Independently scrollable 4-column landscape armor grid (identical on Windows & Android/tablet) */}
+          <div className="ore-scroll min-h-0 flex-1 overflow-y-auto pr-1 pb-0.5">
+            <div className={`grid grid-cols-4 ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
+              {ARMOR_VESTS.map((v) => {
+                const equipped = loadout.armor === v.id;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      onChange({ ...loadout, armor: v.id });
+                    }}
+                    className={`group flex aspect-[16/10] w-full cursor-pointer flex-col overflow-hidden text-left ${
+                      isTouch ? 'p-1.5' : 'p-2.5'
+                    } ${equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'}`}
+                  >
+                    <div className="flex shrink-0 items-center justify-between gap-1">
+                      <h3
+                        className={`font-mc-ten truncate leading-none text-white ${
+                          isTouch ? 'text-[10px]' : 'text-[15px]'
+                        }`}
+                      >
+                        {v.name}
+                      </h3>
+                      {equipped ? (
+                        <Check className={`${isTouch ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5'} shrink-0 text-white`} />
+                      ) : (
+                        <span
+                          className={`shrink-0 font-mono leading-none text-[#aeb5bf] ${
+                            isTouch ? 'text-[8px]' : 'text-[10px]'
+                          }`}
+                        >
+                          {v.stats.defense}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="relative my-0.5 flex min-h-0 flex-1 items-center justify-center overflow-hidden px-0.5">
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
+                      />
+                      <ArmorIcon3D
+                        slot="armor"
+                        itemId={v.id}
+                        alt={`${v.name} 3D model`}
+                        className="relative z-10 h-full w-full object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.72)] transition-transform duration-150 group-hover:scale-[1.04]"
+                      />
+                    </div>
+
+                    <div className="flex shrink-0 items-center justify-between gap-1">
+                      <p
+                        className={`truncate font-sans font-medium leading-none ${
+                          isTouch ? 'text-[7.5px]' : 'text-[10px]'
+                        } ${equipped ? 'text-[#ddf2d6]' : 'text-[#aeb5bf]'}`}
+                      >
+                        {v.role}
+                      </p>
+                      {equipped && !isTouch && (
+                        <span className="font-mc-ten shrink-0 text-[9px] leading-none tracking-wide text-white uppercase">
+                          Equipped
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Pinned selected armor stats panel (2-column layout on both Windows & Android/tablet) */}
+          <div className={`ore-inset shrink-0 ${isTouch ? 'p-1.5 px-2' : 'p-2.5 sm:p-3'}`}>
+            <div className={`flex items-baseline justify-between gap-2 ${isTouch ? 'mb-1' : 'mb-2'}`}>
+              <div className="flex min-w-0 items-baseline gap-1.5">
+                <h3 className={`font-mc-ten truncate leading-none text-white ${isTouch ? 'text-xs' : 'text-base'}`}>
+                  {activeArmor.name}
+                </h3>
+                <span className={`truncate font-sans font-medium text-[#b6bdc6] ${isTouch ? 'text-[9px]' : 'text-[11px]'}`}>
+                  {activeArmor.role}
+                </span>
+              </div>
+              <span
+                className={`font-mc-ten shrink-0 tracking-wide text-[#76dc50] uppercase ${
+                  isTouch ? 'text-[8px]' : 'text-[10px]'
+                }`}
+              >
+                Equipped
+              </span>
+            </div>
+            <div className={`grid grid-cols-2 ${isTouch ? 'gap-x-3 gap-y-1' : 'gap-x-5 gap-y-1.5'}`}>
+              {renderStatBar('Defense', activeArmor.stats.defense, 100, `${activeArmor.stats.defense}`, true)}
+              {renderStatBar('Mobility', activeArmor.stats.mobility, 100, `${activeArmor.stats.mobility}%`, true)}
+              {renderStatBar(
+                'Dmg Red.',
+                Math.round(activeArmor.stats.damageReduction * 100),
+                50,
+                activeArmor.stats.damageReduction > 0
+                  ? `-${Math.round(activeArmor.stats.damageReduction * 100)}%`
+                  : '0%',
+                true,
+              )}
+              {renderStatBar(
+                'Blast Res.',
+                activeArmor.stats.blastResist,
+                100,
+                `${activeArmor.stats.blastResist}%`,
+                true,
+              )}
+            </div>
+            <div
+              className={`border-t border-[#1e1e1f] font-medium leading-tight text-[#cfd4dc] ${
+                isTouch ? 'mt-1 pt-1 text-[8.5px]' : 'mt-2 pt-1.5 text-[10.5px]'
+              }`}
+            >
+              <span className={`font-mc-ten mr-1.5 text-[#ffd24d] uppercase ${isTouch ? 'text-[8px]' : 'text-[10px]'}`}>
+                Trait:
+              </span>
+              {activeArmor.stats.special}
+            </div>
+          </div>
         </div>
       )}
 
       {tab === 'helmet' && (
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {ARMOR_HELMETS.map((h) => {
-            const equipped = loadout.helmet === h.id;
-            return (
-              <button
-                key={h.id}
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onChange({ ...loadout, helmet: h.id });
-                }}
-                className={`flex cursor-pointer flex-col gap-2 p-2.5 text-left sm:p-3 ${
-                  equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+        <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
+          {/* Independently scrollable 4-column landscape helmet grid (identical on Windows & Android/tablet) */}
+          <div className="ore-scroll min-h-0 flex-1 overflow-y-auto pr-1 pb-0.5">
+            <div className={`grid grid-cols-4 ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
+              {ARMOR_HELMETS.map((h) => {
+                const equipped = loadout.helmet === h.id;
+                return (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      onChange({ ...loadout, helmet: h.id });
+                    }}
+                    className={`group flex aspect-[16/10] w-full cursor-pointer flex-col overflow-hidden text-left ${
+                      isTouch ? 'p-1.5' : 'p-2.5'
+                    } ${equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'}`}
+                  >
+                    <div className="flex shrink-0 items-center justify-between gap-1">
+                      <h3
+                        className={`font-mc-ten truncate leading-none text-white ${
+                          isTouch ? 'text-[10px]' : 'text-[15px]'
+                        }`}
+                      >
+                        {h.name}
+                      </h3>
+                      {equipped ? (
+                        <Check className={`${isTouch ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5'} shrink-0 text-white`} />
+                      ) : (
+                        <span
+                          className={`shrink-0 font-mono leading-none text-[#aeb5bf] ${
+                            isTouch ? 'text-[8px]' : 'text-[10px]'
+                          }`}
+                        >
+                          {h.stats.headProtection}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="relative my-0.5 flex min-h-0 flex-1 items-center justify-center overflow-hidden px-0.5">
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
+                      />
+                      <ArmorIcon3D
+                        slot="helmet"
+                        itemId={h.id}
+                        alt={`${h.name} 3D model`}
+                        className="relative z-10 h-full w-full object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.72)] transition-transform duration-150 group-hover:scale-[1.04]"
+                      />
+                    </div>
+
+                    <div className="flex shrink-0 items-center justify-between gap-1">
+                      <p
+                        className={`truncate font-sans font-medium leading-none ${
+                          isTouch ? 'text-[7.5px]' : 'text-[10px]'
+                        } ${equipped ? 'text-[#ddf2d6]' : 'text-[#aeb5bf]'}`}
+                      >
+                        {h.role}
+                      </p>
+                      {equipped && !isTouch && (
+                        <span className="font-mc-ten shrink-0 text-[9px] leading-none tracking-wide text-white uppercase">
+                          Equipped
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Pinned selected helmet stats panel (2-column layout on both Windows & Android/tablet) */}
+          <div className={`ore-inset shrink-0 ${isTouch ? 'p-1.5 px-2' : 'p-2.5 sm:p-3'}`}>
+            <div className={`flex items-baseline justify-between gap-2 ${isTouch ? 'mb-1' : 'mb-2'}`}>
+              <div className="flex min-w-0 items-baseline gap-1.5">
+                <h3 className={`font-mc-ten truncate leading-none text-white ${isTouch ? 'text-xs' : 'text-base'}`}>
+                  {activeHelmet.name}
+                </h3>
+                <span className={`truncate font-sans font-medium text-[#b6bdc6] ${isTouch ? 'text-[9px]' : 'text-[11px]'}`}>
+                  {activeHelmet.role}
+                </span>
+              </div>
+              <span
+                className={`font-mc-ten shrink-0 tracking-wide text-[#76dc50] uppercase ${
+                  isTouch ? 'text-[8px]' : 'text-[10px]'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="font-mc-ten truncate text-base leading-tight text-white sm:text-lg">
-                      {h.name}
-                    </h3>
-                    <p
-                      className={`mt-0.5 truncate font-sans text-[11px] font-medium leading-tight ${
-                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
-                      }`}
-                    >
-                      {h.role}
-                    </p>
-                  </div>
-                  <span
-                    className={`font-mc-ten flex shrink-0 items-center gap-1 whitespace-nowrap pt-0.5 text-[11px] tracking-wide uppercase ${
-                      equipped ? 'text-white' : 'text-[#aeb5bf]'
-                    }`}
-                  >
-                    {equipped && <Check className="h-3.5 w-3.5" />}
-                    {equipped ? 'Equipped' : 'Equip'}
-                  </span>
-                </div>
-
-                {/* 3D Rendered Helmet Preview */}
-                <div className="ore-inset relative flex h-24 w-full items-center justify-center overflow-hidden px-3 py-1.5 sm:h-25">
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_52%,rgba(255,255,255,0.08),transparent_72%)]"
-                  />
-                  <ArmorIcon3D
-                    slot="helmet"
-                    itemId={h.id}
-                    alt={`${h.name} 3D model`}
-                    className="relative z-10 h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(0,0,0,0.72)]"
-                  />
-                </div>
-
-                {/* Compact slim stat bars */}
-                <div className="space-y-1.5 pt-0.5">
-                  {renderStatBar('Head Armor', h.stats.headProtection, 100, `${h.stats.headProtection}`, equipped)}
-                  {renderStatBar(
-                    'Headshot Red.',
-                    Math.round(h.stats.headReduction * 100),
-                    75,
-                    h.stats.headReduction > 0 ? `-${Math.round(h.stats.headReduction * 100)}%` : '0%',
-                    equipped,
-                  )}
-                  {renderStatBar('Ricochet', h.stats.ricochet, 50, `${h.stats.ricochet}%`, equipped)}
-                  {renderStatBar('Mobility', h.stats.mobility, 100, `${h.stats.mobility}%`, equipped)}
-                </div>
-
-                {/* Helmet feature note */}
-                <div
-                  className={`border-t border-[#1e1e1f] pt-1.5 text-[10.5px] font-medium leading-tight ${
-                    equipped ? 'text-[#e5f5e0]' : 'text-[#a0a6b0]'
-                  }`}
-                >
-                  <span className="font-mc-ten text-[10px] text-[#ffd24d] uppercase mr-1.5">Trait:</span>
-                  {h.stats.special}
-                </div>
-              </button>
-            );
-          })}
+                Equipped
+              </span>
+            </div>
+            <div className={`grid grid-cols-2 ${isTouch ? 'gap-x-3 gap-y-1' : 'gap-x-5 gap-y-1.5'}`}>
+              {renderStatBar(
+                'Head Armor',
+                activeHelmet.stats.headProtection,
+                100,
+                `${activeHelmet.stats.headProtection}`,
+                true,
+              )}
+              {renderStatBar('Ricochet', activeHelmet.stats.ricochet, 50, `${activeHelmet.stats.ricochet}%`, true)}
+              {renderStatBar(
+                'Head Red.',
+                Math.round(activeHelmet.stats.headReduction * 100),
+                75,
+                activeHelmet.stats.headReduction > 0
+                  ? `-${Math.round(activeHelmet.stats.headReduction * 100)}%`
+                  : '0%',
+                true,
+              )}
+              {renderStatBar('Mobility', activeHelmet.stats.mobility, 100, `${activeHelmet.stats.mobility}%`, true)}
+            </div>
+            <div
+              className={`border-t border-[#1e1e1f] font-medium leading-tight text-[#cfd4dc] ${
+                isTouch ? 'mt-1 pt-1 text-[8.5px]' : 'mt-2 pt-1.5 text-[10.5px]'
+              }`}
+            >
+              <span className={`font-mc-ten mr-1.5 text-[#ffd24d] uppercase ${isTouch ? 'text-[8px]' : 'text-[10px]'}`}>
+                Trait:
+              </span>
+              {activeHelmet.stats.special}
+            </div>
+          </div>
         </div>
       )}
 
       {tab === 'tactical' && (
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="ore-scroll min-h-0 flex-1 overflow-y-auto pr-1 pb-1">
+          <div className={`grid grid-cols-2 ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
           {TACTICAL_KITS.map((kit) => {
             const equipped = loadout.tactical === kit.id;
             return (
@@ -708,19 +853,19 @@ export function LoadoutModal({
                   soundEngine.playClick();
                   onChange({ ...loadout, tactical: kit.id });
                 }}
-                className={`flex cursor-pointer items-center gap-3 p-2.5 text-left sm:p-3 ${
-                  equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
-                }`}
+                className={`flex cursor-pointer items-center text-left ${
+                  isTouch ? 'gap-2 p-1.5' : 'gap-3 p-2.5 sm:p-3'
+                } ${equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'}`}
               >
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center">
+                <div className={`flex shrink-0 items-center justify-center ${isTouch ? 'h-8 w-8' : 'h-12 w-12'}`}>
                   <BlockKitIcon3D
                     kitId={kit.id}
                     alt={kit.name}
-                    className="h-12 w-12 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
+                    className={`${isTouch ? 'h-8 w-8' : 'h-12 w-12'} object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]`}
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h3 className="font-mc-ten truncate text-sm leading-tight text-white sm:text-base">
+                  <h3 className={`font-mc-ten truncate leading-tight text-white ${isTouch ? 'text-xs' : 'text-sm sm:text-base'}`}>
                     {kit.name}
                   </h3>
                   <p
@@ -747,6 +892,7 @@ export function LoadoutModal({
               </button>
             );
           })}
+          </div>
         </div>
       )}
     </OreModalShell>

@@ -45,7 +45,7 @@ export type HeadgearId =
 
 export type WeaponFinishId = 'classic' | 'iron' | 'gold' | 'diamond' | 'emerald';
 
-export type GameModeId = 'skirmish' | 'target_range' | 'duel';
+export type GameModeId = 'skirmish' | 'target_range';
 
 export type GraphicsQuality = 'performance' | 'balanced' | 'fancy';
 
@@ -152,13 +152,17 @@ export interface WeaponSpec {
   sprayHeatPerShot: number; // bloom heat added per continuous shot (0..1)
   maxSpraySpread: number; // additional spread at max sustained spray heat
   sprayRecoveryRate: number; // heat decay per second after releasing fire
+  spraySpreadRamp: number; // extra spread escalation multiplier over a sustained burst
+  sprayRecoilRamp: number; // extra recoil escalation multiplier over a sustained burst
   recoilVertical: number; // upward camera kick per shot (radians)
   recoilHorizontal: number; // side weave/sway magnitude per shot (radians)
   recoilMaxClimb: number; // max vertical camera recoil climb (radians)
   recoilRecoveryRate: number; // camera recoil return speed
   adsRecoilMult: number; // recoil multiplier during ADS/scope
   recoilKickback: number; // viewmodel Z kickback impulse
-  range: number;
+  effectiveRange: number; // full-damage range in meters before falloff starts
+  range: number; // maximum projectile travel distance in meters
+  minDamageMult: number; // minimum damage multiplier at max range (0..1)
   speed: number;
   color: string;
   accent: string;
@@ -216,7 +220,7 @@ export interface WeaponFinishSpec {
 }
 
 export interface GameResult {
-  mode: 'skirmish' | 'target_range' | 'duel';
+  mode: 'skirmish' | 'target_range';
   victory: boolean;
   score: number;
   kills: number;
@@ -226,100 +230,5 @@ export interface GameResult {
   coinsEarned: number;
   leveledUp: boolean;
   newLevel: number;
-}
-
-export interface PublicPlayerSummary {
-  idNumber: string;
-  name: string;
-  level: number;
-  wardrobe: WardrobeConfig;
-  primaryWeapon: PrimaryWeaponId;
-  armor?: ArmorVestId;
-  helmet?: ArmorHelmetId;
-  teamCode: string;
-  online: boolean;
-  inMatch?: boolean;
-}
-
-export interface FriendRequestItem {
-  id: string;
-  fromIdNumber: string;
-  fromName: string;
-  fromLevel: number;
-  fromWardrobe: WardrobeConfig;
-  fromPrimaryWeapon: PrimaryWeaponId;
-  toIdNumber: string;
-  toName: string;
-  createdAt: number;
-}
-
-export interface LobbyInviteItem {
-  id: string;
-  fromIdNumber: string;
-  fromName: string;
-  fromLevel: number;
-  teamCode: string;
-  createdAt: number;
-}
-
-export interface LobbyMember {
-  idNumber: string;
-  name: string;
-  level: number;
-  wardrobe: WardrobeConfig;
-  primaryWeapon: PrimaryWeaponId;
-  armor?: ArmorVestId;
-  helmet?: ArmorHelmetId;
-  isHost: boolean;
-  online: boolean;
-}
-
-export interface TeamLobbyState {
-  teamCode: string;
-  hostIdNumber: string;
-  members: LobbyMember[];
-}
-
-export interface DuelPlayerSnapshot {
-  idNumber: string;
-  name: string;
-  level: number;
-  wardrobe: WardrobeConfig;
-  primaryWeapon: PrimaryWeaponId;
-  armor?: ArmorVestId;
-  helmet?: ArmorHelmetId;
-  slot: 0 | 1;
-  hp: number;
-  maxHp: number;
-  alive: boolean;
-  kills: number;
-  deaths: number;
-  roundWins: number;
-}
-
-export interface DuelRoomSnapshot {
-  roomId: string;
-  phase: 'countdown' | 'fighting' | 'round_end' | 'match_end';
-  round: number;
-  maxRounds: number;
-  winsNeeded: number;
-  countdownSec: number;
-  roundWinnerId: string | null;
-  matchWinnerId: string | null;
-  players: [DuelPlayerSnapshot, DuelPlayerSnapshot];
-}
-
-export interface DuelTransformPacket {
-  roomId: string;
-  idNumber: string;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  pitch: number;
-  crouch: boolean;
-  aiming: boolean;
-  walkSpeed: number;
-  weaponId: PrimaryWeaponId;
 }
 

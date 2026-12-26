@@ -37,18 +37,22 @@ export const PRIMARY_WEAPONS: WeaponSpec[] = [
     reloadSec: 2.4,
     emptyReloadSec: 3.05,
     pellets: 1,
-    spread: 0.016,
-    adsSpreadMult: 0.32,
-    sprayHeatPerShot: 0.145,
-    maxSpraySpread: 0.082,
-    sprayRecoveryRate: 2.15,
-    recoilVertical: 0.015,
+    spread: 0.019,
+    adsSpreadMult: 0.36,
+    sprayHeatPerShot: 0.155,
+    maxSpraySpread: 0.125,
+    sprayRecoveryRate: 1.65,
+    spraySpreadRamp: 1.55,
+    sprayRecoilRamp: 1.0,
+    recoilVertical: 0.014,
     recoilHorizontal: 0.0085,
-    recoilMaxClimb: 0.24,
-    recoilRecoveryRate: 9.8,
-    adsRecoilMult: 0.65,
-    recoilKickback: 0.045,
-    range: 110,
+    recoilMaxClimb: 0.42,
+    recoilRecoveryRate: 6.4,
+    adsRecoilMult: 0.68,
+    recoilKickback: 0.042,
+    effectiveRange: 40,
+    range: 85,
+    minDamageMult: 0.52,
     speed: 130,
     color: '#3f3d3b',
     accent: '#8a5233',
@@ -64,18 +68,22 @@ export const PRIMARY_WEAPONS: WeaponSpec[] = [
     reloadSec: 3.0,
     emptyReloadSec: 3.72,
     pellets: 1,
-    spread: 0.042,
+    spread: 0.046,
     adsSpreadMult: 0.04,
-    sprayHeatPerShot: 0.25,
-    maxSpraySpread: 0.055,
-    sprayRecoveryRate: 2.8,
-    recoilVertical: 0.052,
-    recoilHorizontal: 0.006,
-    recoilMaxClimb: 0.16,
-    recoilRecoveryRate: 5.5,
-    adsRecoilMult: 0.52,
-    recoilKickback: 0.095,
+    sprayHeatPerShot: 0.28,
+    maxSpraySpread: 0.088,
+    sprayRecoveryRate: 2.0,
+    spraySpreadRamp: 1.1,
+    sprayRecoilRamp: 0.75,
+    recoilVertical: 0.044,
+    recoilHorizontal: 0.005,
+    recoilMaxClimb: 0.24,
+    recoilRecoveryRate: 4.2,
+    adsRecoilMult: 0.55,
+    recoilKickback: 0.088,
+    effectiveRange: 120,
     range: 220,
+    minDamageMult: 0.85,
     speed: 240,
     color: '#46523a',
     accent: '#232629',
@@ -91,18 +99,22 @@ export const PRIMARY_WEAPONS: WeaponSpec[] = [
     reloadSec: 2.3,
     emptyReloadSec: 2.7,
     pellets: 12,
-    spread: 0.085,
-    adsSpreadMult: 0.52,
-    sprayHeatPerShot: 0.18,
-    maxSpraySpread: 0.14,
-    sprayRecoveryRate: 2.8,
-    recoilVertical: 0.068,
-    recoilHorizontal: 0.012,
-    recoilMaxClimb: 0.2,
-    recoilRecoveryRate: 6.2,
-    adsRecoilMult: 0.72,
-    recoilKickback: 0.11,
-    range: 42,
+    spread: 0.088,
+    adsSpreadMult: 0.54,
+    sprayHeatPerShot: 0.22,
+    maxSpraySpread: 0.185,
+    sprayRecoveryRate: 2.1,
+    spraySpreadRamp: 1.25,
+    sprayRecoilRamp: 0.85,
+    recoilVertical: 0.056,
+    recoilHorizontal: 0.01,
+    recoilMaxClimb: 0.34,
+    recoilRecoveryRate: 4.8,
+    adsRecoilMult: 0.7,
+    recoilKickback: 0.098,
+    effectiveRange: 10,
+    range: 28,
+    minDamageMult: 0.25,
     speed: 145,
     color: '#2e3136',
     accent: '#6e4228',
@@ -292,6 +304,38 @@ export function getWeaponSpec(id: PrimaryWeaponId): WeaponSpec {
   return PRIMARY_WEAPONS.find((w) => w.id === id) || PRIMARY_WEAPONS[0];
 }
 
+export function computeWeaponRangeFalloff(weapon: WeaponSpec, dist: number): number {
+  if (dist <= weapon.effectiveRange) return 1;
+  if (dist >= weapon.range) return weapon.minDamageMult;
+  const span = Math.max(0.01, weapon.range - weapon.effectiveRange);
+  const t = (dist - weapon.effectiveRange) / span;
+  return 1 - t * (1 - weapon.minDamageMult);
+}
+
+// Per-shot FPS recoil patterns: [pitchDeltaRad (+up), yawDeltaRad (0 = straight vertical, no directional bias)]
+export const WEAPON_RECOIL_PATTERNS: Record<PrimaryWeaponId, ReadonlyArray<readonly [number, number]>> = {
+  ak47: [
+    [0.017, 0], [0.02, 0], [0.022, 0], [0.021, 0], [0.019, 0],
+    [0.017, 0], [0.015, 0], [0.013, 0], [0.012, 0], [0.011, 0],
+    [0.01, 0], [0.009, 0], [0.009, 0], [0.008, 0], [0.008, 0],
+    [0.009, 0], [0.009, 0], [0.01, 0], [0.01, 0], [0.011, 0],
+    [0.011, 0], [0.012, 0], [0.012, 0], [0.013, 0], [0.013, 0],
+    [0.014, 0], [0.014, 0], [0.015, 0], [0.015, 0], [0.016, 0],
+  ],
+  awp: [
+    [0.068, 0], [0.072, 0], [0.076, 0], [0.08, 0], [0.085, 0],
+  ],
+  m870: [
+    [0.07, 0], [0.074, 0], [0.078, 0], [0.082, 0],
+    [0.085, 0], [0.088, 0], [0.09, 0], [0.092, 0],
+  ],
+};
+
+export function getRecoilPatternStep(id: PrimaryWeaponId, shotIndexZeroBased: number): readonly [number, number] {
+  const pat = WEAPON_RECOIL_PATTERNS[id];
+  return pat[Math.min(pat.length - 1, Math.max(0, shotIndexZeroBased))];
+}
+
 export function getTacticalSpec(id: TacticalKitId): TacticalKitSpec {
   return TACTICAL_KITS.find((t) => t.id === id) || TACTICAL_KITS[0];
 }
@@ -371,7 +415,7 @@ export function createInitialMails(playerName: string, idNumber: string): MailIt
       id: 'mail_welcome',
       sender: 'Block Force',
       subject: 'Welcome to Block Force!',
-      body: `Hello ${playerName}! Your Block Force account is ready with ID #${idNumber}. Claim this welcome supply crate to gear up for Squad Play & 1v1 Duels!`,
+      body: `Hello ${playerName}! Your Block Force account is ready with ID #${idNumber}. Claim this welcome supply crate to gear up for Skirmish vs Bots & Target Range training!`,
       date: today,
       read: false,
       claimed: false,
@@ -380,8 +424,8 @@ export function createInitialMails(playerName: string, idNumber: string): MailIt
     {
       id: 'mail_dev_note',
       sender: 'System',
-      subject: 'Account & Squad Info',
-      body: 'Use your username and password to sign back in on any device. Friends, Team Codes (up to 4 players), and 1v1 Duels are ready to use without email login.',
+      subject: 'Account Info',
+      body: 'Use your username and password to sign back in on any device and keep your loadout, wardrobe, and bot match progress.',
       date: today,
       read: false,
       claimed: true,
@@ -390,7 +434,7 @@ export function createInitialMails(playerName: string, idNumber: string): MailIt
       id: 'mail_starter_kit',
       sender: 'Armory Team',
       subject: 'Starter Training Bonus',
-      body: 'Try Target Range or Skirmish from the PLAY menu! Every match grants XP toward your account level and coins for future armory drops.',
+      body: 'Try Target Range or Skirmish vs Bots from the PLAY menu! Every bot match grants XP toward your account level and coins for future armory drops.',
       date: today,
       read: false,
       claimed: false,
