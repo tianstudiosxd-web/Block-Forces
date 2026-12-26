@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  Backpack,
   Mail,
   Play,
   Settings,
@@ -812,8 +811,13 @@ export function BlockForceMenu({
             aria-label="Loadout"
             className="ore-dock-btn ore-dock-stone flex h-[40px] w-[40px] shrink-0 cursor-pointer items-center justify-center border-b-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-[52px] sm:w-[52px] md:h-[64px] md:w-[64px]"
           >
-            <span className="flex items-center justify-center">
-              <Backpack className="h-4 w-4 shrink-0 sm:h-5 sm:w-5 md:h-7 md:w-7" />
+            <span className="flex h-6 w-6 items-center justify-center sm:h-8 sm:w-8 md:h-10 md:w-10">
+              <img
+                src="/assets/aistudio/_Pngtree_stylized_pixelated_backpack_illustration_23716078_f769c741.png"
+                alt="Loadout"
+                draggable={false}
+                className="pointer-events-none h-full w-full shrink-0 -translate-x-[1%] -translate-y-[5%] scale-[1.22] select-none object-contain drop-shadow-[0_1px_0_rgba(0,0,0,0.45)]"
+              />
             </span>
           </button>
 
