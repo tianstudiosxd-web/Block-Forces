@@ -1,8 +1,7 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { ArmorHelmetId, ArmorVestId } from '../types/blockForce';
 import { loadStandaloneGearRig } from './armorModel';
-import { getSharedRenderer } from './characterThumbnail';
+import { getSharedRenderer, getSharedRoomEnvironment } from './characterThumbnail';
 
 const gearIconCache = new Map<string, string>();
 const gearIconPending = new Map<string, Promise<string | null>>();
@@ -58,7 +57,6 @@ export function renderArmorThumbnail(
 
   const task = (async (): Promise<string | null> => {
     let rig: Awaited<ReturnType<typeof loadStandaloneGearRig>> | null = null;
-    let envTex: THREE.Texture | null = null;
 
     try {
       rig = await loadStandaloneGearRig(slot, id);
@@ -70,10 +68,10 @@ export function renderArmorThumbnail(
       if (!renderer) return null;
 
       const scene = new THREE.Scene();
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environment = envTex;
-      pmrem.dispose();
+      const envTex = getSharedRoomEnvironment(renderer);
+      if (envTex) {
+        scene.environment = envTex;
+      }
 
       const hemi = new THREE.HemisphereLight('#e6f2ff', '#3a404a', 1.25);
       scene.add(hemi);
@@ -135,7 +133,6 @@ export function renderArmorThumbnail(
       return null;
     } finally {
       rig?.dispose();
-      envTex?.dispose();
       gearIconPending.delete(key);
     }
   })();

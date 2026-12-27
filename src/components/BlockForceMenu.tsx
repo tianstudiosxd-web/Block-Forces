@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
+  Archive,
   Mail,
   Play,
   Settings,
@@ -46,7 +47,9 @@ import {
   WardrobeModal,
 } from './BlockForceModals';
 
-type ActiveModal = null | 'modes' | 'loadout' | 'wardrobe' | 'mail' | 'settings' | 'profile';
+import { StashModal } from './StashModal';
+
+type ActiveModal = null | 'modes' | 'loadout' | 'wardrobe' | 'stash' | 'mail' | 'settings' | 'profile';
 
 const BLOCK_COIN_PALETTE: Record<string, string> = {
   o: '#3d1f02', // crisp outer dark-brown border
@@ -367,26 +370,29 @@ export function BlockForceMenu({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Swap live 3D operator instantly when Wardrobe or Loadout changes (skip duplicate build on first mount)
+  // Swap live 3D operator on the next frame when Wardrobe or Loadout changes (skip duplicate build on first mount)
   useEffect(() => {
     if (skipInitialHeroSwapRef.current) {
       skipInitialHeroSwapRef.current = false;
       return;
     }
-    const scene = sceneRef.current;
-    if (!scene) return;
-    if (heroRigRef.current) {
-      scene.remove(heroRigRef.current.root);
-      heroRigRef.current.dispose();
-    }
-    const nextHero = createOperatorCharacter(account.wardrobe, account.loadout.primary, {
-      armor: account.loadout.armor,
-      helmet: account.loadout.helmet,
+    const rafId = window.requestAnimationFrame(() => {
+      const scene = sceneRef.current;
+      if (!scene) return;
+      if (heroRigRef.current) {
+        scene.remove(heroRigRef.current.root);
+        heroRigRef.current.dispose();
+      }
+      const nextHero = createOperatorCharacter(account.wardrobe, account.loadout.primary, {
+        armor: account.loadout.armor,
+        helmet: account.loadout.helmet,
+      });
+      nextHero.root.position.set(0, 0, 0);
+      nextHero.root.rotation.y = heroYawRef.current;
+      scene.add(nextHero.root);
+      heroRigRef.current = nextHero;
     });
-    nextHero.root.position.set(0, 0, 0);
-    nextHero.root.rotation.y = heroYawRef.current;
-    scene.add(nextHero.root);
-    heroRigRef.current = nextHero;
+    return () => window.cancelAnimationFrame(rafId);
   }, [account.wardrobe, account.loadout.primary, account.loadout.armor, account.loadout.helmet]);
 
   // Preload equipped weapon rig + armor assets + audio silently while in lobby so entering a match is instant
@@ -450,9 +456,9 @@ export function BlockForceMenu({
       if (!pauseLobbyLoopRef.current) {
         tasks[step++]();
       }
-      timer = window.setTimeout(() => scheduleIdle(runNext), 180);
+      timer = window.setTimeout(() => scheduleIdle(runNext), 120);
     };
-    timer = window.setTimeout(() => scheduleIdle(runNext), 1100);
+    timer = window.setTimeout(() => scheduleIdle(runNext), 550);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -463,9 +469,11 @@ export function BlockForceMenu({
   }, [account.wardrobe.skin]);
 
   const openModal = (modal: ActiveModal) => {
-    soundEngine.unlock();
-    soundEngine.playClick();
     setActiveModal(modal);
+    soundEngine.playClick();
+    window.setTimeout(() => {
+      soundEngine.unlock();
+    }, 90);
   };
 
   const selectedModeLabel =
@@ -733,7 +741,7 @@ export function BlockForceMenu({
         </div>
       </div>
 
-      {/* ────────── BOTTOM-LEFT EDGE-DOCKED SLANTED BUTTON: WARDROBE ────────── */}
+      {/* ────────── BOTTOM-LEFT EDGE-DOCKED SLANTED BUTTONS: WARDROBE + STASH ────────── */}
       <div className="fixed bottom-0 left-0 z-20 flex items-end">
         <button
           type="button"
@@ -745,6 +753,20 @@ export function BlockForceMenu({
             <Shirt className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5 md:h-4 md:w-4" />
             <span className="font-mc-ten text-[11px] tracking-wider uppercase sm:text-sm md:text-base">
               Wardrobe
+            </span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openModal('stash')}
+          aria-label="Stash"
+          className="ore-dock-btn ore-dock-amber ore-skew-right -ml-[2px] flex min-h-[38px] cursor-pointer items-center justify-center border-b-0 px-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:-ml-[3px] sm:min-h-[50px] sm:px-5 md:min-h-[56px]"
+        >
+          <span className="ore-unskew-right flex items-center gap-1.5">
+            <Archive className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5 md:h-4 md:w-4" />
+            <span className="font-mc-ten text-[11px] tracking-wider uppercase sm:text-sm md:text-base">
+              Stash
             </span>
           </span>
         </button>
@@ -777,6 +799,13 @@ export function BlockForceMenu({
         <WardrobeModal
           wardrobe={account.wardrobe}
           onChange={onUpdateWardrobe}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'stash' && (
+        <StashModal
+          initialWeaponId={account.loadout.primary}
           onClose={() => setActiveModal(null)}
         />
       )}

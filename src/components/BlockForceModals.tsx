@@ -36,7 +36,7 @@ import {
 } from '../lib/blockForceStore';
 import { soundEngine } from '../lib/soundEngine';
 import { useIsTouchHudDevice } from '../lib/touchHud';
-import { renderSkinThumbnail } from '../lib/characterThumbnail';
+import { getCachedSkinThumbnail, renderSkinThumbnail } from '../lib/characterThumbnail';
 import {
   preloadSkinImages,
   subscribeSkinTextureUpdates,
@@ -69,7 +69,7 @@ function OreModalShell({
 }) {
   return (
     <div
-      className={`fixed inset-0 z-40 flex items-center justify-center bg-black/72 select-none ${
+      className={`ore-modal-backdrop fixed inset-0 z-40 flex items-center justify-center bg-black/72 select-none ${
         compact ? 'p-1.5 sm:p-3' : 'p-2.5 sm:p-5'
       }`}
       role="dialog"
@@ -82,7 +82,7 @@ function OreModalShell({
       }}
     >
       <div
-        className={`ore-panel flex ${compact ? 'max-h-[90dvh]' : 'max-h-[92dvh]'} w-full ${maxWidth} flex-col overflow-hidden text-white`}
+        className={`ore-panel ore-modal-panel flex ${compact ? 'max-h-[90dvh]' : 'max-h-[92dvh]'} w-full ${maxWidth} flex-col overflow-hidden text-white`}
       >
         <div
           className={`ore-header flex shrink-0 items-center justify-between gap-2 ${
@@ -909,7 +909,14 @@ export function WardrobeModal({
   onChange: (next: WardrobeConfig) => void;
   onClose: () => void;
 }) {
-  const [, setSkinTick] = useState(0);
+  const [skinTick, setSkinTick] = useState(0);
+  const [thumbs, setThumbs] = useState<Record<string, string | null>>(() => {
+    const initial: Record<string, string | null> = {};
+    for (const s of SKINS) {
+      initial[s.id] = getCachedSkinThumbnail(s.id);
+    }
+    return initial;
+  });
 
   useEffect(() => {
     preloadSkinImages(SKINS);
@@ -918,12 +925,43 @@ export function WardrobeModal({
     });
   }, []);
 
+  // Render any uncached 3D skin portraits one-by-one after paint so opening Wardrobe never hitches
+  useEffect(() => {
+    let cancelled = false;
+    let idx = 0;
+    let timerId = 0;
+
+    const renderNext = () => {
+      if (cancelled) return;
+      while (idx < SKINS.length) {
+        const s = SKINS[idx++];
+        const cached = getCachedSkinThumbnail(s.id);
+        if (cached) {
+          setThumbs((prev) => (prev[s.id] === cached ? prev : { ...prev, [s.id]: cached }));
+          continue;
+        }
+        const rendered = renderSkinThumbnail(s.id);
+        if (rendered) {
+          setThumbs((prev) => (prev[s.id] === rendered ? prev : { ...prev, [s.id]: rendered }));
+        }
+        timerId = window.setTimeout(renderNext, 16);
+        return;
+      }
+    };
+
+    timerId = window.setTimeout(renderNext, 24);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [skinTick]);
+
   return (
     <OreModalShell title="Wardrobe" onClose={onClose} maxWidth="max-w-[780px]">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {SKINS.map((s) => {
           const active = wardrobe.skin === s.id;
-          const thumb = renderSkinThumbnail(s.id);
+          const thumb = thumbs[s.id] ?? null;
           return (
             <button
               key={s.id}
@@ -945,7 +983,9 @@ export function WardrobeModal({
                     className="h-full w-full object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
                   />
                 ) : (
-                  <div className="h-20 w-14 border-2 border-[#1e1e1f] bg-[#242629]" />
+                  <span className="font-mc-ten text-[10px] tracking-wider text-[#9ea4ab] uppercase">
+                    Loading
+                  </span>
                 )}
               </div>
               <span className="font-mc-ten text-xs leading-tight text-white sm:text-sm">{s.name}</span>

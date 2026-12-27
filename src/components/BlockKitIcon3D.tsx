@@ -31,7 +31,15 @@ export const BlockKitIcon3D = memo(function BlockKitIcon3D({
   }, [kitId]);
 
   const src = renderBlockKitThumbnail(kitId);
-  if (!src) return null;
+  if (!src) {
+    return (
+      <div className={`flex items-center justify-center text-[#9ea4ab] ${className}`}>
+        <span className="font-mc-ten text-[8px] leading-none tracking-wider uppercase sm:text-[10px]">
+          Loading
+        </span>
+      </div>
+    );
+  }
 
   return (
     <img

@@ -67,14 +67,11 @@ export const ArmorIcon3D = memo(function ArmorIcon3D({
   if (!src) {
     return (
       <div
-        aria-hidden="true"
-        className={`flex items-center justify-center text-[#7a828c] ${className}`}
+        className={`flex items-center justify-center text-[#9ea4ab] ${className}`}
       >
-        {slot === 'helmet' ? (
-          <HardHat className="h-6 w-6 opacity-50" />
-        ) : (
-          <Shield className="h-6 w-6 opacity-50" />
-        )}
+        <span className="font-mc-ten text-[8px] leading-none tracking-wider uppercase sm:text-[10px]">
+          Loading
+        </span>
       </div>
     );
   }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { HeadgearId, SkinId, TacticalKitId } from '../types/blockForce';
 import { getSkinSpec } from './blockForceStore';
 import {
@@ -20,11 +21,14 @@ const kitFallbackCache = new Map<TacticalKitId, string>();
 const kitRealCache = new Map<TacticalKitId, string>();
 
 let sharedRenderer: THREE.WebGLRenderer | null = null;
+let sharedEnvTex: THREE.Texture | null = null;
 
 export function getSharedRenderer(width: number, height: number): THREE.WebGLRenderer | null {
   if (typeof document === 'undefined') return null;
   try {
     if (sharedRenderer && sharedRenderer.getContext().isContextLost()) {
+      sharedEnvTex?.dispose();
+      sharedEnvTex = null;
       sharedRenderer.dispose();
       sharedRenderer = null;
     }
@@ -45,6 +49,27 @@ export function getSharedRenderer(width: number, height: number): THREE.WebGLRen
   } catch {
     return null;
   }
+}
+
+export function getSharedRoomEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture | null {
+  if (sharedRenderer !== renderer) {
+    return null;
+  }
+  if (sharedEnvTex) return sharedEnvTex;
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    sharedEnvTex = pmrem.fromScene(roomEnv, 0.04).texture;
+    roomEnv.dispose();
+    pmrem.dispose();
+    return sharedEnvTex;
+  } catch {
+    return null;
+  }
+}
+
+export function getCachedSkinThumbnail(skinId: SkinId): string | null {
+  return skinCache.get(skinId) ?? null;
 }
 
 function buildThumbnailLighting(scene: THREE.Scene): void {

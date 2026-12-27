@@ -1,8 +1,7 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { PrimaryWeaponId } from '../types/blockForce';
 import { loadWeaponRig } from './bedrockModel';
-import { getSharedRenderer } from './characterThumbnail';
+import { getSharedRenderer, getSharedRoomEnvironment } from './characterThumbnail';
 
 const weaponIconCache = new Map<PrimaryWeaponId, string>();
 const weaponIconPending = new Map<PrimaryWeaponId, Promise<string | null>>();
@@ -51,7 +50,6 @@ export function renderWeaponThumbnail(weaponId: PrimaryWeaponId): Promise<string
 
   const task = (async (): Promise<string | null> => {
     let rig: Awaited<ReturnType<typeof loadWeaponRig>> | null = null;
-    let envTex: THREE.Texture | null = null;
 
     try {
       rig = await loadWeaponRig(weaponId, {
@@ -66,10 +64,10 @@ export function renderWeaponThumbnail(weaponId: PrimaryWeaponId): Promise<string
       if (!renderer) return null;
 
       const scene = new THREE.Scene();
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environment = envTex;
-      pmrem.dispose();
+      const envTex = getSharedRoomEnvironment(renderer);
+      if (envTex) {
+        scene.environment = envTex;
+      }
 
       // Three-point studio lighting tailored for gunmetal, wood, and olive polymer
       const hemi = new THREE.HemisphereLight('#e2efff', '#383e47', 1.1);
@@ -135,7 +133,6 @@ export function renderWeaponThumbnail(weaponId: PrimaryWeaponId): Promise<string
       return null;
     } finally {
       rig?.dispose();
-      envTex?.dispose();
       weaponIconPending.delete(weaponId);
     }
   })();

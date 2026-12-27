@@ -164,6 +164,8 @@ class BlockForceSoundEngine {
   private heartbeatTargetGain = 0;
   private heartbeatTargetRate = 1;
 
+  private decodeQueueScheduled = false;
+
   private ensureContext(): AudioContext | null {
     if (!this.enabled || this.volume <= 0.001) return null;
     if (typeof window === 'undefined') return null;
@@ -176,7 +178,6 @@ class BlockForceSoundEngine {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
-      this.flushDecodeQueue(this.ctx);
       return this.ctx;
     } catch {
       return null;
@@ -234,10 +235,40 @@ class BlockForceSoundEngine {
   }
 
   private flushDecodeQueue(ctx: AudioContext): void {
-    for (const key of Object.keys(AK47_SOUND_FILES)) {
-      if (this.rawBuffers.has(key) && !this.decodedBuffers.has(key) && !this.pendingDecodes.has(key)) {
-        void this.ensureDecodedBuffer(key, ctx);
+    if (this.decodeQueueScheduled) return;
+    this.decodeQueueScheduled = true;
+
+    const drainNext = () => {
+      const pendingKeys: string[] = [];
+      for (const key of Object.keys(AK47_SOUND_FILES)) {
+        if (
+          this.rawBuffers.has(key) &&
+          !this.decodedBuffers.has(key) &&
+          !this.pendingDecodes.has(key)
+        ) {
+          pendingKeys.push(key);
+          if (pendingKeys.length >= 2) break;
+        }
       }
+
+      if (pendingKeys.length === 0) {
+        this.decodeQueueScheduled = false;
+        return;
+      }
+
+      void Promise.all(pendingKeys.map((key) => this.ensureDecodedBuffer(key, ctx))).then(() => {
+        if (typeof window !== 'undefined') {
+          window.setTimeout(drainNext, 45);
+        } else {
+          this.decodeQueueScheduled = false;
+        }
+      });
+    };
+
+    if (typeof window !== 'undefined') {
+      window.setTimeout(drainNext, 80);
+    } else {
+      this.decodeQueueScheduled = false;
     }
   }
 

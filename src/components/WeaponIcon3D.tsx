@@ -1,5 +1,4 @@
 import { memo, useEffect, useState } from 'react';
-import { Crosshair } from 'lucide-react';
 import type { PrimaryWeaponId } from '../types/blockForce';
 import {
   getCachedWeaponThumbnail,
@@ -43,10 +42,11 @@ export const WeaponIcon3D = memo(function WeaponIcon3D({
   if (!src) {
     return (
       <div
-        aria-hidden="true"
-        className={`flex items-center justify-center text-[#7a828c] ${className}`}
+        className={`flex items-center justify-center text-[#9ea4ab] ${className}`}
       >
-        <Crosshair className="h-5 w-5 animate-pulse opacity-60" />
+        <span className="font-mc-ten text-[8px] leading-none tracking-wider uppercase sm:text-[10px]">
+          Loading
+        </span>
       </div>
     );
   }
