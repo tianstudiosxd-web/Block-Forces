@@ -5,7 +5,7 @@ import type {
   TouchHudLayout,
 } from '../types/blockForce';
 
-export const TOUCH_HUD_MIN_SCALE = 0.65;
+export const TOUCH_HUD_MIN_SCALE = 0.5;
 export const TOUCH_HUD_MAX_SCALE = 1.55;
 export const TOUCH_HUD_SAFE_MARGIN = 10;
 export const TOUCH_HUD_MIN_OPACITY = 0.2;
@@ -28,28 +28,39 @@ export const TOUCH_HUD_BASE_SIZES: Record<
   TouchHudControlId,
   { w: number; h: number; label: string }
 > = {
-  joystick: { w: 112, h: 112, label: 'Joystick' },
-  fire: { w: 72, h: 72, label: 'Fire' },
-  ads: { w: 54, h: 54, label: 'ADS' },
-  jump: { w: 58, h: 58, label: 'Jump' },
-  crouch: { w: 52, h: 52, label: 'Crouch' },
-  medkit: { w: 50, h: 50, label: 'Medkit' },
-  reload: { w: 50, h: 50, label: 'Reload' },
-  kit: { w: 50, h: 50, label: 'Kit' },
-  inspect: { w: 48, h: 48, label: 'Inspect' },
+  joystick: { w: 94, h: 94, label: 'Joystick' },
+  fire: { w: 58, h: 58, label: 'Fire' },
+  ads: { w: 44, h: 44, label: 'ADS' },
+  jump: { w: 46, h: 46, label: 'Jump' },
+  crouch: { w: 42, h: 42, label: 'Crouch' },
+  medkit: { w: 40, h: 40, label: 'Medkit' },
+  reload: { w: 40, h: 40, label: 'Reload' },
+  kit: { w: 40, h: 40, label: 'Kit' },
+  inspect: { w: 38, h: 38, label: 'Inspect' },
 };
 
 export const DEFAULT_TOUCH_HUD_LAYOUT: TouchHudLayout = {
-  joystick: { x: 0.14, y: 0.72, scale: 1.0, opacity: 0.85 },
-  fire: { x: 0.87, y: 0.62, scale: 1.0, opacity: 0.9 },
-  ads: { x: 0.76, y: 0.60, scale: 1.0, opacity: 0.9 },
-  jump: { x: 0.91, y: 0.42, scale: 1.0, opacity: 0.9 },
-  crouch: { x: 0.91, y: 0.80, scale: 1.0, opacity: 0.9 },
-  medkit: { x: 0.67, y: 0.43, scale: 1.0, opacity: 0.9 },
-  reload: { x: 0.76, y: 0.77, scale: 1.0, opacity: 0.9 },
-  kit: { x: 0.67, y: 0.77, scale: 1.0, opacity: 0.9 },
-  inspect: { x: 0.67, y: 0.60, scale: 1.0, opacity: 0.85 },
+  joystick: { x: 0.12, y: 0.72, scale: 1.0, opacity: 0.85 },
+  fire: { x: 0.92, y: 0.61, scale: 1.0, opacity: 0.9 },
+  ads: { x: 0.83, y: 0.58, scale: 1.0, opacity: 0.9 },
+  jump: { x: 0.92, y: 0.45, scale: 1.0, opacity: 0.9 },
+  crouch: { x: 0.92, y: 0.76, scale: 1.0, opacity: 0.9 },
+  medkit: { x: 0.75, y: 0.46, scale: 1.0, opacity: 0.9 },
+  reload: { x: 0.83, y: 0.73, scale: 1.0, opacity: 0.9 },
+  kit: { x: 0.75, y: 0.73, scale: 1.0, opacity: 0.9 },
+  inspect: { x: 0.75, y: 0.60, scale: 1.0, opacity: 0.85 },
 };
+
+/**
+ * Computes a proportional display multiplier from the smaller viewport axis so
+ * touch buttons stay compact on Android phones and balanced on tablets.
+ */
+export function getTouchViewportScale(viewportW: number, viewportH: number): number {
+  const minDim = Math.max(1, Math.min(viewportW, viewportH));
+  if (minDim <= 360) return 0.84;
+  if (minDim >= 768) return 1.0;
+  return 0.84 + ((minDim - 360) / (768 - 360)) * 0.16;
+}
 
 export function cloneDefaultTouchHudLayout(): TouchHudLayout {
   return {
@@ -118,12 +129,13 @@ export function clampTouchControlToViewport(
   const vh = Math.max(1, viewportH);
   const base = TOUCH_HUD_BASE_SIZES[id];
   const scale = Math.max(TOUCH_HUD_MIN_SCALE, Math.min(TOUCH_HUD_MAX_SCALE, cfg.scale));
+  const responsiveScale = scale * getTouchViewportScale(vw, vh);
   // Never let a single button exceed the viewport minus safe margins
   const maxFitScale = Math.min(
     (vw - margin * 2) / base.w,
     (vh - margin * 2) / base.h,
   );
-  const effectiveScale = Math.max(0.4, Math.min(scale, maxFitScale));
+  const effectiveScale = Math.max(0.35, Math.min(responsiveScale, maxFitScale));
   const width = base.w * effectiveScale;
   const height = base.h * effectiveScale;
 

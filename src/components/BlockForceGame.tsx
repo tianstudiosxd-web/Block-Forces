@@ -10343,7 +10343,7 @@ export function BlockForceGame({
       viewport.width,
       viewport.height,
     );
-    const maxR = Math.max(24, (40 * joyRect.width) / 112);
+    const maxR = Math.max(18, joyRect.width * 0.3);
     const dx = e.clientX - inputRef.current.joyOriginX;
     const dy = e.clientY - inputRef.current.joyOriginY;
     const dist = Math.hypot(dx, dy);
@@ -11258,7 +11258,7 @@ export function BlockForceGame({
                   alt={tacticalKit.name}
                   className="h-[48%] w-[48%] object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)]"
                 />
-                <span className="font-mc-ten text-[10px] leading-none text-white tabular-nums">
+                <span className="font-mc-ten text-[8px] leading-none text-white tabular-nums">
                   {hud.kitCharges}
                 </span>
               </button>
@@ -11281,7 +11281,7 @@ export function BlockForceGame({
                   height: r.height,
                   opacity: r.opacity,
                 }}
-                className="ore-btn-stone font-mc-ten fixed z-20 flex cursor-pointer items-center justify-center text-[11px] uppercase"
+                className="ore-btn-stone font-mc-ten fixed z-20 flex cursor-pointer items-center justify-center text-[9px] uppercase"
               >
                 Jump
               </button>
@@ -11310,7 +11310,7 @@ export function BlockForceGame({
                 aria-label="Crouch"
                 className={`${
                   crouchActive ? 'ore-btn-green' : 'ore-btn-stone'
-                } font-mc-ten fixed z-20 flex cursor-pointer items-center justify-center text-[10px] uppercase`}
+                } font-mc-ten fixed z-20 flex cursor-pointer items-center justify-center text-[7px] leading-none uppercase`}
               >
                 Crouch
               </button>
@@ -11344,7 +11344,7 @@ export function BlockForceGame({
                   alt="Medkit"
                   className="h-[44%] w-[44%] object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
                 />
-                <span className="font-mc-ten text-[10px] leading-none text-white tabular-nums">
+                <span className="font-mc-ten text-[8px] leading-none text-white tabular-nums">
                   {hud.medkits}
                 </span>
               </button>

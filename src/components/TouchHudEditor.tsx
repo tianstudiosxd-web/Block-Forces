@@ -208,14 +208,14 @@ export function TouchHudEditor({
     }
     if (id === 'jump') {
       return (
-        <div className="ore-btn-stone font-mc-ten flex h-full w-full items-center justify-center text-[11px] uppercase">
+        <div className="ore-btn-stone font-mc-ten flex h-full w-full items-center justify-center text-[9px] uppercase">
           Jump
         </div>
       );
     }
     if (id === 'crouch') {
       return (
-        <div className="ore-btn-stone font-mc-ten flex h-full w-full items-center justify-center text-[10px] uppercase">
+        <div className="ore-btn-stone font-mc-ten flex h-full w-full items-center justify-center text-[7px] leading-none uppercase">
           Crouch
         </div>
       );
@@ -227,7 +227,7 @@ export function TouchHudEditor({
             alt="Medkit"
             className="h-[44%] w-[44%] object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
           />
-          <span className="font-mc-ten text-[9px] leading-none text-white">2</span>
+          <span className="font-mc-ten text-[8px] leading-none text-white">2</span>
         </div>
       );
     }
@@ -242,7 +242,7 @@ export function TouchHudEditor({
       return (
         <div className="ore-btn-stone flex h-full w-full flex-col items-center justify-center">
           <Box className="h-[36%] w-[36%] text-[#ffd24d]" />
-          <span className="font-mc-ten text-[9px] leading-none text-white">5</span>
+          <span className="font-mc-ten text-[8px] leading-none text-white">5</span>
         </div>
       );
     }
