@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { ArenaCollider } from './blockForceScene';
 import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
 import { HollowVoxelGridBuilder } from './voxelMeshBuilder';
-import { getArenaTerrainY, isOnBastionDirtPath, isOnVillageTrail } from './arenaTerrain';
+import { getArenaTerrainY } from './arenaTerrain';
 
 export interface ArenaNatureBuild {
   group: THREE.Group;
@@ -508,7 +508,6 @@ export function createArenaNatureLayer(options: {
     // Keep trees off beaches/ocean and out of house/spawn exclusion pads
     if (baseY < 1) return;
     if (!spec.ignoreExclude && isInsideExcludeZone(bx, bz, 0.8)) return;
-    if (!spec.ignoreTrail && (isOnVillageTrail(bx + 0.5, bz + 0.5) || isOnBastionDirtPath(bx + 0.5, bz + 0.5))) return;
 
     placedTrees.push(spec);
 
@@ -686,7 +685,6 @@ export function createArenaNatureLayer(options: {
     const baseY = getArenaTerrainY(bush.x, bush.z);
     if (baseY < 1) continue;
     if (isInsideExcludeZone(bush.x, bush.z, 0.2)) continue;
-    if (isOnVillageTrail(bush.x + 0.5, bush.z + 0.5) || isOnBastionDirtPath(bush.x + 0.5, bush.z + 0.5)) continue;
     const leafMat = bush.kind === 'birch' ? birchLeavesMat : bush.kind === 'spruce' ? spruceLeavesMat : oakLeavesMat;
     const r = bush.size;
     for (let dx = -r; dx <= r; dx++) {
@@ -736,9 +734,8 @@ export function createArenaNatureLayer(options: {
 
   const grassLimit = arenaHalf - 5.5;
   const isGroundClearForGrass = (x: number, z: number, topY: number, margin: number): boolean => {
-    if (topY < 1) return false; // Keep grass off water and sandy beaches
+    if (topY < 1) return false; // Keep grass off water and beaches
     if (Math.abs(x) > grassLimit || Math.abs(z) > grassLimit) return false;
-    if (isOnVillageTrail(x, z) || isOnBastionDirtPath(x, z)) return false;
     // Skip steep cliff edges so grass doesn't hover off ledges
     const ix = Math.floor(x);
     const iz = Math.floor(z);

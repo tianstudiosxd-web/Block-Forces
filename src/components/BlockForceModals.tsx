@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Crosshair,
+  Lock,
   Mail,
   MailOpen,
   Maximize2,
@@ -53,12 +54,10 @@ import { BlockKitIcon3D } from './BlockKitIcon3D';
 import { WeaponIcon3D } from './WeaponIcon3D';
 import modeSkirmishPreview from '../assets/images/mode_skirmish_preview_1798354196977.jpg';
 import modeRangePreview from '../assets/images/mode_range_preview_1798354195719.jpg';
-import mapBastionIslandPreview from '../assets/images/map_bastion_island_1798354196800.jpg';
-import mapCargoDepotPreview from '../assets/images/map_cargo_depot_1798354197811.jpg';
+import mapFlatWorldPreview from '../assets/images/map_flat_world_preview_1798359802654.jpg';
 
 const MAP_PREVIEW_IMAGES: Record<ArenaMapId, string> = {
-  emerald_island: mapBastionIslandPreview,
-  cargo_depot: mapCargoDepotPreview,
+  flat_world: mapFlatWorldPreview,
 };
 
 function OreModalShell({
@@ -137,7 +136,7 @@ function OreModalShell({
 export function ModeSelectModal({
   selectedMode,
   onSelectMode,
-  selectedMap = 'emerald_island',
+  selectedMap = 'flat_world',
   onSelectMap,
   onClose,
 }: {
@@ -148,7 +147,9 @@ export function ModeSelectModal({
   onClose: () => void;
 }) {
   const [step, setStep] = useState<'mode' | 'map'>('mode');
-  const [chosenMode, setChosenMode] = useState<GameModeId | null>(selectedMode);
+  const [chosenMode, setChosenMode] = useState<GameModeId | null>(
+    selectedMode === 'target_range' ? 'target_range' : null,
+  );
 
   const modes: Array<{
     id: GameModeId;
@@ -159,25 +160,27 @@ export function ModeSelectModal({
     icon: React.ReactNode;
     preview: string;
     primary?: boolean;
+    locked?: boolean;
   }> = [
     {
       id: 'skirmish',
       title: 'Skirmish Arena',
-      subtitle: 'Bot Combat',
-      detail: 'Battle waves of voxel raider bots inside the arena with your equipped weapons and tactical kit.',
-      color: 'bg-[#3c8527]',
-      icon: <Shield className="h-5 w-5 sm:h-6 sm:w-6" />,
+      subtitle: 'Locked',
+      detail: 'Bot combat mode is currently locked while the arena is being rebuilt.',
+      color: 'bg-[#464a50]',
+      icon: <Lock className="h-5 w-5 sm:h-6 sm:w-6" />,
       preview: modeSkirmishPreview,
-      primary: true,
+      locked: true,
     },
     {
       id: 'target_range',
       title: 'Target Range',
       subtitle: 'Training',
-      detail: 'Practice shooting against moving redstone targets with no timer and no points earned.',
+      detail: 'Practice shooting against smooth moving redstone targets on Flat World.',
       color: 'bg-[#2d5d9f]',
       icon: <Crosshair className="h-5 w-5 sm:h-6 sm:w-6" />,
       preview: modeRangePreview,
+      primary: true,
     },
   ];
 
@@ -218,12 +221,16 @@ export function ModeSelectModal({
         {step === 'mode' ? (
           <div className="grid grid-cols-2 gap-3 sm:gap-4">
             {modes.map((m) => {
-              const isSelected = selectedMode === m.id;
+              const isLocked = Boolean(m.locked);
+              const isSelected = !isLocked && selectedMode === m.id;
               return (
                 <button
                   key={m.id}
                   type="button"
+                  disabled={isLocked}
+                  aria-disabled={isLocked}
                   onClick={() => {
+                    if (isLocked) return;
                     soundEngine.playClick();
                     setChosenMode(m.id);
                     onSelectMode(m.id);
@@ -233,10 +240,12 @@ export function ModeSelectModal({
                       onClose();
                     }
                   }}
-                  className={`group flex ${cardHeightClass} w-full cursor-pointer flex-col gap-2 overflow-hidden p-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] sm:gap-2.5 sm:p-4 ${
-                    isSelected
-                      ? 'border-[3px] border-[#63c241] bg-[#262d26]'
-                      : 'ore-inset hover:bg-[#323438]'
+                  className={`group flex ${cardHeightClass} w-full flex-col gap-2 overflow-hidden p-3 text-left transition-colors focus:outline-none sm:gap-2.5 sm:p-4 ${
+                    isLocked
+                      ? 'ore-inset cursor-not-allowed opacity-75'
+                      : isSelected
+                        ? 'cursor-pointer border-[3px] border-[#63c241] bg-[#262d26] focus-visible:ring-2 focus-visible:ring-[#63c241]'
+                        : 'ore-inset cursor-pointer hover:bg-[#323438] focus-visible:ring-2 focus-visible:ring-[#63c241]'
                   }`}
                 >
                   <div className="flex shrink-0 flex-col items-start gap-1.5 sm:gap-2">
@@ -249,7 +258,11 @@ export function ModeSelectModal({
                       <h3 className="font-mc-ten text-sm leading-tight tracking-wide text-white uppercase [text-shadow:0_2px_0_#141516] sm:text-lg">
                         {m.title}
                       </h3>
-                      <p className="font-mc-ten text-[10px] leading-none tracking-wide text-[#8fe06a] sm:text-xs">
+                      <p
+                        className={`font-mc-ten text-[10px] leading-none tracking-wide sm:text-xs ${
+                          isLocked ? 'text-[#9ea4ab]' : 'text-[#8fe06a]'
+                        }`}
+                      >
                         {m.subtitle}
                       </p>
                     </div>
@@ -261,8 +274,19 @@ export function ModeSelectModal({
                       alt={`${m.title} preview`}
                       referrerPolicy="no-referrer"
                       draggable={false}
-                      className="h-full w-full object-cover object-center transition-transform duration-200 group-hover:scale-105"
+                      className={`h-full w-full object-cover object-center ${
+                        isLocked
+                          ? 'grayscale brightness-50'
+                          : 'transition-transform duration-200 group-hover:scale-105'
+                      }`}
                     />
+                    {isLocked && (
+                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/35">
+                        <div className="ore-frame flex h-9 w-9 items-center justify-center bg-[#23252a]/90 text-[#d0d5dd] sm:h-10 sm:w-10">
+                          <Lock className="h-4 w-4 sm:h-5 sm:w-5" />
+                        </div>
+                      </div>
+                    )}
                     <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_12px_rgba(0,0,0,0.45)]" />
                   </div>
 
@@ -271,11 +295,22 @@ export function ModeSelectModal({
                       {m.detail}
                     </p>
                     <div
-                      className={`flex min-h-[34px] w-full items-center justify-center px-3 py-1 font-mc-ten text-xs tracking-wider uppercase sm:min-h-[38px] sm:text-sm ${
-                        isSelected || m.primary ? 'ore-btn-green' : 'ore-btn-stone'
+                      className={`flex min-h-[34px] w-full items-center justify-center gap-1.5 px-3 py-1 font-mc-ten text-xs tracking-wider uppercase sm:min-h-[38px] sm:text-sm ${
+                        isLocked
+                          ? 'ore-btn-stone opacity-70'
+                          : isSelected || m.primary
+                            ? 'ore-btn-green'
+                            : 'ore-btn-stone'
                       }`}
                     >
-                      Select
+                      {isLocked ? (
+                        <>
+                          <Lock className="h-3.5 w-3.5" />
+                          Locked
+                        </>
+                      ) : (
+                        'Select'
+                      )}
                     </div>
                   </div>
                 </button>
@@ -283,7 +318,7 @@ export function ModeSelectModal({
             })}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:gap-4">
+          <div className="flex justify-center">
             {ARENA_MAPS.map((mapSpec) => {
               const active = selectedMap === mapSpec.id;
               return (
@@ -295,7 +330,7 @@ export function ModeSelectModal({
                     onSelectMap?.(mapSpec.id);
                     onClose();
                   }}
-                  className={`group flex ${cardHeightClass} w-full cursor-pointer flex-col gap-2 overflow-hidden p-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] sm:gap-2.5 sm:p-4 ${
+                  className={`group flex ${cardHeightClass} w-[calc(50%-6px)] cursor-pointer flex-col gap-2 overflow-hidden p-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] sm:w-[calc(50%-8px)] sm:gap-2.5 sm:p-4 ${
                     active
                       ? 'border-[3px] border-[#63c241] bg-[#262d26]'
                       : 'ore-inset hover:bg-[#323438]'

@@ -176,7 +176,7 @@ export function BlockForceMenu({
       onCancelQueue?.();
       return;
     }
-    if (!selectedMode) {
+    if (!selectedMode || selectedMode === 'skirmish') {
       openModal('modes');
       return;
     }
@@ -702,8 +702,9 @@ export function BlockForceMenu({
       {activeModal === 'modes' && (
         <ModeSelectModal
           selectedMode={selectedMode}
-          selectedMap={account.settings.selectedMap ?? 'emerald_island'}
+          selectedMap={account.settings.selectedMap ?? 'flat_world'}
           onSelectMode={(mode) => {
+            if (mode === 'skirmish') return;
             setSelectedMode(mode);
           }}
           onSelectMap={(mapId) => {

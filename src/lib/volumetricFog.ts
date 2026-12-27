@@ -169,8 +169,8 @@ const VOL_FOG_FRAG_MIX = /* glsl */ `
     }
     heightInt = clamp(heightInt, 0.0, 2.2);
 
-    // Preserve close-quarters combat sharpness while enveloping mid/far distances in luminous Eclipse haze
-    float nearRamp = smoothstep(3.8, 22.0, rayDist);
+    // Preserve close & mid-range arena sharpness while softly tinting distant trees & horizon
+    float nearRamp = smoothstep(10.0, 42.0, rayDist);
     float groundOptical = 0.0;
     float mistMod = 1.0;
     if (nearRamp > 0.0) {
@@ -179,12 +179,12 @@ const VOL_FOG_FRAG_MIX = /* glsl */ `
       vec2 wind = vec2(uFogTime * 0.015, uFogTime * 0.008);
       float mistA = texture2D(uFogNoiseTex, midPt.xz * 0.015 + wind + vec2(midPt.y * 0.022, 0.0)).r;
       float mistB = texture2D(uFogNoiseTex, nearPt.xz * 0.026 - wind * 1.35).g;
-      mistMod = mix(0.74, 1.36, mistA * 0.62 + mistB * 0.38);
+      mistMod = mix(0.80, 1.24, mistA * 0.62 + mistB * 0.38);
       groundOptical = uFogGroundDensity * rayDist * heightInt * mistMod * nearRamp;
     }
-    float aerialOptical = uFogGlobalDensity * rayDist * smoothstep(10.0, 46.0, rayDist);
+    float aerialOptical = uFogGlobalDensity * rayDist * smoothstep(22.0, 75.0, rayDist);
     float opticalDepth = groundOptical + aerialOptical;
-    float fogAmount = clamp(1.0 - exp(-opticalDepth), 0.0, 0.96);
+    float fogAmount = clamp(1.0 - exp(-opticalDepth), 0.0, 0.84);
 
     // Exact Eclipse V8.5.3 fogPhase + phaseRayleigh + BLOOMY_FOG = 0.5
     float forwardPhase = eclipseFogPhase(cosTheta);
@@ -234,8 +234,8 @@ const MIST_LAYER_FRAGMENT = /* glsl */ `
     vec3 V = toFrag / max(dist, 0.0001);
     vec3 L = normalize(uFogSunDir);
 
-    float innerFade = smoothstep(8.5, 28.0, dist);
-    float outerFade = 1.0 - smoothstep(105.0, 210.0, dist);
+    float innerFade = smoothstep(16.0, 44.0, dist);
+    float outerFade = 1.0 - smoothstep(115.0, 220.0, dist);
     if (innerFade * outerFade < 0.004) discard;
 
     float viewGrazing = pow(clamp(abs(dot(normalize(vWorldNormal), V)), 0.0, 1.0), 0.78);
@@ -243,15 +243,15 @@ const MIST_LAYER_FRAGMENT = /* glsl */ `
     if (baseMask < 0.003) discard;
 
     float arenaDist = length(vWorldPos.xz);
-    float basinMask = smoothstep(6.0, 23.0, arenaDist);
-    float preAlpha = baseMask * (0.28 + 0.72 * basinMask);
+    float basinMask = smoothstep(18.0, 38.0, arenaDist);
+    float preAlpha = baseMask * (0.14 + 0.86 * basinMask);
     if (preAlpha < 0.003) discard;
 
     vec2 uv1 = vWorldPos.xz * uNoiseScale + vec2(uFogTime * 0.014, uFogTime * 0.007) + uSeedOffset;
     vec2 uv2 = vWorldPos.xz * (uNoiseScale * 1.95) - vec2(uFogTime * 0.011, -uFogTime * 0.013) - uSeedOffset * 0.5;
     float n1 = texture2D(uFogNoiseTex, uv1).r;
     float n2 = texture2D(uFogNoiseTex, uv2).g;
-    float wisp = smoothstep(0.32, 0.78, n1 * 0.62 + n2 * 0.38);
+    float wisp = smoothstep(0.36, 0.80, n1 * 0.62 + n2 * 0.38);
     float alpha = preAlpha * wisp;
     if (alpha < 0.003) discard;
 
@@ -261,7 +261,7 @@ const MIST_LAYER_FRAGMENT = /* glsl */ `
     vec3 mistCol = mix(uFogBaseColor * 1.04, uFogSunColor, clamp(sunReflect * 0.65, 0.0, 0.85));
     mistCol += uFogSunRimColor * pow(max(cosTheta, 0.0), 5.5) * 0.38;
 
-    gl_FragColor = vec4(mistCol, clamp(alpha, 0.0, 0.42));
+    gl_FragColor = vec4(mistCol, clamp(alpha, 0.0, 0.22));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -407,9 +407,9 @@ export function createVolumetricFogSystem(
     uFogSunColor: { value: sunScatterColor },
     uFogSunRimColor: { value: sunRimColor },
     uFogHeightBase: { value: -0.35 },
-    uFogHeightFalloff: { value: options.heightFalloff ?? 0.22 },
-    uFogGroundDensity: { value: options.groundDensity ?? 0.0145 },
-    uFogGlobalDensity: { value: options.globalDensity ?? 0.0048 },
+    uFogHeightFalloff: { value: options.heightFalloff ?? 0.28 },
+    uFogGroundDensity: { value: options.groundDensity ?? 0.0046 },
+    uFogGlobalDensity: { value: options.globalDensity ?? 0.0022 },
     uFogTime: { value: 0 },
     uFogNoiseTex: { value: noiseTex },
   };
@@ -477,13 +477,13 @@ export function createVolumetricFogSystem(
 
     const strataConfigs = options.isMobile
       ? [
-          { y: 0.35, opacity: 0.24, scale: 0.015, seed: 0.12 },
-          { y: 1.45, opacity: 0.16, scale: 0.011, seed: 0.58 },
+          { y: 0.30, opacity: 0.10, scale: 0.015, seed: 0.12 },
+          { y: 1.35, opacity: 0.06, scale: 0.011, seed: 0.58 },
         ]
       : [
-          { y: 0.28, opacity: 0.24, scale: 0.016, seed: 0.11 },
-          { y: 1.15, opacity: 0.18, scale: 0.012, seed: 0.43 },
-          { y: 2.35, opacity: 0.12, scale: 0.009, seed: 0.79 },
+          { y: 0.22, opacity: 0.11, scale: 0.016, seed: 0.11 },
+          { y: 1.05, opacity: 0.08, scale: 0.012, seed: 0.43 },
+          { y: 2.20, opacity: 0.05, scale: 0.009, seed: 0.79 },
         ];
 
     for (let i = 0; i < strataConfigs.length; i++) {
@@ -515,7 +515,7 @@ export function createVolumetricFogSystem(
       group.add(mesh);
     }
 
-    // ── 2. Volumetric Diagonal Crepuscular Sunbeams (God-Rays) Past Towers & Foliage ──
+    // ── 2. Volumetric Diagonal Crepuscular Sunbeams (3D Shafts Through Spruce Groves) ──
     const beamUnitGeo = new THREE.PlaneGeometry(1, 1);
     disposables.push(beamUnitGeo);
 
@@ -534,17 +534,20 @@ export function createVolumetricFogSystem(
       strength: number;
       seed: number;
     }> = [
-      // Past watchtower corners & flanking tree canopies
-      { x: 17.5, y: 8.5, z: 16.5, width: 7.5, length: 30, strength: 0.145, seed: 0.15 },
-      { x: -16.5, y: 8.5, z: 17.5, width: 7.0, length: 28, strength: 0.125, seed: 0.42 },
-      { x: 16.5, y: 8.5, z: -17.5, width: 7.0, length: 28, strength: 0.12, seed: 0.68 },
-      { x: -17.5, y: 8.5, z: -16.5, width: 8.0, length: 32, strength: 0.135, seed: 0.91 },
-      // Broad golden atmospheric shaft grazing the center citadel horizon
-      { x: 8.0, y: 11.0, z: 9.0, width: 11.5, length: 34, strength: 0.085, seed: 0.27 },
-      { x: -7.5, y: 10.5, z: -8.5, width: 10.5, length: 32, strength: 0.08, seed: 0.54 },
+      // Slicing past the tall South-East & East flank spruce pines toward the meadow
+      { x: 24.5, y: 11.5, z: 22.0, width: 8.5, length: 34, strength: 0.22, seed: 0.15 },
+      { x: 21.5, y: 11.0, z: -8.5, width: 7.5, length: 30, strength: 0.19, seed: 0.34 },
+      { x: 14.0, y: 12.0, z: 27.5, width: 8.0, length: 32, strength: 0.21, seed: 0.52 },
+      // West & North perimeter pine gaps illuminated from above
+      { x: -22.5, y: 11.0, z: 13.0, width: 7.8, length: 30, strength: 0.185, seed: 0.68 },
+      { x: -19.5, y: 11.5, z: -23.0, width: 8.5, length: 32, strength: 0.19, seed: 0.84 },
+      { x: 18.0, y: 11.5, z: -24.5, width: 7.5, length: 30, strength: 0.175, seed: 0.91 },
+      // Broad gentle atmospheric shafts sweeping across the central clearing
+      { x: 7.5, y: 12.5, z: 8.5, width: 12.5, length: 36, strength: 0.135, seed: 0.27 },
+      { x: -8.5, y: 12.0, z: -9.5, width: 11.5, length: 34, strength: 0.125, seed: 0.59 },
     ];
 
-    const activeBeams = options.isMobile ? beamSpecs.slice(0, 4) : beamSpecs;
+    const activeBeams = options.isMobile ? beamSpecs.slice(0, 5) : beamSpecs;
     for (let bi = 0; bi < activeBeams.length; bi++) {
       const b = activeBeams[bi];
       const beamMat = new THREE.ShaderMaterial({

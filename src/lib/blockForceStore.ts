@@ -190,18 +190,11 @@ export const TACTICAL_KITS: TacticalKitSpec[] = [
 
 export const ARENA_MAPS: ArenaMapSpec[] = [
   {
-    id: 'emerald_island',
-    name: 'Bastion Island',
-    subtitle: 'Timber Village & Cliffs',
-    detail: 'Rolling green hills, wooden cabins, mossy stone towers, and coastal sightlines.',
+    id: 'flat_world',
+    name: 'Flat World',
+    subtitle: 'Custom Ocean Island',
+    detail: 'Flat grass island in the open sea with pro-builder spruce pines, natural boulders, and training range.',
     accent: '#63c241',
-  },
-  {
-    id: 'cargo_depot',
-    name: 'Cargo Depot',
-    subtitle: 'Tactical Container Yard',
-    detail: 'Steel shipping containers, security bunkers, central catwalk bridge, and crisp flank lanes.',
-    accent: '#f59e0b',
   },
 ];
 
@@ -386,7 +379,7 @@ export function createDefaultSettings(): GameSettings {
     showFps: false,
     showKeybindGuide: true,
     cameraMode: 'fps',
-    selectedMap: 'emerald_island',
+    selectedMap: 'flat_world',
     touchHud: cloneDefaultTouchHudLayout(),
   };
 }
@@ -544,6 +537,11 @@ export function loadAccount(): PlayerAccount | null {
             (parsed.settings?.cameraMode === 'tpp' || parsed.settings?.cameraMode === 'front')
               ? parsed.settings.cameraMode
               : 'fps',
+          selectedMap:
+            parsed.settings?.selectedMap &&
+            ARENA_MAPS.some((m) => m.id === parsed.settings?.selectedMap)
+              ? parsed.settings.selectedMap
+              : 'flat_world',
           touchHud: sanitizeTouchHudLayout(parsed.settings?.touchHud),
         };
       })(),

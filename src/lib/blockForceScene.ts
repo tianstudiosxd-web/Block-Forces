@@ -25,20 +25,13 @@ import {
   pickBotArmorPreset,
 } from './armorModel';
 import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
-import { createArenaNatureLayer } from './arenaFoliage';
-import { HollowBoxBatchBuilder, HollowVoxelGridBuilder } from './voxelMeshBuilder';
 import {
   ARENA_HALF,
-  HOUSE_PADS,
   PLAYABLE_BOUND,
-  SPAWN_ZONES,
   getArenaTerrainY,
-  isOnVillageTrail,
   setActiveArenaMap,
 } from './arenaTerrain';
-import { ECLIPSE_CONSTANTS, createLanternHaloTexture } from './eclipseShaderUtils';
-import { buildBastionIslandArena } from './bastionIslandBuilder';
-import { buildCargoDepotArena } from './cargoDepotBuilder';
+import { buildFlatWorldArena } from './flatWorldBuilder';
 
 let cachedSoftwareWebGL: boolean | null = null;
 
@@ -1656,7 +1649,7 @@ export function createFirstPersonBodyRig(
     handWidthScale: tppHandWidthScale,
     scaleMultiplier: preset.scaleMultiplier,
     castShadow: true,
-    receiveShadow: false,
+    receiveShadow: true,
   })
     .then((rig) => {
       if (disposed) {
@@ -2271,7 +2264,7 @@ export function createEnemyBot(
     handWidthScale: botHandWidthScale,
     scaleMultiplier: preset.scaleMultiplier,
     castShadow: true,
-    receiveShadow: false,
+    receiveShadow: true,
   })
     .then((rig) => {
       if (disposed || weaponDetached) {
@@ -3005,11 +2998,9 @@ export function createFlashbangMesh(): {
 
 export function createBlockForceArena(
   maxAnisotropy = 4,
-  mapId: ArenaMapId = 'emerald_island',
+  mapId: ArenaMapId = 'flat_world',
 ): ArenaBuild {
   setActiveArenaMap(mapId);
-  const group = new THREE.Group();
-  const colliders: ArenaCollider[] = [];
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
   const texs: THREE.Texture[] = [];
@@ -3028,20 +3019,8 @@ export function createBlockForceArena(
   const rawStoneMat = loadMat('stone', 0.92, 0.03);
   const andesiteMat = loadMat('andesite', 0.9, 0.04);
   const mossBlockMat = loadMat('moss_block', 0.96, 0.01);
-  const oakMat = loadMat('oak_planks', 0.84, 0.02);
-  const sprucePlanksMat = loadMat('spruce_planks', 0.86, 0.02);
-  const sandMat = loadMat('sand', 0.96, 0.01);
   const dirtMat = loadMat('dirt', 0.96, 0.01);
-  const grassSideMat = loadMat('grass_trim', 0.93, 0.01);
-  const grassTopMat = loadMat('grass_top', 0.94, 0.01);
-  const grassBlockMats: THREE.Material[] = [
-    grassSideMat,
-    grassSideMat,
-    grassTopMat,
-    dirtMat,
-    grassSideMat,
-    grassSideMat,
-  ];
+
   const spruceSideMat = loadMat('spruce_log', 0.92, 0.02);
   const spruceTopMat = loadMat('spruce_log_top', 0.9, 0.02);
   const spruceMats: THREE.Material[] = [
@@ -3052,123 +3031,24 @@ export function createBlockForceArena(
     spruceSideMat,
     spruceSideMat,
   ];
-  const crateSideMat = loadMat('crate', 0.86, 0.04);
-  const crateTopMat = loadMat('crate_top', 0.86, 0.04);
-  const crateMats: THREE.Material[] = [
-    crateSideMat,
-    crateSideMat,
-    crateTopMat,
-    crateTopMat,
-    crateSideMat,
-    crateSideMat,
-  ];
-  const haySideMat = loadMat('hay_block_side', 0.94, 0.01);
-  const hayTopMat = loadMat('hay_block_top', 0.94, 0.01);
-  const hayMats: THREE.Material[] = [
-    haySideMat,
-    haySideMat,
-    hayTopMat,
-    hayTopMat,
-    haySideMat,
-    haySideMat,
-  ];
-  const deepslateMat = loadMat('deepslate_tiles', 0.72, 0.14);
 
-  const glowTex = createPixelBlockTexture('glowstone', maxAnisotropy);
-  texs.push(glowTex);
-  const lanternMat = new THREE.MeshStandardMaterial({
-    map: glowTex,
-    emissive: new THREE.Color(ECLIPSE_CONSTANTS.COLORS.lanternEmissive),
-    emissiveIntensity: 1.55,
-    roughness: 0.48,
-    metalness: 0.04,
-  });
-  mats.push(lanternMat);
-
-  // Zero-overhead additive bloom halo sprites for glowing lanterns (replaces full-screen bloom pass)
-  const lanternHaloTex = createLanternHaloTexture(96);
-  texs.push(lanternHaloTex);
-  const lanternHaloMat = new THREE.SpriteMaterial({
-    map: lanternHaloTex,
-    transparent: true,
-    opacity: 0.72,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    toneMapped: false,
-  });
-  mats.push(lanternHaloMat);
-
-  if (mapId === 'cargo_depot') {
-    const grateMat = loadMat('steel_grate', 0.48, 0.68);
-    const hazardMat = loadMat('hazard_stripe', 0.65, 0.24);
-    const glassTex = createPixelBlockTexture('tinted_glass', maxAnisotropy);
-    texs.push(glassTex);
-    const glassMat = new THREE.MeshStandardMaterial({
-      map: glassTex,
-      transparent: true,
-      opacity: 0.94,
-      depthWrite: false,
-      roughness: 0.14,
-      metalness: 0.35,
-    });
-    mats.push(glassMat);
-    const lampTex = createPixelBlockTexture('bunker_lamp', maxAnisotropy);
-    texs.push(lampTex);
-    const bunkerLampMat = new THREE.MeshStandardMaterial({
-      map: lampTex,
-      emissive: new THREE.Color('#fff2d4'),
-      emissiveIntensity: 1.5,
-      roughness: 0.35,
-      metalness: 0.15,
-    });
-    mats.push(bunkerLampMat);
-
-    const depot = buildCargoDepotArena(maxAnisotropy, {
-      crateMats,
-      steelGrateMat: grateMat,
-      hazardMat,
-      bunkerLampMat,
-      glassMat,
-    });
-
-    return {
-      group: depot.group,
-      colliders: depot.colliders,
-      dispose: () => {
-        depot.dispose();
-        geos.forEach((g) => g.dispose());
-        mats.forEach((m) => m.dispose());
-        texs.forEach((t) => t.dispose());
-      },
-    };
-  }
-
-  const bastion = buildBastionIslandArena(maxAnisotropy, {
+  const flatWorld = buildFlatWorldArena(maxAnisotropy, {
     stoneMat,
     mossyMat,
     cobbleMat,
     rawStoneMat,
     andesiteMat,
     mossBlockMat,
-    oakMat,
-    sprucePlanksMat,
-    sandMat,
     dirtMat,
-    grassBlockMats,
     spruceMats,
-    crateMats,
-    hayMats,
-    deepslateMat,
-    lanternMat,
-    lanternHaloMat,
   });
 
   return {
-    group: bastion.group,
-    colliders: bastion.colliders,
-    update: bastion.update,
+    group: flatWorld.group,
+    colliders: flatWorld.colliders,
+    update: flatWorld.update,
     dispose: () => {
-      bastion.dispose();
+      flatWorld.dispose();
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
       texs.forEach((t) => t.dispose());

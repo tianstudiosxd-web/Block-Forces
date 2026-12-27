@@ -6,7 +6,7 @@ export type TacticalKitId =
   | 'tnt_charge'
   | 'frag_grenade'
   | 'flashbang';
-export type ArenaMapId = 'emerald_island' | 'cargo_depot';
+export type ArenaMapId = 'flat_world';
 
 export type ArmorVestId = 'none' | 'ala_spc' | 'emr_6b45' | 'lbt_6094';
 export type ArmorHelmetId = 'none' | 'cap_black' | 'ocf_gpnvg18' | 'maska1_killa';

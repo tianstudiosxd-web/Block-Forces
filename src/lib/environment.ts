@@ -85,8 +85,10 @@ export interface EnvironmentOptions {
   isMobile?: boolean;
   /** Skip the default flat square grass slab when the arena builds its own organic 3D island. */
   skipGroundIsland?: boolean;
-  /** Skip the surrounding ocean and seabed for landlocked industrial maps like Cargo Depot. */
+  /** Skip the surrounding ocean and seabed for landlocked maps. */
   skipOcean?: boolean;
+  /** Exact shoreline bounds override so water & coastal foam align seamlessly with custom island geometry. */
+  boundsOverride?: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
 // Pre-allocated scratch math helpers so render-loop updates generate zero GC pressure
@@ -244,37 +246,62 @@ function createWaterNormalTexture(): THREE.DataTexture {
   return tex;
 }
 
-/**
- * Generates a crisp layered square sun texture matching the initial tool menu thumbnail
- * (rendered rotated 45° in 3D space so diagonal diamond edges remain razor-sharp).
- */
-function createMinecraftSunTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+const SUN_DISC_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
 
-  ctx.clearRect(0, 0, size, size);
+const SUN_DISC_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uOpacity;
+  uniform vec3 uCoreColor;
+  uniform vec3 uLimbColor;
+  uniform vec3 uCoronaColor;
+  uniform float uTime;
 
-  ctx.fillStyle = 'rgba(255, 224, 140, 0.20)';
-  ctx.fillRect(10, 10, 108, 108);
-  ctx.fillStyle = '#ffe59c';
-  ctx.fillRect(18, 18, 92, 92);
-  ctx.fillStyle = '#fff8e2';
-  ctx.fillRect(30, 30, 68, 68);
-  ctx.fillStyle = '#fffdf4';
-  ctx.fillRect(38, 38, 52, 52);
+  varying vec2 vUv;
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearFilter;
-  texture.anisotropy = maxAnisotropy;
-  texture.generateMipmaps = false;
-  texture.needsUpdate = true;
-  return texture;
-}
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r >= 1.0) discard;
+
+    // Realistic angular solar disc radius inside soft atmospheric billboard
+    float discR = 0.255;
+    float edgeBlur = 0.011;
+    float discMask = 1.0 - smoothstep(discR - edgeBlur, discR + edgeBlur, r);
+
+    // Physical solar limb darkening: mu = cos(angle from solar center)
+    float normR = clamp(r / discR, 0.0, 1.0);
+    float mu = sqrt(max(1.0 - normR * normR, 0.0));
+    float limb = pow(mu, 0.46);
+
+    // Photosphere color: warm sunlit ivory core shading smoothly into rich amber-gold rim
+    vec3 photosphere = mix(uLimbColor, uCoreColor, limb);
+    // Subtle chromosphere shimmer at the solar rim
+    float rimWarmth = smoothstep(0.55, 0.98, normR) * discMask;
+    photosphere += vec3(0.18, 0.07, -0.02) * rimWarmth;
+
+    // Smooth inner solar glow + multi-layered atmospheric Mie aureole (never harsh or blinding)
+    float innerGlow = exp(-max(r - discR * 0.72, 0.0) * 10.5) * 0.42;
+    float outerHalo = exp(-r * 3.85) * 0.22 * smoothstep(1.0, 0.56, r);
+    // Faint realistic atmospheric refraction streak along horizon axis
+    float horizStreak = pow(max(1.0 - abs(p.y) * 5.2, 0.0), 3.0) * exp(-r * 4.4) * 0.09;
+
+    float coronaAlpha = clamp((innerGlow + outerHalo + horizStreak) * smoothstep(1.0, 0.72, r), 0.0, 1.0);
+    float alpha = clamp(max(discMask, coronaAlpha) * uOpacity, 0.0, 1.0);
+    if (alpha < 0.002) discard;
+
+    vec3 coronaCol = uCoronaColor * (innerGlow * 1.15 + outerHalo + horizStreak);
+    vec3 finalCol = mix(coronaCol, photosphere, discMask);
+
+    gl_FragColor = vec4(finalCol, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
 
 /**
  * Generates a silky radial Gaussian glow texture for atmospheric sun corona and veiling glare.
@@ -415,16 +442,16 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     float miePhase = clamp(eclipseHgPhase(cosTheta, mieG) * 0.34, 0.0, 2.2);
     float expHalo = eclipseFogPhase(cosTheta) * 0.18;
 
-    float tightCorona = pow(max(sunCos, 0.0001), 92.0) * 0.38;
-    float innerSheen = pow(max(sunCos, 0.0001), 380.0) * 0.42;
-    float mistRim = horizonBand * pow(max(sunCos, 0.0001), 2.0) * (0.20 + 0.12 * rayleighPhase * 4.0);
+    float tightCorona = pow(max(sunCos, 0.0001), 92.0) * 0.18;
+    float innerSheen = pow(max(sunCos, 0.0001), 380.0) * 0.16;
+    float mistRim = horizonBand * pow(max(sunCos, 0.0001), 2.0) * (0.14 + 0.08 * rayleighPhase * 4.0);
 
-    vec3 scatterTint = mix(uSunGlowColor, vec3(1.0, 0.98, 0.94), clamp(0.45 - horizonWarmth * 0.3, 0.0, 0.55));
+    vec3 scatterTint = mix(uSunGlowColor, vec3(0.98, 0.94, 0.86), clamp(0.42 - horizonWarmth * 0.3, 0.0, 0.50));
     // Weight subtle Rayleigh channel balance into distant haze
-    vec3 rayleighGlow = normalize(betaR + vec3(4.0)) * rayleighPhase * 0.28 * horizonBand;
+    vec3 rayleighGlow = normalize(betaR + vec3(4.0)) * rayleighPhase * 0.22 * horizonBand;
     sky += rayleighGlow * aboveHorizon;
-    sky += scatterTint * ((miePhase * (0.22 + 0.24 * horizonWarmth) + expHalo * 0.45 + tightCorona) * aboveHorizon + mistRim);
-    sky += vec3(1.0, 0.99, 0.95) * innerSheen * aboveHorizon;
+    sky += scatterTint * ((miePhase * (0.16 + 0.18 * horizonWarmth) + expHalo * 0.30 + tightCorona) * aboveHorizon + mistRim);
+    sky += vec3(0.98, 0.95, 0.88) * innerSheen * aboveHorizon;
 
     gl_FragColor = vec4(sky, 1.0);
     #include <tonemapping_fragment>
@@ -870,12 +897,16 @@ export function createMinecraftEnvironment(
   disposables.push(noiseTex, waterNormTex);
 
   const groundSize = gridHalf * 2;
-  const centerX = -0.5;
-  const centerZ = -0.5;
-  const minX = -gridHalf - 0.5;
-  const maxX = gridHalf - 0.5;
-  const minZ = -gridHalf - 0.5;
-  const maxZ = gridHalf - 0.5;
+  const centerX = options?.boundsOverride
+    ? (options.boundsOverride.minX + options.boundsOverride.maxX) * 0.5
+    : -0.5;
+  const centerZ = options?.boundsOverride
+    ? (options.boundsOverride.minZ + options.boundsOverride.maxZ) * 0.5
+    : -0.5;
+  const minX = options?.boundsOverride ? options.boundsOverride.minX : -gridHalf - 0.5;
+  const maxX = options?.boundsOverride ? options.boundsOverride.maxX : gridHalf - 0.5;
+  const minZ = options?.boundsOverride ? options.boundsOverride.minZ : -gridHalf - 0.5;
+  const maxZ = options?.boundsOverride ? options.boundsOverride.maxZ : gridHalf - 0.5;
 
   const waterY = -0.38;
   const seabedY = -0.99;
@@ -1037,18 +1068,18 @@ export function createMinecraftEnvironment(
   const sunPosVec = _sunDir.clone().multiplyScalar(sunWorldRadius);
 
   const coronaTex = createSoftGlowTexture([
-    [0.0, 'rgba(255, 248, 212, 0.56)'],
-    [0.16, 'rgba(255, 228, 152, 0.34)'],
-    [0.42, 'rgba(255, 204, 122, 0.12)'],
-    [0.72, 'rgba(255, 186, 108, 0.03)'],
-    [1.0, 'rgba(255, 186, 108, 0.0)'],
+    [0.0, 'rgba(255, 236, 186, 0.26)'],
+    [0.18, 'rgba(255, 218, 146, 0.14)'],
+    [0.45, 'rgba(255, 198, 120, 0.05)'],
+    [0.75, 'rgba(255, 184, 108, 0.015)'],
+    [1.0, 'rgba(255, 184, 108, 0.0)'],
   ]);
-  const coronaGeo = new THREE.PlaneGeometry(116, 116);
+  const coronaGeo = new THREE.PlaneGeometry(102, 102);
   const coronaMat = new THREE.MeshBasicMaterial({
     map: coronaTex,
-    color: isApocalyptic ? '#ebb078' : '#ffffff',
+    color: isApocalyptic ? '#ebb078' : '#fae8c8',
     transparent: true,
-    opacity: isApocalyptic ? 0.55 : 1,
+    opacity: isApocalyptic ? 0.34 : 0.48,
     blending: THREE.AdditiveBlending,
     fog: false,
     depthWrite: false,
@@ -1061,24 +1092,27 @@ export function createMinecraftEnvironment(
   group.add(coronaMesh);
   disposables.push(coronaTex, coronaGeo, coronaMat);
 
-  const sunTex = createMinecraftSunTexture(maxAnisotropy);
-  const sunGeo = new THREE.PlaneGeometry(24, 24);
-  const sunMat = new THREE.MeshBasicMaterial({
-    map: sunTex,
-    color: isApocalyptic ? '#ffe1be' : '#ffffff',
+  const sunGeo = new THREE.PlaneGeometry(54, 54);
+  const sunMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uOpacity: { value: isApocalyptic ? 0.78 : 0.96 },
+      uCoreColor: { value: new THREE.Color(isApocalyptic ? '#f6d2a4' : '#fff5da').multiplyScalar(1.18) },
+      uLimbColor: { value: new THREE.Color(isApocalyptic ? '#dd8f54' : '#f5c06a').multiplyScalar(0.96) },
+      uCoronaColor: { value: new THREE.Color(isApocalyptic ? '#e09d64' : '#ffd28e') },
+      uTime: { value: 0 },
+    },
+    vertexShader: SUN_DISC_VERTEX_SHADER,
+    fragmentShader: SUN_DISC_FRAGMENT_SHADER,
     transparent: true,
-    opacity: isApocalyptic ? 0.72 : 1,
     fog: false,
     depthWrite: false,
-    toneMapped: false,
   });
   const sunMesh = new THREE.Mesh(sunGeo, sunMat);
   sunMesh.position.copy(sunPosVec);
   sunMesh.lookAt(0, 0, 0);
-  sunMesh.rotateZ(Math.PI / 4);
   sunMesh.renderOrder = -9;
   group.add(sunMesh);
-  disposables.push(sunTex, sunGeo, sunMat);
+  disposables.push(sunGeo, sunMat);
 
   // ── 5. Subtle Camera-View Atmospheric Sun Glare & Optical Bokeh Flare ──
   const flareGroup = new THREE.Group();
@@ -1086,16 +1120,16 @@ export function createMinecraftEnvironment(
   group.add(flareGroup);
 
   const veilTex = createSoftGlowTexture([
-    [0.0, 'rgba(255, 240, 195, 0.34)'],
-    [0.25, 'rgba(255, 218, 148, 0.16)'],
-    [0.6, 'rgba(255, 198, 128, 0.04)'],
-    [1.0, 'rgba(255, 198, 128, 0.0)'],
+    [0.0, 'rgba(255, 234, 184, 0.16)'],
+    [0.28, 'rgba(255, 212, 146, 0.08)'],
+    [0.62, 'rgba(255, 196, 128, 0.02)'],
+    [1.0, 'rgba(255, 196, 128, 0.0)'],
   ]);
-  const warmBokehTex = createBokehRingTexture('rgba(255, 224, 152, 0.18)', 'rgba(255, 200, 125, 0.34)');
-  const coolBokehTex = createBokehRingTexture('rgba(165, 228, 255, 0.12)', 'rgba(135, 214, 255, 0.28)');
+  const warmBokehTex = createBokehRingTexture('rgba(255, 224, 152, 0.12)', 'rgba(255, 200, 125, 0.22)');
+  const coolBokehTex = createBokehRingTexture('rgba(165, 228, 255, 0.09)', 'rgba(135, 214, 255, 0.18)');
   const dotBokehTex = createSoftGlowTexture([
-    [0.0, 'rgba(255, 244, 208, 0.42)'],
-    [0.45, 'rgba(255, 212, 140, 0.16)'],
+    [0.0, 'rgba(255, 240, 200, 0.24)'],
+    [0.45, 'rgba(255, 210, 140, 0.10)'],
     [1.0, 'rgba(255, 200, 120, 0.0)'],
   ], 64);
   disposables.push(veilTex, warmBokehTex, coolBokehTex, dotBokehTex);
@@ -1119,13 +1153,13 @@ export function createMinecraftEnvironment(
     return { sprite, offset, scale, baseOpacity };
   };
 
-  const flareScale = isApocalyptic ? 0.42 : 1;
+  const flareScale = isApocalyptic ? 0.36 : 0.72;
   const flareGhosts: FlareGhost[] = [
-    makeFlareSprite(veilTex, 1.0, 2.25, 0.48 * flareScale),
-    makeFlareSprite(warmBokehTex, 0.42, 0.26, 0.16 * flareScale),
-    makeFlareSprite(dotBokehTex, 0.08, 0.12, 0.18 * flareScale),
-    makeFlareSprite(coolBokehTex, -0.34, 0.22, 0.15 * flareScale),
-    makeFlareSprite(warmBokehTex, -0.68, 0.34, 0.10 * flareScale),
+    makeFlareSprite(veilTex, 1.0, 2.0, 0.24 * flareScale),
+    makeFlareSprite(warmBokehTex, 0.42, 0.24, 0.12 * flareScale),
+    makeFlareSprite(dotBokehTex, 0.08, 0.11, 0.12 * flareScale),
+    makeFlareSprite(coolBokehTex, -0.34, 0.20, 0.11 * flareScale),
+    makeFlareSprite(warmBokehTex, -0.68, 0.30, 0.08 * flareScale),
   ];
 
   // ── 6. Texture-Accelerated 3D Raymarched Volumetric Cloud Dome ──
@@ -1161,13 +1195,13 @@ export function createMinecraftEnvironment(
     waterMat.uniforms.uTime.value = timeSec;
     seabedMat.uniforms.uTime.value = timeSec;
     cloudMat.uniforms.uTime.value = timeSec;
+    sunMat.uniforms.uTime.value = timeSec;
 
     _sunWorldPos.copy(camera.position).addScaledVector(_sunDir, sunWorldRadius);
     coronaMesh.position.copy(_sunWorldPos);
     coronaMesh.lookAt(camera.position);
     sunMesh.position.copy(_sunWorldPos);
     sunMesh.lookAt(camera.position);
-    sunMesh.rotateZ(Math.PI / 4);
 
     camera.getWorldDirection(_camFwd);
     const lookDot = _camFwd.dot(_sunDir);

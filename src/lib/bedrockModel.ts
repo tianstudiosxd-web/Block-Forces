@@ -1898,14 +1898,40 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 	const texImg = texture.image;
 	const actualTexW = texImg?.width || texW;
 	const actualTexH = texImg?.height || texH;
+	const applySoftWeaponShading = (mat: THREE.MeshStandardMaterial, minShade = 0.64, maxShade = 0.98) => {
+		mat.customProgramCacheKey = () => `bf-weapon-soft-shade-${minShade.toFixed(2)}-${maxShade.toFixed(2)}`;
+		mat.onBeforeCompile = (shader) => {
+			shader.vertexShader = shader.vertexShader
+				.replace(
+					"#include <common>",
+					"#include <common>\nvarying float vWeaponWorldNormY;",
+				)
+				.replace(
+					"#include <beginnormal_vertex>",
+					"#include <beginnormal_vertex>\nvWeaponWorldNormY = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz).y;",
+				);
+			shader.fragmentShader = shader.fragmentShader
+				.replace(
+					"#include <common>",
+					"#include <common>\nvarying float vWeaponWorldNormY;",
+				)
+				.replace(
+					"#include <opaque_fragment>",
+					`outgoingLight *= mix(${minShade.toFixed(3)}, ${maxShade.toFixed(3)}, clamp(vWeaponWorldNormY * 0.5 + 0.5, 0.0, 1.0));\n#include <opaque_fragment>`,
+				);
+		};
+	};
 	const material = new MeshStandardMaterial({
 		map: texture,
+		color: "#d4d6da",
 		alphaTest: 0,
 		transparent: false,
 		side: 2,
-		roughness: .56,
-		metalness: .3
+		roughness: .68,
+		metalness: .24,
+		envMapIntensity: .34
 	});
+	applySoftWeaponShading(material, 0.62, 0.96);
 	const attachmentMaterial = material.clone();
 	attachmentMaterial.polygonOffset = true;
 	attachmentMaterial.polygonOffsetFactor = -1;
@@ -1920,12 +1946,17 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 	sightMaterial.polygonOffsetUnits = -3;
 	const handMaterial = handTexture ? new MeshStandardMaterial({
 		map: handTexture,
+		color: "#ded8d2",
 		alphaTest: .5,
 		transparent: false,
 		side: 2,
-		roughness: .82,
-		metalness: .06
+		roughness: .9,
+		metalness: .02,
+		envMapIntensity: .22
 	}) : null;
+	if (handMaterial) {
+		applySoftWeaponShading(handMaterial, 0.66, 0.96);
+	}
 	const geometries = /* @__PURE__ */ new Set();
 	const handOverlayUpgrades = [];
 	const handMeshes: Mesh[] = [];

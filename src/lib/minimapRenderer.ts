@@ -1,5 +1,5 @@
 import type { ArenaMapId } from '../types/blockForce';
-import { ARENA_HALF, getArenaTerrainY, isOnBastionDirtPath, isOnVillageTrail } from './arenaTerrain';
+import { ARENA_HALF, getArenaTerrainY } from './arenaTerrain';
 import type { ArenaCollider } from './blockForceScene';
 
 export interface MinimapEnemyBlip {
@@ -50,27 +50,7 @@ function pickTerrainColor(
   ix: number,
   iz: number,
 ): string {
-  const stepHighlight = topY > northY || topY > westY;
-  const stepShadow = topY < northY;
-
-  if (mapId === 'cargo_depot') {
-    // Outer asphalt perimeter highways
-    if (iz >= 47 || ix >= 47 || ix <= -47) return '#35393f';
-    // West twin rail tracks & East rail track gravel ballast
-    if (Math.abs(ix + 29.5) < 1.8 || Math.abs(ix + 34.8) < 1.8 || Math.abs(ix - 27.8) < 1.8) {
-      return '#4e4840';
-    }
-    // Yellow perimeter & rail edge safety stripes
-    if (Math.abs(ix) === 45 || Math.abs(iz) === 45 || Math.abs(ix + 24) < 0.7 || Math.abs(ix - 24) < 0.7) {
-      return '#c4982a';
-    }
-    // Poured concrete yard surface
-    return (ix + iz) % 8 === 0 ? '#747a82' : '#7f858d';
-  }
-
-  // Bastion Island
   if (topY < 0) {
-    // Shallow turquoise near shoreline/river/pond vs deeper ocean
     const nearLand =
       northY >= 0 ||
       westY >= 0 ||
@@ -78,14 +58,8 @@ function pickTerrainColor(
       getArenaTerrainY(ix, iz + 2, mapId) >= 0;
     return nearLand ? '#2a7ab5' : '#1b4f7d';
   }
-  if (topY === 0) return stepShadow ? '#b8a878' : '#d2c28e';
-  if (isOnVillageTrail(ix + 0.5, iz + 0.5)) return '#8a8e94';
-  if (isOnBastionDirtPath(ix + 0.5, iz + 0.5)) return '#9c7847';
-  if (topY === 1) return stepHighlight ? '#558c41' : stepShadow ? '#416f32' : '#4b7e3a';
-  if (topY === 2) return stepHighlight ? '#639e4b' : stepShadow ? '#4d7f3a' : '#588f43';
-  if (topY === 3) return stepHighlight ? '#71b056' : stepShadow ? '#588e43' : '#659f4d';
-  if (topY <= 5) return stepHighlight ? '#7dbb5e' : stepShadow ? '#619849' : '#6fa854';
-  return stepHighlight ? '#8bc868' : stepShadow ? '#6ba34e' : '#79b659';
+  // Subtle natural checkerboard pixel variation across the flat grass island
+  return ((ix + iz) & 1) === 0 ? '#5c9640' : '#568d3b';
 }
 
 function getColliderFillColor(c: ArenaCollider): { fill: string; edge: string; alpha: number } {
@@ -186,8 +160,8 @@ export function drawTacticalMinimap(params: MinimapRenderParams): void {
 
   ctx.clearRect(0, 0, size, size);
 
-  // Void / water backdrop outside baked island bounds
-  ctx.fillStyle = mapId === 'cargo_depot' ? '#131920' : '#184266';
+  // Ocean water backdrop outside baked island bounds
+  ctx.fillStyle = '#184266';
   ctx.fillRect(0, 0, size, size);
 
   // 1. Draw rotated player-centered terrain + static buildings + dynamic player-placed blocks
