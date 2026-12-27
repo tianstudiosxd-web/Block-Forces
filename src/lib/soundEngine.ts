@@ -274,7 +274,12 @@ class BlockForceSoundEngine {
 
   preloadWeaponSounds(weaponId: PrimaryWeaponId): void {
     if (typeof fetch === 'undefined') return;
-    const prefix = weaponId === 'awp' ? 'ai_awp.' : weaponId === 'm870' ? 'm870.' : 'ak47.';
+    const prefix =
+      weaponId === 'awp'
+        ? 'ai_awp.'
+        : weaponId === 'm870'
+          ? 'm870.'
+          : 'ak47.';
     if (this.preloadedPrefixes.has(prefix)) return;
     this.preloadedPrefixes.add(prefix);
     const keys = Object.keys(AK47_SOUND_FILES).filter((k) => k.startsWith(prefix));
@@ -453,7 +458,11 @@ class BlockForceSoundEngine {
   playShot(weaponId: PrimaryWeaponId): void {
     const isAwp = weaponId === 'awp';
     const isM870 = weaponId === 'm870';
-    const cue = isAwp ? 'ai_awp.shoot' : isM870 ? 'm870.shoot' : 'ak47.shoot';
+    const cue = isAwp
+      ? 'ai_awp.shoot'
+      : isM870
+        ? 'm870.shoot'
+        : 'ak47.shoot';
     if (this.playAk47Cue(cue, isAwp ? 0.96 : isM870 ? 0.94 : 0.88, false)) {
       return;
     }

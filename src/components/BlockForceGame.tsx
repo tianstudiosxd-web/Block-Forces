@@ -845,7 +845,11 @@ export function BlockForceGame({
     };
 
     const weaponAnimPrefix =
-      primaryWeapon.id === 'awp' ? 'ai_awp' : primaryWeapon.id === 'm870' ? 'm870' : 'ak47';
+      primaryWeapon.id === 'awp'
+        ? 'ai_awp'
+        : primaryWeapon.id === 'm870'
+          ? 'm870'
+          : 'ak47';
     soundEngine.preloadWeaponSounds(primaryWeapon.id);
     soundEngine.preloadCombatSounds();
     if (mode === 'skirmish') {
@@ -3240,7 +3244,7 @@ export function BlockForceGame({
       for (let i = 0; i < count; i++) {
         const sp = spawns[i % spawns.length];
         const variant: 'raider' | 'heavy' = i % 3 === 2 && waveNum >= 2 ? 'heavy' : 'raider';
-        const botWeapon: 'ak47' | 'm870' = (i + (waveNum % 2)) % 2 === 1 ? 'm870' : 'ak47';
+        const botWeapon: 'ak47' | 'm870' = (i + waveNum) % 2 === 1 ? 'm870' : 'ak47';
         const botId = nextId++;
         const rig = createEnemyBot(variant, undefined, botId, botWeapon);
         const pos = findNearestClearBotSpot(
@@ -5002,7 +5006,7 @@ export function BlockForceGame({
       } else if (w.id === 'm870') {
         // M870 red 12-gauge shell ejects on the injected `m870.pump_eject` cue as the pump racks back
       } else {
-        // Sync AK-47 ejection with bolt carrier full rearward peak (~42ms after trigger pull)
+        // Sync brass casing ejection with bolt carrier full rearward peak
         pendingAkShellTimers.push(0.042);
       }
 
@@ -7958,7 +7962,10 @@ export function BlockForceGame({
             e.fireTimer -= dt;
             const aimedAtPlayer = Math.abs(wrapBotAngle(yawToPlayer - e.yaw)) < 0.42;
             const botWeaponSpec = getWeaponSpec(e.weaponId);
-            const maxEngageRange = e.weaponId === 'm870' ? Math.min(25, botWeaponSpec.range) : Math.min(38, botWeaponSpec.range);
+            const maxEngageRange =
+              e.weaponId === 'm870'
+                ? Math.min(25, botWeaponSpec.range)
+                : Math.min(38, botWeaponSpec.range);
             const canFireState = e.aiState === 'engage' || e.aiState === 'cover_peek';
             if (
               e.blindTimer <= 0 &&
@@ -8036,7 +8043,7 @@ export function BlockForceGame({
                 }
 
                 e.rig.triggerRecoil();
-                soundEngine.playEnemyShot(dist, 'ak47');
+                soundEngine.playEnemyShot(dist, e.weaponId);
                 const start = new THREE.Vector3(e.pos.x, e.pos.y + (e.crouching ? 1.08 : 1.35), e.pos.z);
                 const spread =
                   (e.aiState === 'cover_peek' ? 0.68 : e.variant === 'heavy' ? 0.94 : 0.8) +

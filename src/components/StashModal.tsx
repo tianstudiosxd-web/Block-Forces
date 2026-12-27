@@ -61,7 +61,7 @@ function buildWeaponStatBars(weapon: WeaponSpec | null): StatBarEntry[] {
   const totalDamage = weapon.damage * weapon.pellets;
   const dmgPct = Math.min(100, Math.max(12, Math.round((totalDamage / 180) * 100)));
   const rpm = Math.round(weapon.fireRate * 60);
-  const rpmPct = Math.min(100, Math.max(10, Math.round((rpm / 620) * 100)));
+  const rpmPct = Math.min(100, Math.max(10, Math.round((rpm / 600) * 100)));
   const rngPct = Math.min(100, Math.max(12, Math.round((weapon.range / 220) * 100)));
   const effectiveSpread = weapon.spread * weapon.adsSpreadMult;
   const accPct = Math.min(100, Math.max(18, Math.round((1 - Math.min(1, effectiveSpread / 0.06)) * 100)));
