@@ -1531,6 +1531,9 @@ export interface FirstPersonBodyRig {
   triggerRecoil: () => void;
   getMuzzleWorldPosition: (out: THREE.Vector3) => boolean;
   getShellWorldTransform: (posOut: THREE.Vector3, quatOut: THREE.Quaternion) => boolean;
+  getDroppedMagWorldTransform: (posOut: THREE.Vector3, quatOut: THREE.Quaternion) => boolean;
+  cloneMagObject: () => ReturnType<Ak47Rig['cloneMagObject']>;
+  getActiveActionTime: () => number;
   setAdditionalMagHidden: (hidden: boolean) => void;
   playAction: (clipName: string, opts?: any) => void;
   dispose: () => void;
@@ -1626,6 +1629,7 @@ export function createFirstPersonBodyRig(
   const _handWorldR = new THREE.Vector3();
   const _handWorldL = new THREE.Vector3();
   const _inspectFocusWorld = new THREE.Vector3();
+  const _tmpSocketWorldScale = new THREE.Vector3(1, 1, 1);
   let hasPrevHandSample = false;
   let smoothHandWeightL = 0.5;
   let smoothInspectHeadBlend = 0;
@@ -2112,6 +2116,18 @@ export function createFirstPersonBodyRig(
       group.updateMatrixWorld(true);
       return loadedWeapon.getShellWorldTransform(posOut, quatOut);
     },
+    getDroppedMagWorldTransform: (posOut: THREE.Vector3, quatOut: THREE.Quaternion) => {
+      if (!loadedWeapon) return false;
+      group.updateMatrixWorld(true);
+      return loadedWeapon.getDroppedMagWorldTransform(posOut, quatOut);
+    },
+    cloneMagObject: () => {
+      if (!loadedWeapon) return null;
+      group.updateMatrixWorld(true);
+      weaponSocket.getWorldScale(_tmpSocketWorldScale);
+      return loadedWeapon.cloneMagObject(_tmpSocketWorldScale.x || 1);
+    },
+    getActiveActionTime: () => (loadedWeapon ? loadedWeapon.getActiveActionTime() : 0),
     setAdditionalMagHidden: (hidden: boolean) => {
       additionalMagHiddenState = hidden;
       loadedWeapon?.setAdditionalMagHidden(hidden);

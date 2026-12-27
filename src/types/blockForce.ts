@@ -87,7 +87,8 @@ export type TouchHudControlId =
   | 'jump'
   | 'crouch'
   | 'medkit'
-  | 'kit';
+  | 'kit'
+  | 'vitals';
 
 export interface TouchHudButtonConfig {
   /** Normalized center X position (0..1) inside viewport */

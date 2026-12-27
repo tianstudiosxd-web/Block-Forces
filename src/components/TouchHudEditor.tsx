@@ -18,6 +18,7 @@ import {
   TOUCH_HUD_ORDER,
   clampTouchControlToViewport,
   cloneDefaultTouchHudLayout,
+  useIsTouchHudDevice,
   useViewportSize,
 } from '../lib/touchHud';
 import { soundEngine } from '../lib/soundEngine';
@@ -35,6 +36,8 @@ export function TouchHudEditor({
   onClose,
 }: TouchHudEditorProps) {
   const viewport = useViewportSize();
+  const isTouchHudDevice = useIsTouchHudDevice();
+  const visibleIds: TouchHudControlId[] = isTouchHudDevice ? TOUCH_HUD_ORDER : ['vitals'];
   const [draft, setDraft] = useState<TouchHudLayout>(() => {
     const copy = cloneDefaultTouchHudLayout();
     for (const id of TOUCH_HUD_ORDER) {
@@ -42,7 +45,7 @@ export function TouchHudEditor({
     }
     return copy;
   });
-  const [selectedId, setSelectedId] = useState<TouchHudControlId>('fire');
+  const [selectedId, setSelectedId] = useState<TouchHudControlId>('vitals');
   const dragRef = useRef<{
     id: TouchHudControlId;
     pointerId: number;
@@ -246,6 +249,18 @@ export function TouchHudEditor({
         </div>
       );
     }
+    if (id === 'vitals') {
+      return (
+        <div className="flex h-full w-full flex-col justify-between gap-[3px]">
+          <div className="h-[34%] w-full overflow-hidden shadow-[inset_0_0_0_1px_rgba(0,0,0,0.6),0_1px_2px_rgba(0,0,0,0.65)]">
+            <div className="h-full w-[72%] bg-[#38bdf8]" />
+          </div>
+          <div className="h-[52%] w-full overflow-hidden shadow-[inset_0_0_0_1px_rgba(0,0,0,0.6),0_1px_2px_rgba(0,0,0,0.65)]">
+            <div className="h-full w-[88%] bg-[#e0483e]" />
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="ore-btn-stone flex h-full w-full items-center justify-center">
         <Eye className="h-[44%] w-[44%]" />
@@ -278,24 +293,6 @@ export function TouchHudEditor({
         </div>
       </div>
 
-      {/* Reference top-right HP bar outline */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed top-0 right-0 opacity-45"
-      >
-        <div className="ore-dock-panel ore-skew-right -mr-4 flex min-h-[32px] items-center border-t-0 border-r-0 pl-3.5 pr-6">
-          <div className="ore-unskew-right w-24">
-            <div className="mb-0.5 flex justify-between text-[9px]">
-              <span className="font-mc-ten text-[#ff8a80]">HP</span>
-              <span className="font-mc-ten text-white">100</span>
-            </div>
-            <div className="h-2 w-full border border-[#1e1e1f] bg-[#1a1b1d]">
-              <div className="h-full w-full bg-[#e0483e]" />
-            </div>
-          </div>
-        </div>
-      </div>
-
       {/* Reference bottom-right Ammo Counter outline */}
       <div
         aria-hidden="true"
@@ -320,7 +317,7 @@ export function TouchHudEditor({
                 Edit HUD · {TOUCH_HUD_BASE_SIZES[selectedId].label}
               </div>
               <div className="font-mc-ten text-[10px] text-[#b9c0c7]">
-                Drag controls &amp; resize
+                {isTouchHudDevice ? 'Drag controls & resize' : 'Drag bar · Adjust size & opacity'}
               </div>
             </div>
             <div className="flex items-center gap-1.5">
@@ -394,8 +391,8 @@ export function TouchHudEditor({
         </div>
       </div>
 
-      {/* Draggable & resizable touch HUD controls */}
-      {TOUCH_HUD_ORDER.map((id) => {
+      {/* Draggable & resizable HUD controls */}
+      {visibleIds.map((id) => {
         const rect = clampTouchControlToViewport(
           id,
           draft[id],
@@ -415,11 +412,11 @@ export function TouchHudEditor({
               top: rect.top,
               width: rect.width,
               height: rect.height,
-              opacity: isSelected ? Math.max(0.65, rect.opacity) : rect.opacity,
+              opacity: id === 'vitals' ? rect.opacity : isSelected ? Math.max(0.65, rect.opacity) : rect.opacity,
             }}
             className={`fixed z-[75] cursor-grab active:cursor-grabbing ${
               isSelected
-                ? 'ring-[3px] ring-[#ffd24d] ring-offset-1 ring-offset-black/70'
+                ? 'ring-[2px] ring-[#ffd24d] ring-offset-2 ring-offset-transparent'
                 : 'ring-1 ring-white/40'
             }`}
             aria-label={`Move ${TOUCH_HUD_BASE_SIZES[id].label}`}

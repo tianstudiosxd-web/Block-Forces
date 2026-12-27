@@ -8,7 +8,6 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
-  Shield,
   Skull,
 } from 'lucide-react';
 import type {
@@ -877,16 +876,17 @@ export function BlockForceGame({
         }
         soundEngine.playAk47Cue(effectName, 0.86, true);
         applyReloadCameraImpulse(effectName);
-        // Empty magazine drop: AK-47 ONLY, and ONLY on a truly empty reload (never tactical reload or AWP)
-        // Start seamless animated handoff after camera.updateMatrixWorld() so position, rotation & velocity match 100%
+        // Empty magazine drop: AK-47 and AI AWP empty reloads only (never tactical reload or M870)
+        // Start seamless animated handoff from the active visible rig (FPS viewmodel or TPP/front fpBody) so position, rotation, scale & velocity match 100%
         if (
-          effectName === 'ak47.reload_empty_magout' &&
+          (effectName === 'ak47.reload_empty_magout' || effectName === 'ai_awp.reload_empty_magout') &&
           reloadWasEmpty &&
           !magDroppedThisReload
         ) {
           magHandoffActive = true;
           magHandoffElapsed = 0;
           magHandoffHasSample = false;
+          magHandoffWasTpp = null;
         }
         // AI AWP bolt-action: eject exact .338 Lapua casing right as the bolt pulls wide open past the ejection port
         if (effectName === 'ai_awp.rechember_ejectclick' && pendingAwpShell) {
@@ -1204,6 +1204,7 @@ export function BlockForceGame({
     let magHandoffActive = false;
     let magHandoffElapsed = 0;
     let magHandoffHasSample = false;
+    let magHandoffWasTpp: boolean | null = null;
     const _prevMagPos = new THREE.Vector3();
     const _prevMagQuat = new THREE.Quaternion();
     const _currMagPos = new THREE.Vector3();
@@ -3550,6 +3551,7 @@ export function BlockForceGame({
       magHandoffActive = false;
       magHandoffElapsed = 0;
       magHandoffHasSample = false;
+      magHandoffWasTpp = null;
       propFixedAccum = 0;
     };
 
@@ -4014,15 +4016,26 @@ export function BlockForceGame({
       exactWorldQuat?: THREE.Quaternion,
       exactVel?: THREE.Vector3,
       exactAngVel?: THREE.Vector3,
+      useThirdPersonWeapon = cameraModeRef.current !== 'fps' && tppCamBlend > 0.35,
     ) => {
-      // Dropped empty magazine is AK-47 only (never AI AWP)
-      if (primaryWeapon.id !== 'ak47' || !ak47Rig) return;
-      const cloned = ak47Rig.cloneMagObject();
+      // Dropped empty magazine uses the weapon's real original magazine geometry (AK-47 / AI AWP)
+      if ((primaryWeapon.id !== 'ak47' && primaryWeapon.id !== 'awp') || !ak47Rig) return;
+      const cloned = (useThirdPersonWeapon ? fpBody.cloneMagObject() : null) ?? ak47Rig.cloneMagObject();
       if (!cloned) return;
 
       withFpsCameraTransform((fpsPos, _fpsQuat, fpsFwd) => {
         _propFwd.copy(fpsFwd);
         _propRight.crossVectors(_propFwd, _up).normalize();
+
+        let clearOrigin = fpsPos;
+        if (useThirdPersonWeapon) {
+          const curEyeH = THREE.MathUtils.lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, crouchBlend);
+          fpBody.group.position.set(playerPos.x, Math.max(0, playerPos.y - curEyeH), playerPos.z);
+          fpBody.group.rotation.y = yaw;
+          _propClearOrigin.copy(fpsPos);
+          _propClearOrigin.y -= 0.34;
+          clearOrigin = _propClearOrigin;
+        }
 
         const { mesh, halfExtents } = cloned;
         const minHalf = Math.min(halfExtents.x, halfExtents.y, halfExtents.z);
@@ -4030,18 +4043,24 @@ export function BlockForceGame({
         if (exactWorldPos && exactWorldQuat) {
           _propPos.copy(exactWorldPos);
           mesh.quaternion.copy(exactWorldQuat);
+        } else if (
+          useThirdPersonWeapon
+            ? fpBody.getDroppedMagWorldTransform(_propPos, mesh.quaternion)
+            : ak47Rig!.getDroppedMagWorldTransform(_propPos, mesh.quaternion)
+        ) {
+          // Matched directly to the animated hand-held magazine bone of the active rig
         } else if (ak47Rig!.getDroppedMagWorldTransform(_propPos, mesh.quaternion)) {
-          // Matched directly to the animated additional_magazine / mag_standard2 bone
+          // Fallback to FPS rig transform if TPP weapon rig is still loading
         } else {
           _propPos
-            .copy(fpsPos)
+            .copy(clearOrigin)
             .addScaledVector(_propFwd, 0.42)
             .addScaledVector(_propRight, 0.04);
           _propPos.y -= 0.28;
           mesh.quaternion.setFromEuler(new THREE.Euler(0, yaw, 0, 'YXZ'));
         }
 
-        ensurePropSpawnClear(fpsPos, _propPos, minHalf + 0.03);
+        ensurePropSpawnClear(clearOrigin, _propPos, minHalf + 0.03);
         mesh.position.copy(_propPos);
         dynamicGroup.add(mesh);
 
@@ -4106,6 +4125,82 @@ export function BlockForceGame({
         syncPropBasis(magProp);
         droppedMags.push(magProp);
       });
+    };
+
+    const stepMagHandoff = (useThirdPersonMag: boolean, stepDt: number) => {
+      if (!reloadWasEmpty || !reloading || (primaryWeapon.id !== 'ak47' && primaryWeapon.id !== 'awp')) {
+        magHandoffActive = false;
+        magHandoffHasSample = false;
+        magHandoffWasTpp = null;
+        return;
+      }
+      const isAwp = primaryWeapon.id === 'awp';
+      const activeAnimTime = useThirdPersonMag
+        ? fpBody.getActiveActionTime()
+        : (ak47Rig ? ak47Rig.getActiveActionTime() : 0);
+      // In ai_awp.reload / reload_ads, the mag pulls straight down out of the magwell (0.60-0.70s),
+      // swings sideways with the left hand (0.70-0.78s), and separates/flies off right after 0.78-0.80s.
+      // Wait until it clears the receiver (0.72s) before sampling velocity, then release right at 0.78s.
+      if (isAwp && activeAnimTime < 0.72) {
+        magHandoffHasSample = false;
+        magHandoffElapsed = 0;
+        return;
+      }
+      const hasSample = useThirdPersonMag
+        ? fpBody.getDroppedMagWorldTransform(_currMagPos, _currMagQuat)
+        : Boolean(ak47Rig && ak47Rig.getDroppedMagWorldTransform(_currMagPos, _currMagQuat));
+      if (!hasSample) return;
+      if (!magHandoffHasSample || magHandoffWasTpp !== useThirdPersonMag) {
+        _prevMagPos.copy(_currMagPos);
+        _prevMagQuat.copy(_currMagQuat);
+        magHandoffHasSample = true;
+        magHandoffWasTpp = useThirdPersonMag;
+        magHandoffElapsed = 0;
+        if (!(isAwp && activeAnimTime >= 1.04)) return;
+      }
+      magHandoffElapsed += stepDt;
+      const readyToRelease = isAwp
+        ? (activeAnimTime >= 0.78 && magHandoffElapsed >= 0.04) || activeAnimTime >= 1.04
+        : magHandoffElapsed >= 0.055;
+      if (readyToRelease) {
+        const invDt = 1 / Math.max(0.008, stepDt);
+        _magHandoffVel.subVectors(_currMagPos, _prevMagPos).multiplyScalar(invDt);
+        // Extract exact shortest-arc angular velocity from animated bone quaternion delta
+        _deltaMagQuat.copy(_prevMagQuat).conjugate();
+        _deltaMagQuat.premultiply(_currMagQuat);
+        if (_deltaMagQuat.w < 0) {
+          _deltaMagQuat.x = -_deltaMagQuat.x;
+          _deltaMagQuat.y = -_deltaMagQuat.y;
+          _deltaMagQuat.z = -_deltaMagQuat.z;
+          _deltaMagQuat.w = -_deltaMagQuat.w;
+        }
+        const sinHalf = Math.sqrt(
+          _deltaMagQuat.x * _deltaMagQuat.x +
+            _deltaMagQuat.y * _deltaMagQuat.y +
+            _deltaMagQuat.z * _deltaMagQuat.z,
+        );
+        if (sinHalf > 1e-4) {
+          const angle = 2 * Math.atan2(sinHalf, _deltaMagQuat.w);
+          const wScale = (angle * invDt) / sinHalf;
+          _magHandoffAngVel.set(
+            _deltaMagQuat.x * wScale,
+            _deltaMagQuat.y * wScale,
+            _deltaMagQuat.z * wScale,
+          );
+        } else {
+          _magHandoffAngVel.set(0, 0, 0);
+        }
+        ak47Rig?.setAdditionalMagHidden(true);
+        fpBody.setAdditionalMagHidden(true);
+        magDroppedThisReload = true;
+        magHandoffActive = false;
+        magHandoffHasSample = false;
+        magHandoffWasTpp = null;
+        spawnDroppedMag(_currMagPos, _currMagQuat, _magHandoffVel, _magHandoffAngVel, useThirdPersonMag);
+      } else {
+        _prevMagPos.copy(_currMagPos);
+        _prevMagQuat.copy(_currMagQuat);
+      }
     };
 
     const resetMatch = () => {
@@ -4785,6 +4880,7 @@ export function BlockForceGame({
       magHandoffActive = false;
       magHandoffElapsed = 0;
       magHandoffHasSample = false;
+      magHandoffWasTpp = null;
       fpBody.setAdditionalMagHidden(false);
       reloading = true;
       if (w.id === 'm870') {
@@ -4810,7 +4906,7 @@ export function BlockForceGame({
         playPlayerWeaponAction(clipName);
       } else {
         soundEngine.playReload();
-        if (isEmpty && w.id === 'ak47') spawnDroppedMag();
+        if (isEmpty && (w.id === 'ak47' || w.id === 'awp')) spawnDroppedMag();
       }
     };
 
@@ -6535,59 +6631,9 @@ export function BlockForceGame({
             }
           }
 
-          // Seamless viewmodel -> world physics handoff for AK-47 empty magazine drop using exact FPS pose
-          if (magHandoffActive) {
-            if (!reloadWasEmpty || !reloading || primaryWeapon.id !== 'ak47') {
-              magHandoffActive = false;
-              magHandoffHasSample = false;
-            } else if (ak47Rig.getDroppedMagWorldTransform(_currMagPos, _currMagQuat)) {
-              if (!magHandoffHasSample) {
-                _prevMagPos.copy(_currMagPos);
-                _prevMagQuat.copy(_currMagQuat);
-                magHandoffHasSample = true;
-                magHandoffElapsed = 0;
-              } else {
-                magHandoffElapsed += dt;
-                if (magHandoffElapsed >= 0.055) {
-                  const invDt = 1 / Math.max(0.008, dt);
-                  _magHandoffVel.subVectors(_currMagPos, _prevMagPos).multiplyScalar(invDt);
-                  // Extract exact shortest-arc angular velocity from animated bone quaternion delta
-                  _deltaMagQuat.copy(_prevMagQuat).conjugate();
-                  _deltaMagQuat.premultiply(_currMagQuat);
-                  if (_deltaMagQuat.w < 0) {
-                    _deltaMagQuat.x = -_deltaMagQuat.x;
-                    _deltaMagQuat.y = -_deltaMagQuat.y;
-                    _deltaMagQuat.z = -_deltaMagQuat.z;
-                    _deltaMagQuat.w = -_deltaMagQuat.w;
-                  }
-                  const sinHalf = Math.sqrt(
-                    _deltaMagQuat.x * _deltaMagQuat.x +
-                      _deltaMagQuat.y * _deltaMagQuat.y +
-                      _deltaMagQuat.z * _deltaMagQuat.z,
-                  );
-                  if (sinHalf > 1e-4) {
-                    const angle = 2 * Math.atan2(sinHalf, _deltaMagQuat.w);
-                    const wScale = (angle * invDt) / sinHalf;
-                    _magHandoffAngVel.set(
-                      _deltaMagQuat.x * wScale,
-                      _deltaMagQuat.y * wScale,
-                      _deltaMagQuat.z * wScale,
-                    );
-                  } else {
-                    _magHandoffAngVel.set(0, 0, 0);
-                  }
-                  ak47Rig.setAdditionalMagHidden(true);
-                  fpBody.setAdditionalMagHidden(true);
-                  magDroppedThisReload = true;
-                  magHandoffActive = false;
-                  magHandoffHasSample = false;
-                  spawnDroppedMag(_currMagPos, _currMagQuat, _magHandoffVel, _magHandoffAngVel);
-                } else {
-                  _prevMagPos.copy(_currMagPos);
-                  _prevMagQuat.copy(_currMagQuat);
-                }
-              }
-            }
+          // Seamless viewmodel -> world physics handoff in FPS view (TPP/front runs right after fpBody.update() below)
+          if (magHandoffActive && !(curCamMode !== 'fps' && tppCamBlend > 0.35)) {
+            stepMagHandoff(false, dt);
           }
 
           camera.quaternion.setFromEuler(_camEuler);
@@ -6810,6 +6856,10 @@ export function BlockForceGame({
             headAnimRot: _fpHeadAnimRot,
           });
           fpBodyUpdatedThisFrame = true;
+          // Seamless TPP/front hand -> world physics magazine drop handoff right after fpBody.update()
+          if (magHandoffActive && isTppOrFront) {
+            stepMagHandoff(true, dt);
+          }
         }
 
         const sightMinEntityDist =
@@ -10671,16 +10721,30 @@ export function BlockForceGame({
 
   const activeWeapon = primaryWeapon;
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
+  const armorPct = Math.max(0, Math.min(100, (hud.armorDefense / 85) * 100));
   const ammoPct = hud.magSize > 0 ? Math.max(0, Math.min(100, (hud.ammo / hud.magSize) * 100)) : 0;
   const lowAmmo = !hud.reloading && hud.ammo <= Math.ceil(hud.magSize * 0.25);
 
-  const touchRect = (id: 'joystick' | 'fire' | 'ads' | 'reload' | 'inspect' | 'jump' | 'crouch' | 'medkit' | 'kit') =>
+  const touchRect = (
+    id:
+      | 'joystick'
+      | 'fire'
+      | 'ads'
+      | 'reload'
+      | 'inspect'
+      | 'jump'
+      | 'crouch'
+      | 'medkit'
+      | 'kit'
+      | 'vitals',
+  ) =>
     clampTouchControlToViewport(
       id,
       account.settings.touchHud[id],
       viewport.width,
       viewport.height,
     );
+  const vitalsRect = touchRect('vitals');
 
   return (
     <div className="game-touch-none relative h-full w-full overflow-hidden bg-[#1e1e1f] select-none">
@@ -11106,8 +11170,25 @@ export function BlockForceGame({
         ))}
       </div>
 
-      {/* Top-left HUD — Edge-docked slanted Ore UI Pause button & match counters (all platforms) */}
-      <div className="pointer-events-none fixed top-0 left-0 z-20 flex items-stretch">
+      {/* Top-right HUD — Edge-docked slanted Ore UI Pause button & match counters (all platforms) */}
+      <div className="pointer-events-none fixed top-0 right-0 z-20 flex items-stretch">
+        {(mode !== 'target_range' || account.settings.showFps) && (
+          <div className="ore-dock-panel ore-skew-right -mr-[3px] flex min-h-[44px] items-center border-t-0 px-4 sm:min-h-[48px] sm:px-5">
+            <div className="ore-unskew-right flex items-center gap-3 text-xs sm:text-sm">
+              {mode === 'skirmish' ? (
+                <>
+                  <span className="font-mc-ten text-[#ffd24d]">W{hud.wave}/{MAX_WAVES}</span>
+                  <span className="font-mc-ten text-white tabular-nums">LEFT: {hud.enemiesLeft}</span>
+                  <span className="font-mc-ten text-[#8fe06a] tabular-nums">PTS: {hud.score}</span>
+                </>
+              ) : null}
+              {account.settings.showFps && (
+                <span className="font-mc-ten text-[#cfd4dc] tabular-nums">{hud.fps} FPS</span>
+              )}
+            </div>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => {
@@ -11123,38 +11204,21 @@ export function BlockForceGame({
             soundEngine.playClick();
           }}
           aria-label="Pause"
-          className="ore-dock-btn ore-dock-stone ore-skew-left pointer-events-auto -ml-5 flex min-h-[44px] cursor-pointer items-center border-t-0 pl-8 pr-4 sm:min-h-[48px]"
+          className="ore-dock-btn ore-dock-stone ore-skew-right pointer-events-auto -mr-5 flex min-h-[44px] cursor-pointer items-center border-t-0 border-r-0 pl-4 pr-8 sm:min-h-[48px]"
         >
-          <span className="ore-unskew-left flex items-center gap-1.5">
+          <span className="ore-unskew-right flex items-center gap-1.5">
             <Pause className="h-4 w-4" />
             <span className="font-mc-ten text-xs uppercase sm:text-sm">Pause</span>
           </span>
         </button>
-
-        {(mode !== 'target_range' || account.settings.showFps) && (
-          <div className="ore-dock-panel ore-skew-left -ml-[3px] flex min-h-[44px] items-center border-t-0 px-4 sm:min-h-[48px] sm:px-5">
-            <div className="ore-unskew-left flex items-center gap-3 text-xs sm:text-sm">
-              {mode === 'skirmish' ? (
-                <>
-                  <span className="font-mc-ten text-[#ffd24d]">W{hud.wave}/{MAX_WAVES}</span>
-                  <span className="font-mc-ten text-white tabular-nums">LEFT: {hud.enemiesLeft}</span>
-                  <span className="font-mc-ten text-[#8fe06a] tabular-nums">PTS: {hud.score}</span>
-                </>
-              ) : null}
-              {account.settings.showFps && (
-                <span className="font-mc-ten text-[#cfd4dc] tabular-nums">{hud.fps} FPS</span>
-              )}
-            </div>
-          </div>
-        )}
       </div>
 
-      {/* Top-left Square Tactical Minimap (below Pause dock, clear of touch joystick) */}
+      {/* Top-left Square Tactical Minimap */}
       {!hud.paused && !result && (
         <div
           aria-label="Tactical Minimap"
           className={`pointer-events-none fixed left-2 z-20 sm:left-3 ${
-            isTouchHud ? 'top-[50px]' : 'top-[56px]'
+            isTouchHud ? 'top-2' : 'top-2.5 sm:top-3'
           }`}
         >
           <div
@@ -11194,93 +11258,34 @@ export function BlockForceGame({
         </div>
       )}
 
-      {/* Top-right HP & Armor bar (compact on Android/tablet so it never crowds touch buttons) */}
-      <div className="pointer-events-none fixed top-0 right-0 z-20">
+      {/* Minimal FPS-style HP & Armor bars — no text, no background panel; customizable via HUD settings */}
+      {!result && (
         <div
-          className={`ore-dock-panel ore-skew-right flex items-center border-t-0 border-r-0 ${
-            isTouchHud
-              ? '-mr-4 min-h-[46px] pl-3.5 pr-6'
-              : '-mr-5 min-h-[64px] pl-5 pr-8 sm:min-h-[70px]'
-          }`}
+          className="pointer-events-none fixed z-20 flex flex-col justify-between gap-[3px]"
+          style={{
+            left: vitalsRect.left,
+            top: vitalsRect.top,
+            width: vitalsRect.width,
+            height: vitalsRect.height,
+            opacity: vitalsRect.opacity,
+          }}
         >
-          <div className={`ore-unskew-right ${isTouchHud ? 'w-26' : 'w-36 sm:w-48'}`}>
-            {/* HP Row */}
+          <div className="h-[34%] w-full overflow-hidden shadow-[inset_0_0_0_1px_rgba(0,0,0,0.6),0_1px_2px_rgba(0,0,0,0.65)]">
             <div
-              className={`flex items-baseline justify-between gap-1.5 ${
-                isTouchHud ? 'mb-0.5' : 'mb-1 gap-2'
-              }`}
-            >
-              <span
-                className={`font-mc-ten tracking-wider text-[#ff8a80] uppercase ${
-                  isTouchHud ? 'text-[9px]' : 'text-[11px]'
-                }`}
-              >
-                HP
-              </span>
-              <span
-                className={`font-mc-ten leading-none text-white tabular-nums ${
-                  isTouchHud ? 'text-[10px]' : 'text-xs sm:text-sm'
-                }`}
-              >
-                {hud.hp}
-                <span className={`text-[#9ea4ab] ${isTouchHud ? 'text-[8px]' : 'text-[10px]'}`}>
-                  /{hud.maxHp}
-                </span>
-              </span>
-            </div>
+              className="h-full bg-[#38bdf8] transition-[width] duration-100"
+              style={{ width: `${armorPct}%` }}
+            />
+          </div>
+          <div className="h-[52%] w-full overflow-hidden shadow-[inset_0_0_0_1px_rgba(0,0,0,0.6),0_1px_2px_rgba(0,0,0,0.65)]">
             <div
-              className={`w-full border-[#1e1e1f] bg-[#1a1b1d] ${
-                isTouchHud ? 'h-2 border' : 'h-2.5 border-2'
+              className={`h-full transition-[width] duration-100 ${
+                hud.hp <= 30 ? 'bg-[#ff453a]' : 'bg-[#e0483e]'
               }`}
-            >
-              <div
-                className={`h-full transition-all duration-100 ${
-                  hud.hp <= 30 ? 'bg-[#ff453a]' : 'bg-[#e0483e]'
-                }`}
-                style={{ width: `${hpPct}%` }}
-              />
-            </div>
-
-            {/* Armor Defense Row */}
-            <div
-              className={`flex items-baseline justify-between gap-1.5 ${
-                isTouchHud ? 'mt-1 mb-0.5' : 'mt-1.5 mb-0.5 gap-2'
-              }`}
-            >
-              <span
-                className={`font-mc-ten flex items-center gap-1 tracking-wider text-[#67e8f9] uppercase ${
-                  isTouchHud ? 'text-[8px]' : 'text-[10px]'
-                }`}
-              >
-                <Shield className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
-                ARMOR
-              </span>
-              <span
-                className={`font-mc-ten leading-none text-white tabular-nums ${
-                  isTouchHud ? 'text-[9px]' : 'text-[11px]'
-                }`}
-              >
-                {hud.armorDefense} DEF
-                {hud.armorReductionPct > 0 && (
-                  <span className={`text-[#67e8f9] ml-1 ${isTouchHud ? 'text-[8px]' : 'text-[9px]'}`}>
-                    (-{hud.armorReductionPct}%)
-                  </span>
-                )}
-              </span>
-            </div>
-            <div
-              className={`w-full border-[#1e1e1f] bg-[#1a1b1d] ${
-                isTouchHud ? 'h-1.5 border' : 'h-2 border-2'
-              }`}
-            >
-              <div
-                className="h-full bg-[#0284c7] transition-all duration-100"
-                style={{ width: `${Math.max(0, Math.min(100, (hud.armorDefense / 85) * 100))}%` }}
-              />
-            </div>
+              style={{ width: `${hpPct}%` }}
+            />
           </div>
         </div>
-      </div>
+      )}
 
       {/* Bottom-right Utility Icons (transparent, left of ammo panel) + Compact Ammo Counter */}
       {!hud.paused && !result && (

@@ -2,7 +2,7 @@ import type { PrimaryWeaponId } from '../types/blockForce';
 
 const AK47_SOUND_FILES: Record<string, string> = {
   'minecraft.explode1': '/sounds/explode1.ogg',
-  'minecraft.random_pop': '/sounds/pop.ogg',
+  'minecraft.random_click': '/sounds/click.ogg',
   'minecraft.stone1': '/sounds/stone1.ogg',
   'minecraft.stone2': '/sounds/stone2.ogg',
   'minecraft.stone3': '/sounds/stone3.ogg',
@@ -328,7 +328,7 @@ class BlockForceSoundEngine {
     const ctx = this.ensureContext();
     const mcKeys = [
       'minecraft.explode1',
-      'minecraft.random_pop',
+      'minecraft.random_click',
       'minecraft.stone1',
       'minecraft.stone2',
       'minecraft.stone3',
@@ -424,8 +424,7 @@ class BlockForceSoundEngine {
   }
 
   playClick(): void {
-    const rate = 0.94 + Math.random() * 0.14;
-    this.playMcBuffer('minecraft.random_pop', 0.58, rate);
+    this.playMcBuffer('minecraft.random_click', 0.68, 1.0);
   }
 
   playBlockDrop(pitchOffset = 0): void {

@@ -106,7 +106,7 @@ var WEAPON_ASSET_CONFIGS = {
 			-.1,
 			.11
 		],
-		magCloneBoneName: null
+		magCloneBoneName: "mag_standard"
 	},
 	m870: {
 		geoUrl: M870_GEO_URL,
@@ -2541,6 +2541,10 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 	}
 	const additionalMagBone = boneMap.get("additional_magazine")?.group ?? null;
 	if (additionalMagBone) additionalMagBone.visible = false;
+	const awpReloadMagBone = weaponId === "awp" ? boneMap.get("magzine_and_bullet")?.group ?? null : null;
+	// In ai_awp.reload / reload_ads, magzine_and_bullet finishes returning off-screen at 1.35s
+	// and locks 1:1 to lefthand (identical per-frame deltas) from 1.35s onward.
+	const AWP_FRESH_MAG_PICKUP_TIME = 1.35;
 	const muzzleBone = boneMap.get("muzzle_flash")?.group ?? boneMap.get("muzzle_pos")?.group ?? locatorMap.get("m870muzzle") ?? null;
 	const shellBone = m870PortAnchor ?? boneMap.get("shell")?.group ?? null;
 	const magBone = boneMap.get("mag_standard")?.group ?? boneMap.get("magazine")?.group ?? boneMap.get("magzine")?.group ?? null;
@@ -2757,6 +2761,8 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 		const blendWeight = rawBlend * rawBlend;
 		const showAdditionalMag = !additionalMagForceHidden && activeClip !== null && cfg.additionalMagClips.has(activeClip.name);
 		if (additionalMagBone) additionalMagBone.visible = showAdditionalMag;
+		const hideAwpDroppedMag = weaponId === "awp" && additionalMagForceHidden && activeClip !== null && (activeClip.name === "animation.ai_awp.reload" || activeClip.name === "animation.ai_awp.reload_ads") && activeTime < AWP_FRESH_MAG_PICKUP_TIME;
+		if (awpReloadMagBone) awpReloadMagBone.visible = !hideAwpDroppedMag;
 		boneMap.forEach((node) => {
 			let px = node.restLocalPos[0];
 			let py = node.restLocalPos[1];
@@ -2809,6 +2815,21 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 						rx = node.restRotDeg[0] + smoothRoottRx;
 						ry = node.restRotDeg[1] + smoothRoottRy;
 						rz = node.restRotDeg[2] + smoothRoottRz;
+					} else if (weaponId === "awp" && node.name === "righthand" && activeClip?.name === "animation.ai_awp.bolt" && activeTime >= 0.5833 && activeTime < 0.9) {
+						// animation.ai_awp.bolt twists righthand ~98-114 deg through Euler gimbal whip (0.5833-0.90s);
+						// hold the clean bolt-grip pose from animation.ai_awp.reload through the forward push & lock,
+						// then ease smoothly into the authored 0.90s return pose.
+						if (activeTime <= 0.8167) {
+							rx = node.restRotDeg[0] + 171.43;
+							ry = node.restRotDeg[1] + 6.25;
+							rz = node.restRotDeg[2] + -170.1;
+						} else {
+							const u = (activeTime - 0.8167) / (0.9 - 0.8167);
+							const s = u * u * (3 - 2 * u);
+							rx = node.restRotDeg[0] + 171.43 + (116.69 - 171.43) * s;
+							ry = node.restRotDeg[1] + 6.25 + (-24.6 - 6.25) * s;
+							rz = node.restRotDeg[2] + -170.1 + (-151.88 - -170.1) * s;
+						}
 					} else {
 						rx = node.restRotDeg[0] + _rotBuf[0];
 						ry = node.restRotDeg[1] + _rotBuf[1];
@@ -2888,6 +2909,7 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 			const isScaleZero = sx <= .001 && sy <= .001 && sz <= .001;
 			node.group.scale.set(Math.max(1e-4, sx), Math.max(1e-4, sy), Math.max(1e-4, sz));
 			if (node.name === "additional_magazine") node.group.visible = showAdditionalMag && !isScaleZero;
+			else if (node.name === "magzine_and_bullet" && weaponId === "awp") node.group.visible = !hideAwpDroppedMag && !isScaleZero;
 			else if (node.name === "bullet_in_mag" || node.name === "bullet") node.group.visible = !isScaleZero;
 			else if (node.name === "12_gauge") node.group.visible = !isScaleZero && !(weaponId === "m870" && activeClip?.name === "animation.m870.shoot.nsight");
 			else if (node.name === "12_gauge2") node.group.visible = !isScaleZero && (weaponId !== "m870" || activeClip?.name === "animation.m870.fp.reload" || activeClip?.name === "animation.m870.fp.reload_empty_finish");
@@ -3090,6 +3112,10 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 	const setAdditionalMagHidden = (hidden) => {
 		additionalMagForceHidden = hidden;
 		if (additionalMagBone) additionalMagBone.visible = !hidden && activeClip !== null && cfg.additionalMagClips.has(activeClip.name);
+		if (awpReloadMagBone) {
+			const hideAwp = hidden && activeClip !== null && (activeClip.name === "animation.ai_awp.reload" || activeClip.name === "animation.ai_awp.reload_ads") && activeTime < AWP_FRESH_MAG_PICKUP_TIME;
+			awpReloadMagBone.visible = !hideAwp;
+		}
 	};
 	const stripFrontTriangles = (src, minZ) => {
 		const posAttr = src.getAttribute("position");
@@ -3186,7 +3212,7 @@ export async function loadWeaponRig(weaponId: PrimaryWeaponId = "ak47", options:
 		};
 	};
 	const cloneShellObject = () => buildClonedBoneProp(cfg.shellBoneName, false, cfg.shellStripBeforeZ, false, cfg.shellScale);
-	const cloneMagObject = () => buildClonedBoneProp(droppedMagBoneName, true, null, true);
+	const cloneMagObject = (extraScale = 1) => buildClonedBoneProp(droppedMagBoneName, true, null, true, extraScale);
 	const getCameraRotationOffset = (target) => {
 		target.set(smoothCamRx, smoothCamRy, smoothCamRz);
 		return target;

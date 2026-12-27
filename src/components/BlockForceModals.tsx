@@ -1349,40 +1349,38 @@ export function SettingsModal({
             />
           </div>
           {isTouchHudDevice && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mc-ten text-xs text-white sm:text-sm">Mobile Auto-Fire</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    onChange({ ...settings, autoFire: !settings.autoFire });
-                  }}
-                  className={`font-mc-ten min-h-[38px] cursor-pointer px-4 py-1.5 text-xs uppercase ${
-                    settings.autoFire ? 'ore-btn-green' : 'ore-btn-stone'
-                  }`}
-                >
-                  {settings.autoFire ? 'On' : 'Off'}
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mc-ten text-xs text-white sm:text-sm">
-                  HUD Layout (Position, Size &amp; Opacity)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    setEditingHud(true);
-                  }}
-                  className="ore-btn-green font-mc-ten flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3.5 py-1.5 text-xs uppercase"
-                >
-                  <SlidersHorizontal className="h-4 w-4" />
-                  Edit HUD
-                </button>
-              </div>
-            </>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mc-ten text-xs text-white sm:text-sm">Mobile Auto-Fire</span>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChange({ ...settings, autoFire: !settings.autoFire });
+                }}
+                className={`font-mc-ten min-h-[38px] cursor-pointer px-4 py-1.5 text-xs uppercase ${
+                  settings.autoFire ? 'ore-btn-green' : 'ore-btn-stone'
+                }`}
+              >
+                {settings.autoFire ? 'On' : 'Off'}
+              </button>
+            </div>
           )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mc-ten text-xs text-white sm:text-sm">
+              HUD Layout (Position, Size &amp; Opacity)
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setEditingHud(true);
+              }}
+              className="ore-btn-green font-mc-ten flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3.5 py-1.5 text-xs uppercase"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              Edit HUD
+            </button>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-mc-ten text-xs text-white sm:text-sm">Invert Look Y</span>
             <button
