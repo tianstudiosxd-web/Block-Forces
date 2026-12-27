@@ -504,17 +504,17 @@ export function BlockForceMenu({
         className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/50 to-transparent"
       />
 
-      {/* Centered floating BLOCK FORCE emblem + enlarged queue timer / MATCH FOUND directly below it */}
+      {/* Centered floating BLOCK FORCE emblem + queue timer / MATCH FOUND directly below it */}
       <div className="pointer-events-none fixed inset-x-0 top-2.5 z-10 flex flex-col items-center">
         <h1 className="font-mc-ten text-3xl leading-none tracking-[0.08em] text-white [text-shadow:0_4px_0_#1e1e1f,0_6px_0_rgba(0,0,0,0.45)] lg:text-4xl">
           BLOCK <span className="text-[#63c241]">FORCE</span>
         </h1>
         {matchFound ? (
-          <div className="font-mc-ten mt-2 text-2xl leading-none tracking-[0.14em] text-[#ffd24d] uppercase [text-shadow:0_4px_0_#141516,0_6px_12px_rgba(0,0,0,0.7)] sm:mt-2.5 sm:text-4xl lg:text-5xl">
+          <div className="font-mc-ten mt-1.5 text-xl leading-none tracking-[0.12em] text-[#ffd24d] uppercase [text-shadow:0_3px_0_#141516,0_4px_10px_rgba(0,0,0,0.65)] sm:mt-2 sm:text-2xl lg:text-[28px]">
             MATCH FOUND
           </div>
         ) : isSearching ? (
-          <div className="font-mc-ten mt-2 text-3xl leading-none font-bold tracking-[0.14em] text-white tabular-nums [text-shadow:0_4px_0_#141516,0_6px_12px_rgba(0,0,0,0.7)] sm:mt-2.5 sm:text-4xl lg:text-5xl">
+          <div className="font-mc-ten mt-1.5 text-xl leading-none font-bold tracking-[0.12em] text-white tabular-nums [text-shadow:0_3px_0_#141516,0_4px_10px_rgba(0,0,0,0.65)] sm:mt-2 sm:text-2xl lg:text-[28px]">
             00:{queueSeconds < 10 ? '0' : ''}{queueSeconds}
           </div>
         ) : null}

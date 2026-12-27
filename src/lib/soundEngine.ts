@@ -93,7 +93,55 @@ const AK47_SOUND_FILES: Record<string, string> = {
   'm870.reload': '/assets/aistudio/reload_48269776.ogg',
   'm870.reload_finish': '/assets/aistudio/reload_finish_eb89ccc3.ogg',
   'm870.reload_empty_finish': '/assets/aistudio/reload_empty_finish_2c1d4d5f.ogg',
+  // Combat, Feedback & Ambience SFX
+  'sfx.death': '/assets/aistudio/death_cee245f4.ogg',
+  'sfx.death_distant': '/assets/aistudio/death_distant_97b8f2d4.ogg',
+  'sfx.headshot': '/assets/aistudio/headshot_224884c4.ogg',
+  'sfx.heartbeat': '/assets/aistudio/heartbeat_f60a24b8.ogg',
+  'sfx.hit1': '/assets/aistudio/hit1_94e96d29.ogg',
+  'sfx.hit2': '/assets/aistudio/hit2_38e9cf3b.ogg',
+  'sfx.hit3': '/assets/aistudio/hit3_646aa508.ogg',
+  'sfx.hurt0': '/assets/aistudio/hurt_0_fa46a47f.ogg',
+  'sfx.hurt1': '/assets/aistudio/hurt_1_50f8d4be.ogg',
+  'sfx.hurt2': '/assets/aistudio/hurt_2_1dc8941a.ogg',
+  'sfx.hurt3': '/assets/aistudio/hurt_3_6a726c30.ogg',
+  'sfx.hurt4': '/assets/aistudio/hurt_4_d70a4c61.ogg',
+  'sfx.kill': '/assets/aistudio/kill_fca997a4.ogg',
+  // Footsteps - Grass
+  'step.grass1': '/assets/aistudio/grass1_dba21997.ogg',
+  'step.grass2': '/assets/aistudio/grass2_95243b76.ogg',
+  'step.grass3': '/assets/aistudio/grass3_cd2de645.ogg',
+  'step.grass4': '/assets/aistudio/grass4_4056272a.ogg',
+  'step.grass5': '/assets/aistudio/grass5_fc50ba6d.ogg',
+  'step.grass6': '/assets/aistudio/grass6_4d6ae0fc.ogg',
+  // Footsteps - Stone / Concrete / Metal
+  'step.stone1': '/assets/aistudio/stone1_c352c573.ogg',
+  'step.stone2': '/assets/aistudio/stone2_262c9eb6.ogg',
+  'step.stone3': '/assets/aistudio/stone3_ec78280c.ogg',
+  'step.stone4': '/assets/aistudio/stone4_ef2bc956.ogg',
+  'step.stone5': '/assets/aistudio/stone5_c85341d4.ogg',
+  'step.stone6': '/assets/aistudio/stone6_27f92fa4.ogg',
 };
+
+const HIT_KEYS = ['sfx.hit1', 'sfx.hit2', 'sfx.hit3'] as const;
+const HURT_KEYS = ['sfx.hurt0', 'sfx.hurt1', 'sfx.hurt2', 'sfx.hurt3', 'sfx.hurt4'] as const;
+const GRASS_STEP_KEYS = [
+  'step.grass1',
+  'step.grass2',
+  'step.grass3',
+  'step.grass4',
+  'step.grass5',
+  'step.grass6',
+] as const;
+const STONE_STEP_KEYS = [
+  'step.stone1',
+  'step.stone2',
+  'step.stone3',
+  'step.stone4',
+  'step.stone5',
+  'step.stone6',
+] as const;
+const COMBAT_SOUND_PREFIXES = ['sfx.', 'step.'] as const;
 
 class BlockForceSoundEngine {
   private ctx: AudioContext | null = null;
@@ -105,6 +153,16 @@ class BlockForceSoundEngine {
   private pendingDecodes = new Map<string, Promise<AudioBuffer | null>>();
   private activeFoleySources = new Set<AudioBufferSourceNode>();
   private preloadedPrefixes = new Set<string>();
+  private lastHitIdx = -1;
+  private lastHurtIdx = -1;
+  private lastGrassIdx = -1;
+  private lastStoneIdx = -1;
+  private heartbeatSource: AudioBufferSourceNode | null = null;
+  private heartbeatGain: GainNode | null = null;
+  private heartbeatActive = false;
+  private heartbeatPending = false;
+  private heartbeatTargetGain = 0;
+  private heartbeatTargetRate = 1;
 
   private ensureContext(): AudioContext | null {
     if (!this.enabled || this.volume <= 0.001) return null;
@@ -200,13 +258,37 @@ class BlockForceSoundEngine {
     this.preloadWeaponSounds('ak47');
   }
 
+  preloadCombatSounds(): void {
+    if (typeof fetch === 'undefined') return;
+    if (this.preloadedPrefixes.has('combat_all')) return;
+    this.preloadedPrefixes.add('combat_all');
+    const keys = Object.keys(AK47_SOUND_FILES).filter((k) =>
+      COMBAT_SOUND_PREFIXES.some((prefix) => k.startsWith(prefix)),
+    );
+    void Promise.all(keys.map((k) => this.fetchSoundRaw(k))).then(() => {
+      if (this.ctx) {
+        this.flushDecodeQueue(this.ctx);
+      }
+    });
+  }
+
   configure(enabled: boolean, volume: number): void {
     this.enabled = enabled;
     this.volume = Math.max(0, Math.min(1, volume));
+    if (!this.enabled || this.volume <= 0.001) {
+      this.stopHeartbeat();
+    } else if (this.heartbeatGain && this.ctx && this.heartbeatActive) {
+      this.heartbeatGain.gain.setTargetAtTime(
+        this.heartbeatTargetGain * this.volume,
+        this.ctx.currentTime,
+        0.06,
+      );
+    }
   }
 
   unlock(): void {
     this.preloadWeaponSounds('ak47');
+    this.preloadCombatSounds();
     const ctx = this.ensureContext();
     const mcKeys = [
       'minecraft.explode1',
@@ -397,21 +479,195 @@ class BlockForceSoundEngine {
     this.playAk47Cue(cue, (weaponId === 'm870' ? 0.48 : 0.45) * atten, false);
   }
 
-  playHit(killed = false): void {
+  private pickNonRepeatingIndex(length: number, prevIdx: number): number {
+    if (length <= 1) return 0;
+    let idx = Math.floor(Math.random() * length);
+    if (idx === prevIdx) {
+      idx = (idx + 1 + Math.floor(Math.random() * (length - 1))) % length;
+    }
+    return idx;
+  }
+
+  playHit(killed = false, headshot = false): void {
+    const queueDecode = (key: string) => {
+      const ctx = this.ensureContext();
+      if (ctx) {
+        void this.ensureDecodedBuffer(key, ctx);
+      }
+    };
+
+    if (killed) {
+      if (this.decodedBuffers.has('sfx.kill')) {
+        this.playMcBuffer('sfx.kill', 0.9, 0.98 + Math.random() * 0.04);
+        if (headshot) {
+          this.playMcBuffer('sfx.headshot', 0.68, 0.98 + Math.random() * 0.05);
+        }
+        return;
+      }
+      queueDecode('sfx.kill');
+      if (headshot) queueDecode('sfx.headshot');
+    } else if (headshot) {
+      if (this.decodedBuffers.has('sfx.headshot')) {
+        this.playMcBuffer('sfx.headshot', 0.92, 0.97 + Math.random() * 0.06);
+        return;
+      }
+      queueDecode('sfx.headshot');
+    } else {
+      const idx = this.pickNonRepeatingIndex(HIT_KEYS.length, this.lastHitIdx);
+      this.lastHitIdx = idx;
+      const key = HIT_KEYS[idx];
+      if (this.decodedBuffers.has(key)) {
+        this.playMcBuffer(key, 0.78, 0.94 + Math.random() * 0.12);
+        return;
+      }
+      queueDecode(key);
+    }
+
+    // Subtle synthesized fallback only before the OGG buffer finishes decoding
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = killed ? 'square' : 'triangle';
-    osc.frequency.setValueAtTime(killed ? 620 : 900, now);
+    osc.frequency.setValueAtTime(killed ? 620 : headshot ? 1120 : 900, now);
     osc.frequency.exponentialRampToValueAtTime(killed ? 980 : 520, now + (killed ? 0.11 : 0.05));
-    gain.gain.setValueAtTime((killed ? 0.12 : 0.09) * this.volume, now);
+    gain.gain.setValueAtTime((killed ? 0.1 : 0.075) * this.volume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + (killed ? 0.14 : 0.06));
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + (killed ? 0.15 : 0.07));
+  }
+
+  playHurt(): void {
+    const idx = this.pickNonRepeatingIndex(HURT_KEYS.length, this.lastHurtIdx);
+    this.lastHurtIdx = idx;
+    const rate = 0.95 + Math.random() * 0.1;
+    this.playMcBuffer(HURT_KEYS[idx], 0.88, rate);
+  }
+
+  playDeath(distant = false, distanceToPlayer = 0): void {
+    if (distant) {
+      const atten = Math.max(0.18, Math.min(0.9, 1 - distanceToPlayer / 42));
+      const rate = 0.95 + Math.random() * 0.1;
+      this.playMcBuffer('sfx.death_distant', 0.82 * atten, rate);
+    } else {
+      this.playMcBuffer('sfx.death', 0.96, 1.0);
+    }
+  }
+
+  playFootstep(surface: 'grass' | 'stone', volumeMult = 0.44): void {
+    const keys = surface === 'grass' ? GRASS_STEP_KEYS : STONE_STEP_KEYS;
+    const prevIdx = surface === 'grass' ? this.lastGrassIdx : this.lastStoneIdx;
+    const idx = this.pickNonRepeatingIndex(keys.length, prevIdx);
+    if (surface === 'grass') {
+      this.lastGrassIdx = idx;
+    } else {
+      this.lastStoneIdx = idx;
+    }
+    const rate = 0.92 + Math.random() * 0.16;
+    this.playMcBuffer(keys[idx], volumeMult, rate);
+  }
+
+  setHeartbeatState(active: boolean, intensity = 0.5, playbackRate = 1.0): void {
+    if (!active || !this.enabled || this.volume <= 0.001) {
+      this.stopHeartbeat();
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    this.heartbeatActive = true;
+    this.heartbeatTargetGain = Math.max(0.12, Math.min(0.92, intensity));
+    this.heartbeatTargetRate = Math.max(0.85, Math.min(1.45, playbackRate));
+
+    if (this.heartbeatSource && this.heartbeatGain) {
+      try {
+        this.heartbeatGain.gain.setTargetAtTime(
+          this.heartbeatTargetGain * this.volume,
+          ctx.currentTime,
+          0.08,
+        );
+        this.heartbeatSource.playbackRate.setTargetAtTime(
+          this.heartbeatTargetRate,
+          ctx.currentTime,
+          0.12,
+        );
+      } catch {
+        // Ignore parameter scheduling errors
+      }
+      return;
+    }
+
+    if (this.heartbeatPending) return;
+    const startLoop = (buffer: AudioBuffer) => {
+      if (!this.heartbeatActive || !this.enabled || this.volume <= 0.001 || this.heartbeatSource) {
+        return;
+      }
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.loop = true;
+        src.playbackRate.value = this.heartbeatTargetRate;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.001, ctx.currentTime);
+        gain.gain.linearRampToValueAtTime(
+          this.heartbeatTargetGain * this.volume,
+          ctx.currentTime + 0.16,
+        );
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.onended = () => {
+          if (this.heartbeatSource === src) {
+            this.heartbeatSource = null;
+            this.heartbeatGain = null;
+          }
+        };
+        src.start(ctx.currentTime);
+        this.heartbeatSource = src;
+        this.heartbeatGain = gain;
+      } catch {
+        // Ignore interrupted audio context
+      }
+    };
+
+    const cached = this.decodedBuffers.get('sfx.heartbeat');
+    if (cached) {
+      startLoop(cached);
+      return;
+    }
+    this.heartbeatPending = true;
+    void this.ensureDecodedBuffer('sfx.heartbeat', ctx)
+      .then((buffer) => {
+        if (buffer) startLoop(buffer);
+      })
+      .finally(() => {
+        this.heartbeatPending = false;
+      });
+  }
+
+  stopHeartbeat(): void {
+    this.heartbeatActive = false;
+    this.heartbeatTargetGain = 0;
+    const src = this.heartbeatSource;
+    const gain = this.heartbeatGain;
+    this.heartbeatSource = null;
+    this.heartbeatGain = null;
+    if (src) {
+      try {
+        if (gain && this.ctx) {
+          gain.gain.cancelScheduledValues(this.ctx.currentTime);
+          gain.gain.setValueAtTime(gain.gain.value, this.ctx.currentTime);
+          gain.gain.linearRampToValueAtTime(0.0001, this.ctx.currentTime + 0.05);
+          src.stop(this.ctx.currentTime + 0.06);
+        } else {
+          src.stop();
+        }
+      } catch {
+        // Ignore already stopped source
+      }
+    }
   }
 
   playBodyThud(intensity = 0.85): void {

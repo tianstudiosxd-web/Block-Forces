@@ -224,6 +224,7 @@ export interface GameResult {
   victory: boolean;
   score: number;
   kills: number;
+  headshots?: number;
   wave: number;
   accuracy: number;
   xpEarned: number;

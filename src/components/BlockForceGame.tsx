@@ -9,6 +9,7 @@ import {
   RefreshCw,
   RotateCcw,
   Shield,
+  Skull,
 } from 'lucide-react';
 import type {
   ArenaMapId,
@@ -56,6 +57,14 @@ import {
   stepRagdollPhysics,
 } from '../lib/ragdollPhysics';
 import { createHollowGroundBlockGeometry } from '../lib/voxelMeshBuilder';
+import { BotTacticalGrid } from '../lib/botTactics';
+import {
+  type MinimapEnemyBlip,
+  type MinimapHazardBlip,
+  type MinimapTargetBlip,
+  bakeMinimapArenaCanvas,
+  drawTacticalMinimap,
+} from '../lib/minimapRenderer';
 import { type WeaponRig, loadWeaponRig, preloadWeaponAssets } from '../lib/bedrockModel';
 import {
   SKINS,
@@ -173,6 +182,22 @@ interface EnemyEntity {
   jukeCooldown: number;
   jukeDir: number;
   blindTimer: number;
+  helmetHp: number;
+  helmetBroken: boolean;
+  // Enhanced tactical & fairness state
+  role: 'anchor' | 'flanker' | 'rusher';
+  verticalPeek: boolean;
+  waypoints: THREE.Vector3[];
+  waypointIdx: number;
+  pathTimer: number;
+  wasSeeingPlayer: boolean;
+  reactionTimer: number;
+  suppressedTimer: number;
+  evadeTimer: number;
+  evadeDirX: number;
+  evadeDirZ: number;
+  calloutTimer: number;
+  flankSectorAngle: number;
 }
 
 interface TargetEntity {
@@ -295,6 +320,12 @@ export function BlockForceGame({
   const crosshairTopRef = useRef<HTMLSpanElement | null>(null);
   const crosshairBottomRef = useRef<HTMLSpanElement | null>(null);
   const hitmarkerWrapRef = useRef<HTMLDivElement | null>(null);
+  const hitmarkerRingRef = useRef<HTMLSpanElement | null>(null);
+  const headshotBadgeRef = useRef<HTMLDivElement | null>(null);
+  const headshotBadgeTextRef = useRef<HTMLSpanElement | null>(null);
+  const headshotBadgeDmgRef = useRef<HTMLSpanElement | null>(null);
+  const dmgNumberRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(false);
   const restartSignalRef = useRef<(() => void) | null>(null);
   const pointerLockActiveRef = useRef(false);
@@ -533,6 +564,19 @@ export function BlockForceGame({
     vmPivot.layers.set(1);
     camera.add(vmPivot);
 
+    // Chest/receiver-centered carry pivot inside vmPivot so FPS sprint canting tilts
+    // cleanly across the chest like TPP/Front without swinging around the foot origin
+    const vmCarryPivot = new THREE.Group();
+    vmCarryPivot.position.set(0, 1.05, -0.14);
+    vmCarryPivot.rotation.order = 'YXZ';
+    vmCarryPivot.layers.set(1);
+    vmPivot.add(vmCarryPivot);
+
+    const vmCarryOffset = new THREE.Group();
+    vmCarryOffset.position.set(0, -1.05, 0.14);
+    vmCarryOffset.layers.set(1);
+    vmCarryPivot.add(vmCarryOffset);
+
     // Subtle dedicated fill light calibrated for realistic light/shadow contrast on the weapon
     const vmLight = new THREE.PointLight('#fff4de', 0.55, 3.2);
     vmLight.layers.enable(1);
@@ -586,6 +630,8 @@ export function BlockForceGame({
     let tppSafeArmDist = 2.35;
     let tppSmoothStrafeLag = 0;
     let tppSmoothSprintBlend = 0;
+    let fpsSprintCantBlend = 0;
+    let fpsFireHoldTimer = 0;
     let tppCamBlend = cameraModeRef.current !== 'fps' ? 1 : 0;
     let lastThirdPersonMode: CameraViewMode = cameraModeRef.current;
 
@@ -755,6 +801,7 @@ export function BlockForceGame({
     const weaponAnimPrefix =
       primaryWeapon.id === 'awp' ? 'ai_awp' : primaryWeapon.id === 'm870' ? 'm870' : 'ak47';
     soundEngine.preloadWeaponSounds(primaryWeapon.id);
+    soundEngine.preloadCombatSounds();
     if (mode === 'skirmish') {
       soundEngine.preloadWeaponSounds('ak47');
       soundEngine.preloadWeaponSounds('m870');
@@ -843,7 +890,7 @@ export function BlockForceGame({
         rig.root.traverse((o) => {
           o.layers.set(1);
         });
-        vmPivot.add(rig.root);
+        vmCarryOffset.add(rig.root);
         playPlayerWeaponAction(
           primaryWeapon.id === 'm870'
             ? 'animation.m870.fp.draw'
@@ -954,6 +1001,11 @@ export function BlockForceGame({
     scene.add(dynamicGroup);
 
     const colliders: ArenaCollider[] = [...arena.colliders];
+    const staticColliderCount = arena.colliders.length;
+    const minimapTerrainCanvas = bakeMinimapArenaCanvas(mapId, arena.colliders);
+    const minimapEnemyBlips: MinimapEnemyBlip[] = [];
+    const minimapTargetBlips: MinimapTargetBlip[] = [];
+    const minimapHazardBlips: MinimapHazardBlip[] = [];
     const placedMeshes: THREE.Mesh[] = [];
     const enemies: EnemyEntity[] = [];
     const ragdolls: HumanoidRagdoll[] = [];
@@ -970,13 +1022,34 @@ export function BlockForceGame({
       life: number;
       maxLife: number;
       fadeSec: number;
+      halfExtents?: THREE.Vector3;
+      contactPoints?: THREE.Vector3[];
+      invInertiaLocal?: THREE.Vector3;
+      restitution?: number;
+      friction?: number;
+      linDrag?: number;
+      angDrag?: number;
+      isHeavyMetal?: boolean;
+      isSoftCap?: boolean;
+      lastSoundAt?: number;
       dispose: () => void;
     }
     const droppedWeapons: DroppedWeapon[] = [];
     const MAX_DROPPED_WEAPONS = 14;
+    const droppedHelmets: DroppedWeapon[] = [];
+    const MAX_DROPPED_HELMETS = 16;
     const _dropQuatTmp = new THREE.Quaternion();
     const _dropEulerTmp = new THREE.Euler(0, 0, 0, 'YXZ');
     const _dropAxisTmp = new THREE.Vector3();
+    const _helmetRotMatTmp = new THREE.Matrix4();
+    const _hmR = new THREE.Vector3();
+    const _hmVPt = new THREE.Vector3();
+    const _hmRxN = new THREE.Vector3();
+    const _hmTang = new THREE.Vector3();
+    const _hmRxT = new THREE.Vector3();
+    const _hmInvQ = new THREE.Quaternion();
+    const _hmLocalVec = new THREE.Vector3();
+    const _hmNormal = new THREE.Vector3();
     const targets: TargetEntity[] = [];
     const projectiles: Projectile[] = [];
     const tntBombs: TntBomb[] = [];
@@ -1143,6 +1216,7 @@ export function BlockForceGame({
     let flashBlindTimer = 0;
     let score = 0;
     let kills = 0;
+    let headshots = 0;
     let shotsFired = 0;
     let shotsHit = 0;
     let wave = 1;
@@ -1261,6 +1335,356 @@ export function BlockForceGame({
       droppedWeapons.push(drop);
     };
 
+    const pushDroppedHelmet = (drop: DroppedWeapon) => {
+      while (droppedHelmets.length >= MAX_DROPPED_HELMETS) {
+        const oldest = droppedHelmets.shift();
+        if (oldest) {
+          dynamicGroup.remove(oldest.pivot);
+          oldest.dispose();
+        }
+      }
+      droppedHelmets.push(drop);
+    };
+
+    const getHelmetWorldHalfExtents = (
+      quat: THREE.Quaternion,
+      halfExt: THREE.Vector3,
+    ): [number, number, number] => {
+      _helmetRotMatTmp.makeRotationFromQuaternion(quat);
+      const m = _helmetRotMatTmp.elements;
+      const hx = halfExt.x;
+      const hy = halfExt.y;
+      const hz = halfExt.z;
+      return [
+        Math.abs(m[0]) * hx + Math.abs(m[4]) * hy + Math.abs(m[8]) * hz,
+        Math.abs(m[1]) * hx + Math.abs(m[5]) * hy + Math.abs(m[9]) * hz,
+        Math.abs(m[2]) * hx + Math.abs(m[6]) * hy + Math.abs(m[10]) * hz,
+      ];
+    };
+
+    const getHelmetTerrainFloorY = (x: number, z: number, effHx: number, effHz: number): number => {
+      const c0 = getArenaTerrainY(x, z);
+      const c1 = getArenaTerrainY(x - effHx, z - effHz);
+      const c2 = getArenaTerrainY(x + effHx, z - effHz);
+      const c3 = getArenaTerrainY(x - effHx, z + effHz);
+      const c4 = getArenaTerrainY(x + effHx, z + effHz);
+      return Math.max(0, c0, c1, c2, c3, c4);
+    };
+
+    const applyHelmetImpulseAtContact = (
+      dh: DroppedWeapon,
+      rWorld: THREE.Vector3,
+      nx: number,
+      ny: number,
+      nz: number,
+      restitution: number,
+      friction: number,
+    ): number => {
+      const invI = dh.invInertiaLocal;
+      if (!invI) return 0;
+
+      // Velocity at exact surface contact point: vPt = v + omega x r
+      _hmVPt.crossVectors(dh.angVel, rWorld).add(dh.vel);
+      const vn = _hmVPt.x * nx + _hmVPt.y * ny + _hmVPt.z * nz;
+      if (vn >= 0) return 0;
+
+      _hmNormal.set(nx, ny, nz);
+      _hmRxN.crossVectors(rWorld, _hmNormal);
+
+      // Transform (r x n) into local body frame to apply diagonal inverse inertia tensor
+      _hmInvQ.copy(dh.pivot.quaternion).invert();
+      _hmLocalVec.copy(_hmRxN).applyQuaternion(_hmInvQ);
+      _hmLocalVec.set(_hmLocalVec.x * invI.x, _hmLocalVec.y * invI.y, _hmLocalVec.z * invI.z);
+      _hmLocalVec.applyQuaternion(dh.pivot.quaternion);
+
+      const angDenom = _hmLocalVec.dot(_hmRxN);
+      const effRest = Math.abs(vn) < 0.72 ? 0 : restitution;
+      const jn = (-(1 + effRest) * vn) / (1 + angDenom);
+
+      dh.vel.x += nx * jn;
+      dh.vel.y += ny * jn;
+      dh.vel.z += nz * jn;
+      dh.angVel.addScaledVector(_hmLocalVec, jn);
+
+      // Recompute point velocity for Coulomb tangential friction (produces authentic rolling & rocking!)
+      _hmVPt.crossVectors(dh.angVel, rWorld).add(dh.vel);
+      const vnAfter = _hmVPt.x * nx + _hmVPt.y * ny + _hmVPt.z * nz;
+      _hmTang.set(_hmVPt.x - nx * vnAfter, _hmVPt.y - ny * vnAfter, _hmVPt.z - nz * vnAfter);
+      const vtLen = _hmTang.length();
+      if (vtLen > 1e-4) {
+        _hmTang.multiplyScalar(1 / vtLen);
+        _hmRxT.crossVectors(rWorld, _hmTang);
+        _hmLocalVec.copy(_hmRxT).applyQuaternion(_hmInvQ);
+        _hmLocalVec.set(_hmLocalVec.x * invI.x, _hmLocalVec.y * invI.y, _hmLocalVec.z * invI.z);
+        _hmLocalVec.applyQuaternion(dh.pivot.quaternion);
+        const tDenom = 1 + _hmLocalVec.dot(_hmRxT);
+        const jtMax = friction * jn;
+        const jt = THREE.MathUtils.clamp(-vtLen / tDenom, -jtMax, jtMax);
+        dh.vel.addScaledVector(_hmTang, jt);
+        dh.angVel.addScaledVector(_hmLocalVec, jt);
+      }
+      return -vn;
+    };
+
+    const resolveHelmetBlockCollisions = (
+      dh: DroppedWeapon,
+      maxBound: number,
+      applyBounce: boolean,
+    ): { grounded: boolean; maxImpactSpeed: number; contactCount: number } => {
+      const halfExt = dh.halfExtents;
+      const pts = dh.contactPoints;
+      if (!halfExt) return { grounded: false, maxImpactSpeed: 0, contactCount: 0 };
+
+      const skin = 0.004;
+      const rest = dh.restitution ?? 0.3;
+      const fric = dh.friction ?? 0.56;
+      let grounded = false;
+      let maxImpactSpeed = 0;
+      let contactCount = 0;
+
+      // 1. Broadphase outer arena wall clamp
+      const [effHx, effHy, effHz] = getHelmetWorldHalfExtents(dh.pivot.quaternion, halfExt);
+      const limitX = maxBound - effHx;
+      const limitZ = maxBound - effHz;
+      if (dh.pos.x < -limitX) {
+        dh.pos.x = -limitX;
+        if (applyBounce && dh.vel.x < 0) {
+          maxImpactSpeed = Math.max(maxImpactSpeed, -dh.vel.x);
+          dh.vel.x = -dh.vel.x * rest;
+        }
+      } else if (dh.pos.x > limitX) {
+        dh.pos.x = limitX;
+        if (applyBounce && dh.vel.x > 0) {
+          maxImpactSpeed = Math.max(maxImpactSpeed, dh.vel.x);
+          dh.vel.x = -dh.vel.x * rest;
+        }
+      }
+      if (dh.pos.z < -limitZ) {
+        dh.pos.z = -limitZ;
+        if (applyBounce && dh.vel.z < 0) {
+          maxImpactSpeed = Math.max(maxImpactSpeed, -dh.vel.z);
+          dh.vel.z = -dh.vel.z * rest;
+        }
+      } else if (dh.pos.z > limitZ) {
+        dh.pos.z = limitZ;
+        if (applyBounce && dh.vel.z > 0) {
+          maxImpactSpeed = Math.max(maxImpactSpeed, dh.vel.z);
+          dh.vel.z = -dh.vel.z * rest;
+        }
+      }
+
+      // 2. Exact multi-point real helmet surface contact solver (generates genuine torque from brim/visor/NVG/crown!)
+      if (pts && pts.length > 0) {
+        const q = dh.pivot.quaternion;
+        const maxReach = Math.max(halfExt.x, halfExt.y, halfExt.z) * 1.45 + 0.08;
+
+        for (let pass = 0; pass < 2; pass++) {
+          let deepestFloorPen = 0;
+          let floorContactX = 0;
+          let floorContactZ = 0;
+          let floorContactCount = 0;
+
+          for (let pi = 0; pi < pts.length; pi++) {
+            _hmR.copy(pts[pi]).applyQuaternion(q);
+            const wx = dh.pos.x + _hmR.x;
+            const wy = dh.pos.y + _hmR.y;
+            const wz = dh.pos.z + _hmR.z;
+
+            // Terrain contact at this exact surface point
+            const terrY = Math.max(0, getArenaTerrainY(wx, wz)) + skin;
+            if (wy < terrY) {
+              const pen = terrY - wy;
+              grounded = true;
+              floorContactCount += 1;
+              if (pen > deepestFloorPen) deepestFloorPen = pen;
+              floorContactX += _hmR.x;
+              floorContactZ += _hmR.z;
+              if (applyBounce) {
+                const imp = applyHelmetImpulseAtContact(dh, _hmR, 0, 1, 0, rest, fric);
+                if (imp > maxImpactSpeed) maxImpactSpeed = imp;
+              }
+            }
+
+            // Solid block / crate / wall / roof contact at this exact surface point
+            for (let ci = 0; ci < colliders.length; ci++) {
+              const c = colliders[ci];
+              if (c.walkSolid === false) continue;
+              if (
+                wx <= c.minX ||
+                wx >= c.maxX ||
+                wy <= c.minY ||
+                wy >= c.maxY ||
+                wz <= c.minZ ||
+                wz >= c.maxZ
+              ) {
+                continue;
+              }
+              const dMinX = wx - c.minX;
+              const dMaxX = c.maxX - wx;
+              const dMinY = wy - c.minY;
+              const dMaxY = c.maxY - wy;
+              const dMinZ = wz - c.minZ;
+              const dMaxZ = c.maxZ - wz;
+              const minD = Math.min(dMinX, dMaxX, dMinY, dMaxY, dMinZ, dMaxZ);
+              let nx = 0;
+              let ny = 0;
+              let nz = 0;
+              if (minD === dMaxY) {
+                ny = 1;
+                grounded = true;
+                floorContactCount += 1;
+                floorContactX += _hmR.x;
+                floorContactZ += _hmR.z;
+              } else if (minD === dMinY) {
+                ny = -1;
+              } else if (minD === dMinX) {
+                nx = -1;
+              } else if (minD === dMaxX) {
+                nx = 1;
+              } else if (minD === dMinZ) {
+                nz = -1;
+              } else {
+                nz = 1;
+              }
+              const push = minD + skin;
+              dh.pos.x += nx * push;
+              dh.pos.y += ny * push;
+              dh.pos.z += nz * push;
+              contactCount += 1;
+              if (applyBounce) {
+                const imp = applyHelmetImpulseAtContact(dh, _hmR, nx, ny, nz, rest, fric);
+                if (imp > maxImpactSpeed) maxImpactSpeed = imp;
+              }
+            }
+          }
+
+          if (deepestFloorPen > 0) {
+            dh.pos.y += deepestFloorPen;
+            contactCount += floorContactCount;
+          }
+
+          // Natural center-of-mass toppling torque when only 1–2 narrow points touch floor
+          // (makes a helmet land & wobble naturally instead of balancing unnaturally on one sharp tip!)
+          if (pass === 0 && applyBounce && floorContactCount > 0 && floorContactCount <= 2) {
+            const avgRx = floorContactX / floorContactCount;
+            const avgRz = floorContactZ / floorContactCount;
+            const tiltLenSq = avgRx * avgRx + avgRz * avgRz;
+            if (tiltLenSq > 0.0004) {
+              // Gravity around support contact pulls center of mass downward: tau = (-rAvg) x (0, -g, 0)
+              dh.angVel.x += avgRz * 0.24;
+              dh.angVel.z -= avgRx * 0.24;
+            }
+          }
+        }
+
+        // 3. Final safety AABB sweep guard so a helmet center/corner can never sit buried inside a thin block
+        for (let ci = 0; ci < colliders.length; ci++) {
+          const c = colliders[ci];
+          if (c.walkSolid === false) continue;
+          if (
+            dh.pos.x + maxReach < c.minX ||
+            dh.pos.x - maxReach > c.maxX ||
+            dh.pos.y + maxReach < c.minY ||
+            dh.pos.y - maxReach > c.maxY ||
+            dh.pos.z + maxReach < c.minZ ||
+            dh.pos.z - maxReach > c.maxZ
+          ) {
+            continue;
+          }
+          const ovX = Math.min(dh.pos.x + effHx, c.maxX) - Math.max(dh.pos.x - effHx, c.minX);
+          if (ovX <= 0) continue;
+          const ovY = Math.min(dh.pos.y + effHy, c.maxY) - Math.max(dh.pos.y - effHy, c.minY);
+          if (ovY <= 0) continue;
+          const ovZ = Math.min(dh.pos.z + effHz, c.maxZ) - Math.max(dh.pos.z - effHz, c.minZ);
+          if (ovZ <= 0) continue;
+
+          // Only intervene if actual surface vertices missed due to extreme tunneling
+          if (ovY <= ovX && ovY <= ovZ && dh.pos.y >= (c.minY + c.maxY) * 0.5 && ovY < effHy * 0.35) {
+            dh.pos.y = c.maxY + effHy + skin;
+            grounded = true;
+          }
+        }
+
+        return { grounded, maxImpactSpeed, contactCount };
+      }
+
+      // Fallback terrain floor check
+      const terrainFloorY = getHelmetTerrainFloorY(dh.pos.x, dh.pos.z, effHx, effHz) + effHy + skin;
+      if (dh.pos.y <= terrainFloorY) {
+        dh.pos.y = terrainFloorY;
+        grounded = true;
+        if (applyBounce && dh.vel.y < 0) {
+          maxImpactSpeed = Math.max(maxImpactSpeed, -dh.vel.y);
+          dh.vel.y = dh.vel.y < -1.1 ? -dh.vel.y * rest : 0;
+        }
+      }
+      return { grounded, maxImpactSpeed, contactCount: grounded ? 1 : 0 };
+    };
+
+    const popEnemyHelmet = (e: EnemyEntity, hitDir: THREE.Vector3, power = 1.0) => {
+      const detached = e.rig.detachHelmet();
+      if (!detached) return;
+      volumetricFog.applyToObject(detached.pivot);
+      dynamicGroup.add(detached.pivot);
+
+      const dir = hitDir.lengthSq() > 1e-4 ? hitDir.clone().normalize() : new THREE.Vector3(0, 0, 1);
+      const sideSign = Math.random() > 0.5 ? 1 : -1;
+      const perpX = -dir.z * sideSign;
+      const perpZ = dir.x * sideSign;
+      const isMaska = detached.helmetId === 'maska1_killa';
+      const isCap = detached.helmetId === 'cap_black';
+      const weightMult = isMaska ? 0.78 : isCap ? 1.12 : 0.96;
+      const horizSpd = (2.6 + Math.random() * 1.7) * power * weightMult;
+      const popUpY = (4.1 + Math.random() * 1.6) * Math.min(1.4, 0.78 + power * 0.24) * weightMult;
+
+      const hx = detached.halfExtents.x;
+      const hy = detached.halfExtents.y;
+      const hz = detached.halfExtents.z;
+      const iScale = isMaska ? 1.25 : isCap ? 0.72 : 1.0;
+      const invInertiaLocal = new THREE.Vector3(
+        3.0 / Math.max(0.015, (hy * hy + hz * hz) * iScale),
+        3.0 / Math.max(0.015, (hx * hx + hz * hz) * iScale),
+        3.0 / Math.max(0.015, (hx * hx + hy * hy) * iScale),
+      );
+
+      const drop: DroppedWeapon = {
+        pivot: detached.pivot,
+        baseScale: detached.pivot.scale.clone(),
+        pos: detached.worldPos.clone(),
+        vel: new THREE.Vector3(
+          dir.x * horizSpd * 0.8 + perpX * (1.05 + Math.random() * 1.25),
+          popUpY,
+          dir.z * horizSpd * 0.8 + perpZ * (1.05 + Math.random() * 1.25),
+        ),
+        angVel: new THREE.Vector3(
+          (Math.random() - 0.5) * 11 - dir.z * (isMaska ? 6.5 : 8.5),
+          (Math.random() - 0.5) * 10,
+          sideSign * (6.5 + Math.random() * 5.2) + dir.x * (isMaska ? 4.5 : 6.0),
+        ),
+        flatSideSign: sideSign,
+        settled: false,
+        sleepTimer: 0,
+        life: 0,
+        maxLife: 24,
+        fadeSec: 2.0,
+        halfExtents: detached.halfExtents.clone(),
+        contactPoints: detached.contactPoints,
+        invInertiaLocal,
+        restitution: isMaska ? 0.25 : isCap ? 0.2 : 0.34,
+        friction: isMaska ? 0.6 : isCap ? 0.78 : 0.54,
+        linDrag: isMaska ? 0.28 : isCap ? 0.82 : 0.4,
+        angDrag: isMaska ? 0.22 : isCap ? 0.68 : 0.28,
+        isHeavyMetal: isMaska,
+        isSoftCap: isCap,
+        lastSoundAt: 0,
+        dispose: detached.dispose,
+      };
+      // Immediately clear any adjacent wall if bot was peeking flush against cover on frame 0
+      resolveHelmetBlockCollisions(drop, ARENA_HALF - 0.25, false);
+      drop.pivot.position.copy(drop.pos);
+      pushDroppedHelmet(drop);
+    };
+
     const spawnEnemyRagdoll = (
       e: EnemyEntity,
       hitOrigin: THREE.Vector3,
@@ -1360,6 +1784,19 @@ export function BlockForceGame({
         }
       }
       return bestY;
+    };
+
+    const getFootstepSurface = (x: number, z: number, footY: number): 'grass' | 'stone' => {
+      const pad = PLAYER_RADIUS * 0.72;
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (c.walkSolid === false) continue;
+        if (Math.abs(c.maxY - footY) > 0.22) continue;
+        if (x + pad > c.minX && x - pad < c.maxX && z + pad > c.minZ && z - pad < c.maxZ) {
+          return c.surface === 'leaves' ? 'grass' : 'stone';
+        }
+      }
+      return isCargoDepot ? 'stone' : 'grass';
     };
 
     const getCeilingLimitY = (
@@ -1598,6 +2035,20 @@ export function BlockForceGame({
         }
         return false;
       }
+      // Also verify voxel terrain hills/cliffs do not block line-of-sight
+      const segLen = Math.hypot(dx, dy, dz);
+      if (segLen > 1.2) {
+        const terrainSteps = Math.min(44, Math.ceil(segLen / 0.95));
+        for (let s = 1; s < terrainSteps; s++) {
+          const t = s / terrainSteps;
+          const sx = ax + dx * t;
+          const sy = ay + dy * t;
+          const sz = az + dz * t;
+          if (getArenaTerrainY(sx, sz) > sy + 0.04) {
+            return false;
+          }
+        }
+      }
       return true;
     };
 
@@ -1779,148 +2230,82 @@ export function BlockForceGame({
       }
     };
 
+    const tacticalGrid = new BotTacticalGrid();
+
+    const syncBotTacticalGrid = () => {
+      tacticalGrid.ensureSynced(
+        colliders,
+        getArenaTerrainY,
+        (x, z, fy, h, pad = 0.44) => hasHeadroomAt(x, z, fy, h, pad),
+        mapId,
+      );
+    };
+
+    const computeBotPath = (
+      e: EnemyEntity,
+      goalX: number,
+      goalZ: number,
+      avoidThreatSight: boolean,
+      threatX = e.lastSeenPos.x,
+      threatZ = e.lastSeenPos.z,
+    ) => {
+      syncBotTacticalGrid();
+      const pFwdX = -Math.sin(yaw);
+      const pFwdZ = -Math.cos(yaw);
+      const ok = tacticalGrid.findPath(e.pos.x, e.pos.z, goalX, goalZ, e.waypoints, {
+        threatX,
+        threatZ,
+        threatFwdX: pFwdX,
+        threatFwdZ: pFwdZ,
+        avoidThreatSight,
+      });
+      e.waypointIdx = 0;
+      e.pathTimer = 0.85 + Math.random() * 0.3;
+      if (!ok) {
+        e.waypoints.length = 0;
+      }
+    };
+
     const pickSafeCoverSpot = (
       botPos: THREE.Vector3,
       threatPos: THREE.Vector3,
       out: THREE.Vector3,
       outPeek?: THREE.Vector3,
+      botEntity?: EnemyEntity,
     ): boolean => {
       ensureCoverCandidates();
-      const awayX = botPos.x - threatPos.x;
-      const awayZ = botPos.z - threatPos.z;
-      const awayBaseYaw = Math.atan2(awayX, awayZ);
-      let bestScore = -1e9;
-      let found = false;
-      let foundPeek = false;
-      let bestPeekX = 0;
-      let bestPeekY = 0;
-      let bestPeekZ = 0;
-      const maxIsland = ARENA_HALF - 10;
-      const pad = 0.96;
-
-      // 1) Prefer real solid cover blocks nearby where the bot can hug behind cover AND peek out the side edge
-      for (let ci = 0; ci < coverCandidates.length; ci++) {
-        const c = coverCandidates[ci];
-        const wX = c.maxX - c.minX;
-        const wZ = c.maxZ - c.minZ;
-        const bCx = (c.minX + c.maxX) * 0.5;
-        const bCz = (c.minZ + c.maxZ) * 0.5;
-        const botDist = Math.hypot(bCx - botPos.x, bCz - botPos.z);
-        if (botDist > 23 || botDist < 0.4) continue;
-        if (c.minY > botPos.y + 1.4 || c.maxY < botPos.y + 1.0) continue;
-
-        const tToBlockX = bCx - threatPos.x;
-        const tToBlockZ = bCz - threatPos.z;
-        const tDist = Math.hypot(tToBlockX, tToBlockZ) || 0.001;
-        if (tDist < 3.0) continue;
-        const nx = tToBlockX / tDist;
-        const nz = tToBlockZ / tDist;
-
-        // Place bot snugly on the face of the block opposite the threat
-        let cx: number;
-        let cz: number;
-        let sideX = 0;
-        let sideZ = 0;
-        let sideHalfSpan = 0;
-        if (Math.abs(nx) >= Math.abs(nz)) {
-          cx = nx > 0 ? c.maxX + pad : c.minX - pad;
-          cz = THREE.MathUtils.clamp(bCz, c.minZ + 0.35, c.maxZ - 0.35);
-          sideZ = 1;
-          sideHalfSpan = wZ * 0.5 + 0.98;
-        } else {
-          cz = nz > 0 ? c.maxZ + pad : c.minZ - pad;
-          cx = THREE.MathUtils.clamp(bCx, c.minX + 0.35, c.maxX - 0.35);
-          sideX = 1;
-          sideHalfSpan = wX * 0.5 + 0.98;
-        }
-        if (Math.abs(cx) > maxIsland || Math.abs(cz) > maxIsland) continue;
-        const cy = getArenaTerrainY(cx, cz);
-        if (cy < 0.08) continue;
-        if (!isBotSpotClear(cx, cy, cz, 0.66)) continue;
-
-        const hiddenCrouch = !botHasLOS(cx, cy + 1.05, cz, threatPos.x, threatPos.y - 0.15, threatPos.z);
-        if (!hiddenCrouch) continue;
-        const hiddenStand = !botHasLOS(cx, cy + 1.55, cz, threatPos.x, threatPos.y - 0.15, threatPos.z);
-
-        // Compute best lateral peek point past left/right edge of this cover block
-        let hasValidPeek = false;
-        let pBestX = cx;
-        let pBestY = cy;
-        let pBestZ = cz;
-        if (outPeek) {
-          const signOrder = Math.random() > 0.5 ? [1, -1] : [-1, 1];
-          for (const sgn of signOrder) {
-            const px = THREE.MathUtils.clamp(cx + sideX * sgn * sideHalfSpan, -maxIsland, maxIsland);
-            const pz = THREE.MathUtils.clamp(cz + sideZ * sgn * sideHalfSpan, -maxIsland, maxIsland);
-            const py = getArenaTerrainY(px, pz);
-            if (py < 0.08 || !isBotSpotClear(px, py, pz, 0.64)) continue;
-            if (botHasLOS(px, py + 1.45, pz, threatPos.x, threatPos.y - 0.15, threatPos.z)) {
-              hasValidPeek = true;
-              pBestX = px;
-              pBestY = py;
-              pBestZ = pz;
-              break;
-            }
-          }
-        }
-
-        const threatDist = Math.hypot(cx - threatPos.x, cz - threatPos.z);
-        const distScore = -Math.abs(threatDist - 12.5) * 0.85;
-        const score =
-          44 +
-          (hiddenStand ? 10 : 6) +
-          (hasValidPeek ? 16 : 0) +
-          distScore -
-          Math.hypot(cx - botPos.x, cz - botPos.z) * 1.15 +
-          Math.random() * 2.2;
-        if (score > bestScore) {
-          bestScore = score;
-          out.set(cx, cy, cz);
-          found = true;
-          foundPeek = hasValidPeek;
-          bestPeekX = pBestX;
-          bestPeekY = pBestY;
-          bestPeekZ = pBestZ;
+      syncBotTacticalGrid();
+      const teammates: Array<{ x: number; z: number }> = [];
+      for (let ti = 0; ti < enemies.length; ti++) {
+        const other = enemies[ti];
+        if (botEntity && other.id === botEntity.id) continue;
+        teammates.push({ x: other.pos.x, z: other.pos.z });
+        if (other.hasCoverTarget) {
+          teammates.push({ x: other.coverTarget.x, z: other.coverTarget.z });
         }
       }
-
-      // 2) Radial fallback if no crisp block face qualified
-      if (!found) {
-        for (let step = 0; step < 12; step++) {
-          const angleOff = ((step / 12) * Math.PI * 2) - Math.PI;
-          const ang = awayBaseYaw + angleOff;
-          for (const dist of [7.5, 11.5, 15.5]) {
-            const cx = THREE.MathUtils.clamp(botPos.x + Math.sin(ang) * dist, -maxIsland, maxIsland);
-            const cz = THREE.MathUtils.clamp(botPos.z + Math.cos(ang) * dist, -maxIsland, maxIsland);
-            const cy = getArenaTerrainY(cx, cz);
-            if (cy < 0.08) continue;
-            if (!isBotSpotClear(cx, cy, cz, 0.72)) continue;
-            const hidden = !botHasLOS(cx, cy + 1.15, cz, threatPos.x, threatPos.y - 0.15, threatPos.z);
-            const threatDist = Math.hypot(cx - threatPos.x, cz - threatPos.z);
-            const score =
-              (hidden ? 28 : 0) +
-              Math.min(threatDist, 26) * 0.55 -
-              Math.abs(angleOff) * 2.2 -
-              Math.hypot(cx - botPos.x, cz - botPos.z) * 0.28 +
-              Math.random() * 2.5;
-            if (score > bestScore) {
-              bestScore = score;
-              out.set(cx, cy, cz);
-              found = true;
-              foundPeek = false;
-            }
-          }
-        }
+      const res = tacticalGrid.pickSmartCoverSpot(
+        botPos,
+        threatPos,
+        coverCandidates,
+        isBotSpotClear,
+        getArenaTerrainY,
+        botHasLOS,
+        teammates,
+        ARENA_HALF - 10,
+      );
+      if (botEntity) {
+        botEntity.verticalPeek = res.verticalPeek;
       }
-
+      if (!res.found) {
+        if (outPeek) outPeek.copy(out);
+        return false;
+      }
+      out.set(res.coverX, res.coverY, res.coverZ);
       if (outPeek) {
-        if (foundPeek) {
-          outPeek.set(bestPeekX, bestPeekY, bestPeekZ);
-        } else {
-          outPeek.copy(out);
-        }
+        outPeek.set(res.peekX, res.peekY, res.peekZ);
       }
-      return found;
+      return true;
     };
 
     const pickFlankSpot = (
@@ -1929,24 +2314,45 @@ export function BlockForceGame({
       sideSign: number,
       out: THREE.Vector3,
       preferredDist = 11.5,
+      botEntity?: EnemyEntity,
     ) => {
-      const toBotYaw = Math.atan2(botPos.x - targetPos.x, botPos.z - targetPos.z);
-      const maxIsland = ARENA_HALF - 10;
-      for (let attempt = 0; attempt < 10; attempt++) {
-        const s = attempt % 2 === 0 ? sideSign : -sideSign;
-        const spreadAngle = 0.78 + Math.random() * 0.85 + Math.floor(attempt / 2) * 0.22;
-        const flankAng = toBotYaw + s * spreadAngle;
-        const dist = Math.max(5.5, preferredDist + (Math.random() - 0.45) * 4.5);
-        const fx = THREE.MathUtils.clamp(targetPos.x + Math.sin(flankAng) * dist, -maxIsland, maxIsland);
-        const fz = THREE.MathUtils.clamp(targetPos.z + Math.cos(flankAng) * dist, -maxIsland, maxIsland);
-        const fy = getArenaTerrainY(fx, fz);
-        if (fy >= 0.08 && isBotSpotClear(fx, fy, fz, 0.74)) {
-          out.set(fx, fy, fz);
-          return;
+      syncBotTacticalGrid();
+      const teammates: Array<{ x: number; z: number }> = [];
+      const teammateAngles: number[] = [];
+      for (let ti = 0; ti < enemies.length; ti++) {
+        const other = enemies[ti];
+        if (botEntity && other.id === botEntity.id) continue;
+        teammates.push({ x: other.pos.x, z: other.pos.z });
+        teammateAngles.push(Math.atan2(other.pos.x - targetPos.x, other.pos.z - targetPos.z));
+        if (other.aiState === 'flank') {
+          teammates.push({ x: other.patrolTarget.x, z: other.patrolTarget.z });
+          teammateAngles.push(
+            Math.atan2(other.patrolTarget.x - targetPos.x, other.patrolTarget.z - targetPos.z),
+          );
         }
       }
-      const fallback = findNearestClearBotSpot(botPos.x, botPos.z, 0.72);
-      out.copy(fallback);
+      tacticalGrid.pickTacticalFlankTarget(
+        {
+          botX: botPos.x,
+          botZ: botPos.z,
+          targetX: targetPos.x,
+          targetZ: targetPos.z,
+          playerFwdX: -Math.sin(yaw),
+          playerFwdZ: -Math.cos(yaw),
+          preferredDist,
+          sideSign,
+          desiredSectorAngle: botEntity?.flankSectorAngle,
+          teammates,
+          teammateAngles,
+          botHasLOS,
+        },
+        isBotSpotClear,
+        getArenaTerrainY,
+        out,
+      );
+      if (botEntity) {
+        computeBotPath(botEntity, out.x, out.z, true, targetPos.x, targetPos.z);
+      }
     };
 
     const pickPatrolSpot = (botPos: THREE.Vector3, out: THREE.Vector3) => {
@@ -1965,6 +2371,60 @@ export function BlockForceGame({
       out.copy(findNearestClearBotSpot(0, 0, 0.72));
     };
 
+    const alertBotsToNoise = (
+      srcX: number,
+      srcY: number,
+      srcZ: number,
+      noiseRadius: number,
+      isShotFire = false,
+      shotDirX = 0,
+      shotDirZ = 0,
+    ) => {
+      if (mode !== 'skirmish') return;
+      for (let bi = 0; bi < enemies.length; bi++) {
+        const bot = enemies[bi];
+        if (bot.blindTimer > 0) continue;
+        const dx = bot.pos.x - srcX;
+        const dz = bot.pos.z - srcZ;
+        const d = Math.hypot(dx, dz);
+        if (d > noiseRadius || d < 0.01) continue;
+
+        // Check if player shot roughly toward this bot (suppression!)
+        if (isShotFire && d < 36) {
+          const aimDot = (dx / d) * shotDirX + (dz / d) * shotDirZ;
+          if (aimDot > 0.925 && botHasLOS(srcX, srcY, srcZ, bot.pos.x, bot.pos.y + 1.3, bot.pos.z)) {
+            bot.suppressedTimer = Math.max(bot.suppressedTimer, 1.15);
+            bot.lastSeenPos.set(srcX, srcY, srcZ);
+            bot.seenTimer = Math.min(bot.seenTimer, 0.4);
+          }
+        }
+
+        // Bots that already have visual contact don't need noise alert
+        if (bot.seenTimer < 0.55) continue;
+
+        // Approximate suspected position with slight realistic sound uncertainty at longer range
+        const fuzz = d > 12 ? Math.min(3.2, (d - 12) * 0.14) : 0.4;
+        bot.lastSeenPos.set(
+          srcX + (Math.random() - 0.5) * fuzz * 2,
+          srcY,
+          srcZ + (Math.random() - 0.5) * fuzz * 2,
+        );
+        bot.seenTimer = Math.min(bot.seenTimer, 1.2);
+        if (bot.aiState === 'patrol') {
+          if (bot.role === 'flanker' || bot.role === 'rusher') {
+            const side = Math.random() > 0.5 ? 1 : -1;
+            bot.strafeDir = side;
+            pickFlankSpot(bot.pos, bot.lastSeenPos, side, bot.patrolTarget, bot.weaponId === 'm870' ? 7.2 : 12.5, bot);
+            bot.aiState = 'flank';
+            bot.aiTimer = 3.2 + Math.random() * 1.4;
+          } else {
+            bot.aiState = 'alert_turn';
+            bot.aiTimer = 0.85 + Math.random() * 0.35;
+          }
+        }
+      }
+    };
+
     const startPlayerDeath = (fallDirXZ: THREE.Vector3, pendingFinish: boolean) => {
       if (gameOver) return;
       if (playerDying) {
@@ -1978,6 +2438,8 @@ export function BlockForceGame({
       deathImpactAt = -1;
       deathEyeClose = 0.04;
       soundEngine.stopAk47Foley();
+      soundEngine.stopHeartbeat();
+      soundEngine.playDeath(false);
       resetActiveInputs();
 
       deathFallDir.set(fallDirXZ.x, 0, fallDirXZ.z);
@@ -2020,6 +2482,128 @@ export function BlockForceGame({
     let hitTimer = 0;
     let hitHeadshotTimer = 0;
     let killTimer = 0;
+    let headshotBadgeTimer = 0;
+    const headshotBadgeMaxDur = 0.92;
+    let headshotBadgeIsKill = false;
+    let headshotBadgeDmg = 0;
+    let headshotBadgeLabel = 'HEADSHOT';
+    let headshotBadgeWasHelmet = false;
+    const triggerHeadshotBadge = (
+      label: string,
+      dmg: number,
+      isKill: boolean,
+      helmetDink = false,
+    ) => {
+      headshotBadgeLabel = label;
+      headshotBadgeDmg = dmg;
+      headshotBadgeIsKill = isKill;
+      headshotBadgeWasHelmet = helmetDink;
+      headshotBadgeTimer = headshotBadgeMaxDur;
+    };
+    const MAX_DAMAGE_NUMBERS = 20;
+    type DamageNumberKind = 'body' | 'legs' | 'headshot' | 'helmet' | 'blast' | 'bullseye';
+    interface FloatingDamageNumber {
+      active: boolean;
+      pos: THREE.Vector3;
+      vel: THREE.Vector3;
+      life: number;
+      maxLife: number;
+      baseScale: number;
+      visible: boolean;
+    }
+    const damageNumbers: FloatingDamageNumber[] = Array.from({ length: MAX_DAMAGE_NUMBERS }, () => ({
+      active: false,
+      pos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      life: 0,
+      maxLife: 0.8,
+      baseScale: 1,
+      visible: false,
+    }));
+    const _dmgProj = new THREE.Vector3();
+    const _dmgCamFwd = new THREE.Vector3();
+    const _dmgToPt = new THREE.Vector3();
+    const clearDamageNumbers = () => {
+      for (let i = 0; i < damageNumbers.length; i++) {
+        const dn = damageNumbers[i];
+        dn.active = false;
+        dn.life = 0;
+        dn.visible = false;
+        const el = dmgNumberRefs.current[i];
+        if (el) {
+          el.style.display = 'none';
+          el.style.opacity = '0';
+        }
+      }
+    };
+    const spawnDamageNumber = (
+      worldPos: THREE.Vector3,
+      amount: number,
+      kind: DamageNumberKind,
+    ) => {
+      if (amount <= 0) return;
+      let slotIdx = -1;
+      let oldestRatio = -1;
+      for (let i = 0; i < damageNumbers.length; i++) {
+        const dn = damageNumbers[i];
+        if (!dn.active) {
+          slotIdx = i;
+          break;
+        }
+        const r = dn.life / dn.maxLife;
+        if (r > oldestRatio) {
+          oldestRatio = r;
+          slotIdx = i;
+        }
+      }
+      if (slotIdx === -1) return;
+      const dn = damageNumbers[slotIdx];
+      dn.active = true;
+      dn.life = 0;
+      dn.pos.set(
+        worldPos.x + (Math.random() - 0.5) * 0.24,
+        worldPos.y + 0.14 + Math.random() * 0.12,
+        worldPos.z + (Math.random() - 0.5) * 0.24,
+      );
+      dn.vel.set(
+        (Math.random() - 0.5) * 1.15,
+        kind === 'headshot' || kind === 'helmet' || kind === 'blast' ? 2.45 : 1.9,
+        (Math.random() - 0.5) * 1.15,
+      );
+      if (kind === 'headshot') {
+        dn.maxLife = 0.92;
+        dn.baseScale = 1.28;
+      } else if (kind === 'helmet') {
+        dn.maxLife = 0.92;
+        dn.baseScale = 1.22;
+      } else if (kind === 'bullseye') {
+        dn.maxLife = 0.9;
+        dn.baseScale = 1.25;
+      } else if (kind === 'blast') {
+        dn.maxLife = 0.95;
+        dn.baseScale = 1.2;
+      } else if (kind === 'legs') {
+        dn.maxLife = 0.72;
+        dn.baseScale = 0.92;
+      } else {
+        dn.maxLife = 0.78;
+        dn.baseScale = 1.0;
+      }
+      const el = dmgNumberRefs.current[slotIdx];
+      if (el) {
+        el.textContent = `${amount}`;
+        el.style.color =
+          kind === 'headshot'
+            ? '#ff3b30'
+            : kind === 'helmet' || kind === 'bullseye'
+              ? '#ffd24d'
+              : kind === 'blast'
+                ? '#ff8c2a'
+                : kind === 'legs'
+                  ? '#cfd6de'
+                  : '#ffffff';
+      }
+    };
     let damageFlash = 0;
     let persistentBlood = 0;
     const triggerBloodHit = (dmgAmount: number) => {
@@ -2027,6 +2611,9 @@ export function BlockForceGame({
       const lowHpBoost = THREE.MathUtils.clamp((100 - hp) / 100, 0, 1) * 0.45;
       damageFlash = THREE.MathUtils.clamp(Math.max(damageFlash * 0.5, 0) + dmgSeverity + lowHpBoost * 0.65, 0, 1);
       persistentBlood = Math.max(persistentBlood, THREE.MathUtils.clamp((100 - hp) / 100, 0, 1));
+      if (hp > 0) {
+        soundEngine.playHurt();
+      }
     };
     let banner = mode === 'skirmish' ? 'Wave 1' : 'Training Mode';
     let bannerTimer = 2.0;
@@ -2626,24 +3213,36 @@ export function BlockForceGame({
         const maxAmmo = botWeapon === 'm870' ? 6 : variant === 'heavy' ? 18 : 12;
         const initPatrol = new THREE.Vector3();
         pickPatrolSpot(pos, initPatrol);
-        const initSign = Math.random() > 0.5 ? 1 : -1;
-        enemies.push({
+        const initSign = i % 2 === 0 ? -1 : 1;
+        const SQUAD_SPAWN_SECTORS = [-1.62, 1.62, -0.72, 0.72, -2.42, 2.42, -1.2, 1.2];
+        const flankSectorAngle = SQUAD_SPAWN_SECTORS[i % SQUAD_SPAWN_SECTORS.length];
+        const role: EnemyEntity['role'] =
+          variant === 'heavy'
+            ? 'anchor'
+            : botWeapon === 'm870'
+              ? 'rusher'
+              : i % 3 === 1
+                ? 'anchor'
+                : 'flanker';
+        const initState: BotAIState =
+          Math.abs(flankSectorAngle) >= 1.15 || role === 'flanker' || role === 'rusher' ? 'flank' : 'patrol';
+        const botEntity: EnemyEntity = {
           id: botId,
           rig,
           pos,
           hp: maxHp,
           maxHp,
-          speed: variant === 'heavy' ? 2.15 : 3.05 + waveNum * 0.22,
-          fireTimer: 0.9 + Math.random() * 1.2,
-          strafeDir: initSign,
+          speed: variant === 'heavy' ? 2.15 : 3.08 + waveNum * 0.22,
+          fireTimer: 0.9 + Math.random() * 1.1,
+          strafeDir: flankSectorAngle >= 0 ? 1 : -1,
           variant,
           weaponId: botWeapon,
           walkPhase: Math.random() * Math.PI * 2,
-          aiState: Math.random() > 0.5 ? 'flank' : 'patrol',
-          aiTimer: 2.0 + Math.random() * 2.5,
+          aiState: initState,
+          aiTimer: 2.0 + Math.random() * 2.2,
           yaw: initYaw + (Math.random() - 0.5) * 1.4,
           lastSeenPos: playerPos.clone(),
-          seenTimer: 0,
+          seenTimer: 1.5,
           coverTarget: pos.clone(),
           hasCoverTarget: false,
           peekTarget: pos.clone(),
@@ -2675,7 +3274,38 @@ export function BlockForceGame({
           jukeCooldown: 0,
           jukeDir: -initSign,
           blindTimer: 0,
-        });
+          helmetHp:
+            rig.helmetId === 'none'
+              ? 0
+              : rig.helmetId === 'maska1_killa'
+                ? 2
+                : 1,
+          helmetBroken: rig.helmetId === 'none',
+          role,
+          verticalPeek: false,
+          waypoints: [],
+          waypointIdx: 0,
+          pathTimer: 0.4 + Math.random() * 0.5,
+          wasSeeingPlayer: false,
+          reactionTimer: 0.35,
+          suppressedTimer: 0,
+          evadeTimer: 0,
+          evadeDirX: 0,
+          evadeDirZ: 0,
+          calloutTimer: 0.4 + Math.random() * 0.6,
+          flankSectorAngle,
+        };
+        enemies.push(botEntity);
+        if (initState === 'flank') {
+          pickFlankSpot(
+            pos,
+            playerPos,
+            botEntity.strafeDir,
+            botEntity.patrolTarget,
+            botWeapon === 'm870' ? 7.5 : 13.5,
+            botEntity,
+          );
+        }
       }
       banner = `Wave ${waveNum}`;
       bannerTimer = 3.0;
@@ -2760,6 +3390,12 @@ export function BlockForceGame({
         dw.dispose();
       });
       droppedWeapons.length = 0;
+      droppedHelmets.forEach((dh) => {
+        dynamicGroup.remove(dh.pivot);
+        dh.dispose();
+      });
+      droppedHelmets.length = 0;
+      clearDamageNumbers();
       targets.forEach((t) => dynamicGroup.remove(t.mesh));
       targets.length = 0;
       projectiles.forEach((p) => dynamicGroup.remove(p.mesh));
@@ -3446,6 +4082,7 @@ export function BlockForceGame({
       flashBlindTimer = 0;
       score = 0;
       kills = 0;
+      headshots = 0;
       shotsFired = 0;
       shotsHit = 0;
       wave = 1;
@@ -3454,9 +4091,13 @@ export function BlockForceGame({
       hitTimer = 0;
       hitHeadshotTimer = 0;
       killTimer = 0;
+      headshotBadgeTimer = 0;
+      headshotBadgeIsKill = false;
+      headshotBadgeWasHelmet = false;
       damageFlash = 0;
       waveTransitionTimer = 0;
       pausedRef.current = false;
+      soundEngine.stopHeartbeat();
       playPlayerWeaponAction(
         primaryWeapon.id === 'm870'
           ? 'animation.m870.fp.draw'
@@ -3510,24 +4151,185 @@ export function BlockForceGame({
     const _frontLookMat = new THREE.Matrix4();
     const _frontCamQuat = new THREE.Quaternion();
     const _frontLookTarget = new THREE.Vector3();
+    const _hsInvMat = new THREE.Matrix4();
+    const _hsLocalStart = new THREE.Vector3();
+    const _hsLocalEnd = new THREE.Vector3();
+    const _hsSegEnd = new THREE.Vector3();
     let tppCamInitialized = false;
+
+    const intersectSegmentLocalAABB = (
+      start: THREE.Vector3,
+      end: THREE.Vector3,
+      minX: number,
+      minY: number,
+      minZ: number,
+      maxX: number,
+      maxY: number,
+      maxZ: number,
+    ): number => {
+      let tMin = 0;
+      let tMax = 1;
+      const dx = end.x - start.x;
+      if (Math.abs(dx) < 1e-6) {
+        if (start.x < minX || start.x > maxX) return -1;
+      } else {
+        const inv = 1 / dx;
+        let t1 = (minX - start.x) * inv;
+        let t2 = (maxX - start.x) * inv;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return -1;
+      }
+      const dy = end.y - start.y;
+      if (Math.abs(dy) < 1e-6) {
+        if (start.y < minY || start.y > maxY) return -1;
+      } else {
+        const inv = 1 / dy;
+        let t1 = (minY - start.y) * inv;
+        let t2 = (maxY - start.y) * inv;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return -1;
+      }
+      const dz = end.z - start.z;
+      if (Math.abs(dz) < 1e-6) {
+        if (start.z < minZ || start.z > maxZ) return -1;
+      } else {
+        const inv = 1 / dz;
+        let t1 = (minZ - start.z) * inv;
+        let t2 = (maxZ - start.z) * inv;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return -1;
+      }
+      return tMin;
+    };
+
+    const raycastEnemyHitZone = (
+      e: EnemyEntity,
+      segStart: THREE.Vector3,
+      segDir: THREE.Vector3,
+      segLen: number,
+      maxDist: number,
+    ): { dist: number; zone: 'head' | 'body' | 'legs' } | null => {
+      if (segLen <= 1e-4) return null;
+      const scale = e.rig.scaleMultiplier || 1;
+      const broadR = 0.78 * scale;
+      const botTopY = e.pos.y + (e.crouching ? 1.85 : 2.38) * scale;
+      _hsSegEnd.copy(segStart).addScaledVector(segDir, segLen);
+
+      const segXZx = _hsSegEnd.x - segStart.x;
+      const segXZz = _hsSegEnd.z - segStart.z;
+      const segXZLenSq = segXZx * segXZx + segXZz * segXZz;
+      if (segXZLenSq > 1e-6) {
+        const uBroad = THREE.MathUtils.clamp(
+          ((e.pos.x - segStart.x) * segXZx + (e.pos.z - segStart.z) * segXZz) / segXZLenSq,
+          0,
+          1,
+        );
+        const bx = segStart.x + segXZx * uBroad - e.pos.x;
+        const bz = segStart.z + segXZz * uBroad - e.pos.z;
+        if (bx * bx + bz * bz > broadR * broadR) return null;
+        const minSegY = Math.min(segStart.y, _hsSegEnd.y);
+        const maxSegY = Math.max(segStart.y, _hsSegEnd.y);
+        if (maxSegY < e.pos.y - 0.08 || minSegY > botTopY) return null;
+      } else {
+        const bx = segStart.x - e.pos.x;
+        const bz = segStart.z - e.pos.z;
+        if (bx * bx + bz * bz > broadR * broadR) return null;
+      }
+
+      // Sync exact animated bone world transforms (standing, crouching, yaw, aimPitch, flinch)
+      e.rig.group.updateMatrixWorld(true);
+
+      let bestU = maxDist / segLen;
+      let bestZone: 'head' | 'body' | 'legs' | null = null;
+
+      // 1. Exact 3D Head OBB in Bedrock pixel coords (head cube is [-4..4, 0..8, -4..4] + tiny hat/helmet margin)
+      _hsInvMat.copy(e.rig.humanoid.head.matrixWorld).invert();
+      _hsLocalStart.copy(segStart).applyMatrix4(_hsInvMat);
+      _hsLocalEnd.copy(_hsSegEnd).applyMatrix4(_hsInvMat);
+      const uHead = intersectSegmentLocalAABB(
+        _hsLocalStart,
+        _hsLocalEnd,
+        -4.35,
+        -0.25,
+        -4.35,
+        4.35,
+        8.65,
+        4.35,
+      );
+      if (uHead >= 0 && uHead <= bestU) {
+        bestU = uHead;
+        bestZone = 'head';
+      }
+
+      // 2. Exact 3D Torso & Upper Shoulders OBB in body bone pixel coords (body cube is [-4..4, -12..0, -2..2])
+      _hsInvMat.copy(e.rig.humanoid.body.matrixWorld).invert();
+      _hsLocalStart.copy(segStart).applyMatrix4(_hsInvMat);
+      _hsLocalEnd.copy(_hsSegEnd).applyMatrix4(_hsInvMat);
+      const uBody = intersectSegmentLocalAABB(
+        _hsLocalStart,
+        _hsLocalEnd,
+        -6.2,
+        -12.5,
+        -3.7,
+        6.2,
+        0.15,
+        3.7,
+      );
+      if (uBody >= 0 && uBody < bestU) {
+        bestU = uBody;
+        bestZone = 'body';
+      }
+
+      // 3. Legs cylinder (below waist down to feet)
+      const legR = 0.36 * scale;
+      const legTopY = e.pos.y + (e.crouching ? 0.62 : 0.78) * scale;
+      if (segXZLenSq > 1e-6) {
+        const ax = segStart.x - e.pos.x;
+        const az = segStart.z - e.pos.z;
+        const cTerm = ax * ax + az * az - legR * legR;
+        const bTerm = 2 * (ax * segXZx + az * segXZz);
+        const disc = bTerm * bTerm - 4 * segXZLenSq * cTerm;
+        if (disc >= 0) {
+          const sqrtDisc = Math.sqrt(disc);
+          const uLeg = Math.max(0, (-bTerm - sqrtDisc) / (2 * segXZLenSq));
+          if (uLeg >= 0 && uLeg < bestU) {
+            const ly = segStart.y + (_hsSegEnd.y - segStart.y) * uLeg;
+            if (ly >= e.pos.y - 0.05 && ly <= legTopY) {
+              bestU = uLeg;
+              bestZone = 'legs';
+            }
+          }
+        }
+      }
+
+      if (!bestZone) return null;
+      return { dist: bestU * segLen, zone: bestZone };
+    };
 
     const finishGame = (victory: boolean) => {
       if (gameOver) return;
       gameOver = true;
       soundEngine.stopAk47Foley();
+      soundEngine.stopHeartbeat();
       if (document.pointerLockElement) {
         lastPointerLockExitAtRef.current = performance.now();
         document.exitPointerLock?.();
       }
       const accuracy = shotsFired > 0 ? Math.min(100, Math.round((shotsHit / shotsFired) * 100)) : 0;
-      const xpEarned = mode === 'skirmish' ? (victory ? 120 : 45) + kills * 18 : 0;
-      const coinsEarned = mode === 'skirmish' ? (victory ? 180 : 60) + kills * 20 : 0;
+      const xpEarned = mode === 'skirmish' ? (victory ? 120 : 45) + kills * 18 + headshots * 8 : 0;
+      const coinsEarned = mode === 'skirmish' ? (victory ? 180 : 60) + kills * 20 + headshots * 10 : 0;
       const full = onFinishMatch({
         mode,
         victory,
         score: mode === 'target_range' ? 0 : score,
         kills,
+        headshots,
         wave,
         accuracy,
         xpEarned,
@@ -4067,6 +4869,7 @@ export function BlockForceGame({
 
       muzzleFlashTimer = 0.05;
       muzzleLightIntensity = 3.6;
+      fpsFireHoldTimer = Math.max(fpsFireHoldTimer, 0.24);
       shotsFired += 1;
       soundEngine.playShot(w.id);
       fpBody.triggerRecoil();
@@ -4134,14 +4937,32 @@ export function BlockForceGame({
 
       spawnGunSmoke(_muzzlePos, _aimDir);
 
-      // Single-projectile weapons fire dead-center on the first shot; shotguns always scatter in a wide radial cone
+      // Single-projectile rifles fire dead-center on the first shot; AWP requires full scope for pinpoint accuracy
+      // and scatters in a realistic radial cone when hipfired, quickscoped early, moving, or airborne.
+      const isAwpShot = w.id === 'awp';
+      const moveSpeedNorm = Math.min(1, Math.hypot(playerHorizVel.x, playerHorizVel.z) / 5.4);
+      const airPenalty = grounded ? 0 : 1;
       const sprayAdsMult = THREE.MathUtils.lerp(1, Math.max(0.45, w.adsSpreadMult), adsBlend);
-      const dynamicSpread =
-        isCleanFirstShot && w.pellets <= 1
-          ? 0
-          : (w.spread * spreadAdsMult + sprayHeat * sprayHeat * w.maxSpraySpread * sprayAdsMult) *
-            spreadEscalation *
-            spreadCrouchMult;
+      let dynamicSpread = 0;
+      if (isAwpShot) {
+        const unscopedFactor = THREE.MathUtils.clamp(1 - adsBlend / 0.88, 0, 1);
+        const unscopedEase = Math.pow(unscopedFactor, 1.35);
+        const awpCrouchMult = THREE.MathUtils.lerp(1, 0.72, crouchBlend);
+        const hipfireSpread =
+          (w.spread * unscopedEase +
+            sprayHeat * sprayHeat * w.maxSpraySpread * (0.2 + 0.8 * unscopedEase)) *
+          awpCrouchMult;
+        const moveSpread = moveSpeedNorm * (0.045 + 0.045 * unscopedEase);
+        const airSpread = airPenalty * 0.14;
+        dynamicSpread = hipfireSpread + moveSpread + airSpread;
+      } else {
+        dynamicSpread =
+          isCleanFirstShot && w.pellets <= 1
+            ? 0
+            : (w.spread * spreadAdsMult + sprayHeat * sprayHeat * w.maxSpraySpread * sprayAdsMult) *
+              spreadEscalation *
+              spreadCrouchMult;
+      }
 
       const tppPlayerPlaneDist =
         isTppShot && !isFrontCamShot
@@ -4181,6 +5002,28 @@ export function BlockForceGame({
             const uz = rightX * _aimDir.y - rightY * _aimDir.x;
             const offR = Math.cos(angle) * radius;
             const offU = Math.sin(angle) * radius;
+            _rayDir.x += rightX * offR + ux * offU;
+            _rayDir.y += rightY * offR + uy * offU;
+            _rayDir.z += rightZ * offR + uz * offU;
+            _rayDir.normalize();
+          } else if (isAwpShot) {
+            // Circular radial cone deviation for realistic unscoped / moving AWP shots
+            const theta = Math.random() * Math.PI * 2;
+            const radius = (0.18 + Math.pow(Math.random(), 0.72) * 0.82) * dynamicSpread;
+            const refUpX = Math.abs(_aimDir.y) > 0.9 ? 1 : 0;
+            const refUpY = Math.abs(_aimDir.y) > 0.9 ? 0 : 1;
+            const rx = -_aimDir.z * refUpY;
+            const ry = _aimDir.z * refUpX;
+            const rz = _aimDir.x * refUpY - _aimDir.y * refUpX;
+            const rLen = Math.hypot(rx, ry, rz) || 1;
+            const rightX = rx / rLen;
+            const rightY = ry / rLen;
+            const rightZ = rz / rLen;
+            const ux = rightY * _aimDir.z - rightZ * _aimDir.y;
+            const uy = rightZ * _aimDir.x - rightX * _aimDir.z;
+            const uz = rightX * _aimDir.y - rightY * _aimDir.x;
+            const offR = Math.cos(theta) * radius;
+            const offU = Math.sin(theta) * radius;
             _rayDir.x += rightX * offR + ux * offU;
             _rayDir.y += rightY * offR + uy * offU;
             _rayDir.z += rightZ * offR + uz * offU;
@@ -4288,6 +5131,18 @@ export function BlockForceGame({
           weaponId: w.id,
         });
       }
+
+      const shotNoiseRadius = w.id === 'awp' ? 48 : w.id === 'ak47' ? 35 : 32;
+      const aimHorizLen = Math.hypot(_aimDir.x, _aimDir.z) || 1;
+      alertBotsToNoise(
+        playerPos.x,
+        playerPos.y,
+        playerPos.z,
+        shotNoiseRadius,
+        true,
+        _aimDir.x / aimHorizLen,
+        _aimDir.z / aimHorizLen,
+      );
 
       if (ammo === 0) {
         if (w.id === 'awp') {
@@ -4412,6 +5267,7 @@ export function BlockForceGame({
         if (pausedRef.current) {
           resetActiveInputs();
           soundEngine.stopAk47Foley();
+          soundEngine.stopHeartbeat();
           if (document.pointerLockElement) {
             lastPointerLockExitAtRef.current = performance.now();
             document.exitPointerLock?.();
@@ -4633,6 +5489,7 @@ export function BlockForceGame({
           pausedRef.current = true;
           resetActiveInputs();
           soundEngine.stopAk47Foley();
+          soundEngine.stopHeartbeat();
           setHud((prev) => ({ ...prev, paused: true }));
         }
       }
@@ -4682,6 +5539,8 @@ export function BlockForceGame({
     let lastCrossColor = '';
     let lastCrossGap = -1;
     let lastHitmarkerState = '';
+    let lastHeadshotBadgeVis = '';
+    let lastHeadshotBadgeKey = '';
     let lastScopeOpacity = '';
     let lastScopeVis = '';
     let lastDmgOpacity = '';
@@ -4868,6 +5727,9 @@ export function BlockForceGame({
             vmBasePos.z + dropT * 0.12,
           );
           vmPivot.rotation.set(-dropT * 0.65, deathSideSign * dropT * 0.4, deathSideSign * dropT * 0.85);
+          fpsSprintCantBlend = 0;
+          vmCarryPivot.position.set(0, 1.05, -0.14);
+          vmCarryPivot.rotation.set(0, 0, 0);
           vmPivot.visible = cameraModeRef.current === 'fps' && dropT < 0.95;
 
           deathEyeClose = evaluateEyelidClose(deathTimer);
@@ -5075,6 +5937,8 @@ export function BlockForceGame({
             if (!wasGrounded && preLandVy < -2.2) {
               const impact = Math.min(1, Math.abs(preLandVy) / 14);
               landVel -= impact * 4.2;
+              const landSurf = getFootstepSurface(playerPos.x, playerPos.z, postGroundY);
+              soundEngine.playFootstep(landSurf, THREE.MathUtils.clamp(0.32 + impact * 0.42, 0.32, 0.72));
             }
             playerVel.y = 0;
             grounded = true;
@@ -5200,13 +6064,24 @@ export function BlockForceGame({
         const playerSprintFactor = THREE.MathUtils.smoothstep(actualSpeed, 3.4, 5.9);
         const playerStepLen = THREE.MathUtils.lerp(1.08, 1.45, playerSprintFactor) * (1 - crouchBlend * 0.22);
         if (grounded && actualSpeed > 0.14) {
+          const prevStridePhase = stridePhase;
           stridePhase += (dt * actualSpeed * Math.PI) / Math.max(0.55, playerStepLen);
+          if (Math.floor(prevStridePhase / Math.PI) !== Math.floor(stridePhase / Math.PI)) {
+            const stepSurf = getFootstepSurface(playerPos.x, playerPos.z, postGroundY);
+            const stepVol = THREE.MathUtils.lerp(
+              isSprinting ? 0.58 : 0.42,
+              0.22,
+              crouchBlend,
+            );
+            soundEngine.playFootstep(stepSurf, stepVol);
+          }
         } else if (grounded) {
           const nearestRest = Math.round(stridePhase / Math.PI) * Math.PI;
           stridePhase = THREE.MathUtils.damp(stridePhase, nearestRest, 8.5, dt);
         }
-        // Subtle body banking while strafing left/right
+        // Subtle body banking while strafing left/right & forward dot for low-ready sprint canting
         const localStrafe = (dispX * _right.x + dispZ * _right.z) / Math.max(dt * speed, 1e-4);
+        const localFwd = (dispX * _fwd.x + dispZ * _fwd.z) / Math.max(dt * speed, 1e-4);
         const strafeTarget = -THREE.MathUtils.clamp(localStrafe, -1, 1) * 0.0075 * (1 - adsBlend * 0.65);
         strafeTilt = THREE.MathUtils.damp(strafeTilt, strafeTarget, 8.5, dt);
         // Critically-damped landing knee compression dip
@@ -5338,6 +6213,57 @@ export function BlockForceGame({
           recoilVmPitch - lookInertiaY * 0.38 * vmInertiaScale + reloadCamKickPitch * vmSpringScale + adsSwayPitch * 0.35 + idleRotPitch + vmLagPitch * 0.009 * walkWeight * bobScale + landDip * 0.016,
           lookInertiaX * 0.38 * vmInertiaScale + reloadCamKickYaw * vmSpringScale + adsSwayYaw * 0.35 + idleRotYaw - vmLagX * 0.014 * walkWeight * bobScale,
           reloadCamKickRoll * vmSpringScale + adsSwayRoll * 0.35 + idleRotRoll + vmLagX * 0.018 * walkWeight * bobScale + strafeTilt * 0.85,
+        );
+
+        // FPS low-ready cross-chest sprint cant matching TPP/Front weapon carry posture
+        const activeAnimName = activeAnim ?? null;
+        const isFireAnimNow =
+          isFireAction(activeAnimName) || activeAnimName === 'animation.ai_awp.bolt';
+        if (inputRef.current.firing || isFireAnimNow) {
+          fpsFireHoldTimer = Math.max(fpsFireHoldTimer, 0.22);
+        } else if (fpsFireHoldTimer > 0) {
+          fpsFireHoldTimer = Math.max(0, fpsFireHoldTimer - dt);
+        }
+        const isFpsShootingBrace = !reloading && (inputRef.current.firing || isFireAnimNow || fpsFireHoldTimer > 0);
+        const isFpsBusyAnim =
+          reloading ||
+          isReloadAction(activeAnimName) ||
+          isInspectAction(activeAnimName) ||
+          Boolean(activeAnimName && activeAnimName.includes('draw'));
+        const isFpsLowReady =
+          curCamMode === 'fps' &&
+          !isFpsShootingBrace &&
+          !isFpsBusyAnim &&
+          adsTarget === 0 &&
+          adsBlend < 0.12 &&
+          crouchBlend < 0.35 &&
+          actualSpeed > 3.7 &&
+          localFwd > 0.25;
+        const fpsSprintNorm =
+          THREE.MathUtils.smoothstep(actualSpeed, 3.4, 5.9) * THREE.MathUtils.clamp(localFwd, 0, 1);
+        const fpsTargetCarry = isFpsLowReady
+          ? Math.min(1, Math.max(fpsSprintNorm, isSprinting ? 1 : 0.72))
+          : 0;
+        fpsSprintCantBlend = THREE.MathUtils.damp(
+          fpsSprintCantBlend,
+          fpsTargetCarry,
+          isFpsLowReady ? 8.5 : 22,
+          dt,
+        );
+        const fpsCant = fpsSprintCantBlend * (1 - adsBlend);
+        const fpsWeaponSprintYaw =
+          wActive.id === 'awp' ? 0.36 : wActive.id === 'm870' ? 0.40 : 0.42;
+        const fpsSprintLagP = stridePhase - 0.42;
+        const fpsSprintBobMult = fpsCant * groundedBlend;
+        vmCarryPivot.position.set(
+          -0.052 * fpsCant + Math.sin(fpsSprintLagP) * 0.016 * fpsSprintBobMult,
+          1.05 - 0.044 * fpsCant + Math.cos(fpsSprintLagP * 2) * 0.012 * fpsSprintBobMult,
+          -0.14 + 0.022 * fpsCant + Math.cos(fpsSprintLagP) * 0.008 * fpsSprintBobMult,
+        );
+        vmCarryPivot.rotation.set(
+          -0.21 * fpsCant + Math.cos(fpsSprintLagP * 2) * 0.022 * fpsSprintBobMult,
+          fpsWeaponSprintYaw * fpsCant + Math.sin(fpsSprintLagP) * 0.046 * fpsSprintBobMult,
+          0.26 * fpsCant + Math.cos(fpsSprintLagP) * 0.026 * fpsSprintBobMult,
         );
 
         // Anchor FPS eye pose & viewmodel matrix BEFORE updating ak47Rig or shifting camera for TPP/FRONT,
@@ -5830,17 +6756,8 @@ export function BlockForceGame({
         if (mode === 'skirmish') {
           for (let ei = 0; ei < enemies.length; ei++) {
             const e = enemies[ei];
-            const ex = e.pos.x - _probeOrigin.x;
-            const ey = e.pos.y + 1.15 - _probeOrigin.y;
-            const ez = e.pos.z - _probeOrigin.z;
-            const along = ex * _aimDir.x + ey * _aimDir.y + ez * _aimDir.z;
-            if (along <= 0.5 || along >= maxSightDist) continue;
-            const px = _probeOrigin.x + _aimDir.x * along;
-            const py = _probeOrigin.y + _aimDir.y * along;
-            const pz = _probeOrigin.z + _aimDir.z * along;
-            const dx = px - e.pos.x;
-            const dz = pz - e.pos.z;
-            if (dx * dx + dz * dz <= 0.62 * 0.62 && py >= e.pos.y && py <= e.pos.y + 2.25) {
+            const hitCheck = raycastEnemyHitZone(e, _probeOrigin, _aimDir, maxSightDist, maxSightDist);
+            if (hitCheck && hitCheck.dist > 0.45 && hitCheck.dist <= maxSightDist) {
               enemyAimedNow = true;
               break;
             }
@@ -5868,11 +6785,16 @@ export function BlockForceGame({
         }
         const crouchSpreadMult = THREE.MathUtils.lerp(1, 0.68, crouchBlend);
         const hudSpreadEscalation = 1 + Math.pow(activeShotNorm, 1.15) * wActive.spraySpreadRamp;
+        const awpHudAirBoost = wActive.id === 'awp' && !grounded ? 7 : 0;
+        const awpHudAdsFactor =
+          wActive.id === 'awp' ? THREE.MathUtils.clamp(1 - adsBlend / 0.88, 0.08, 1) : 1;
         crosshairSpreadNow = Math.round(
           (1.5 +
-            (wActive.spread * 105 + sprayHeat * (3 + wActive.maxSpraySpread * 90)) *
+            ((wActive.spread * 105 + sprayHeat * (3 + wActive.maxSpraySpread * 90)) *
               hudSpreadEscalation +
-            speedNorm * 2) *
+              speedNorm * (wActive.id === 'awp' ? 5 : 2) +
+              awpHudAirBoost) *
+              awpHudAdsFactor) *
             crouchSpreadMult,
         );
 
@@ -6027,6 +6949,7 @@ export function BlockForceGame({
               const blastRadius = isFrag ? 8.4 : 7.2;
               const maxDmg = isFrag ? 225 : 195;
               spawnExplosion(b.pos);
+              alertBotsToNoise(b.pos.x, b.pos.y, b.pos.z, 42, false);
               if (isFrag) {
                 spawnParticles(b.pos, '#30343a', 14, 9.5);
                 applyPlayerBlastDamage(b.pos, 78, 6.8);
@@ -6059,7 +6982,10 @@ export function BlockForceGame({
                 const e = enemies[eIdx];
                 const d = e.pos.distanceTo(b.pos);
                 if (d < blastRadius) {
-                  e.hp -= Math.round(maxDmg * (1 - d / (blastRadius + 0.8)));
+                  const blastDmg = Math.max(1, Math.round(maxDmg * (1 - d / (blastRadius + 0.8))));
+                  e.hp -= blastDmg;
+                  _tmpV1.set(e.pos.x, e.pos.y + 1.55, e.pos.z);
+                  spawnDamageNumber(_tmpV1, blastDmg, 'blast');
                   const away = e.pos.clone().sub(b.pos);
                   away.y = 0;
                   if (away.lengthSq() > 0.001) {
@@ -6078,11 +7004,16 @@ export function BlockForceGame({
                     kills += 1;
                     score += e.variant === 'heavy' ? 180 : 120;
                     killTimer = 0.25;
+                    soundEngine.playHit(true, false);
+                    soundEngine.playDeath(true, e.pos.distanceTo(playerPos));
                     _tmpV1.set(e.pos.x, e.pos.y + 1, e.pos.z);
                     spawnParticles(_tmpV1, '#ff4b3a', 12, 6);
                     const blastPower = 0.95 + (1 - d / blastRadius) * 0.75;
                     spawnEnemyRagdoll(e, b.pos, away, blastPower, true);
                     enemies.splice(eIdx, 1);
+                  } else {
+                    e.hurtTimer = Math.max(e.hurtTimer, 1.6);
+                    if (e.aiState === 'patrol') e.aiState = 'alert_turn';
                   }
                 }
               }
@@ -6134,6 +7065,59 @@ export function BlockForceGame({
             return Math.random() > 0.5 ? 1 : -1;
           };
 
+          const assignCoverForBot = (
+            bot: EnemyEntity,
+            threatPos: THREE.Vector3,
+            coverDuration: number,
+          ): boolean => {
+            if (!pickSafeCoverSpot(bot.pos, threatPos, bot.coverTarget, bot.peekTarget, bot)) {
+              return false;
+            }
+            bot.hasCoverTarget = true;
+            bot.hasPeekTarget =
+              bot.verticalPeek ||
+              Math.hypot(bot.peekTarget.x - bot.coverTarget.x, bot.peekTarget.z - bot.coverTarget.z) > 0.55;
+            bot.aiState = 'take_cover';
+            bot.aiTimer = coverDuration;
+            computeBotPath(bot, bot.coverTarget.x, bot.coverTarget.z, true, threatPos.x, threatPos.z);
+            return true;
+          };
+
+          // Assign distinct squad approach sectors dynamically so bots always fan out onto Left/Right/Rear wings instead of funneling head-on
+          const SQUAD_WING_SECTORS = [-1.62, 1.62, -0.68, 0.68, -2.42, 2.42, -1.18, 1.18];
+          if (enemies.length > 1) {
+            const sectorUsed = new Set<number>();
+            for (let si = 0; si < enemies.length; si++) {
+              const bot = enemies[si];
+              let bestSlot = si % SQUAD_WING_SECTORS.length;
+              // Prefer assigning flankers/rushers to wide wings and anchors to front-angled cover offsets
+              const preferWide = bot.role === 'flanker' || bot.role === 'rusher';
+              let bestScore = -1e9;
+              for (let k = 0; k < SQUAD_WING_SECTORS.length; k++) {
+                if (sectorUsed.has(k) && sectorUsed.size < SQUAD_WING_SECTORS.length) continue;
+                const ang = SQUAD_WING_SECTORS[k];
+                const isWide = Math.abs(ang) >= 1.1;
+                const roleFit = preferWide ? (isWide ? 4 : -2) : isWide ? 0 : 3;
+                const continuity = Math.abs(wrapBotAngle(ang - bot.flankSectorAngle)) < 0.45 ? 3 : 0;
+                const sc = roleFit + continuity - k * 0.05;
+                if (sc > bestScore) {
+                  bestScore = sc;
+                  bestSlot = k;
+                }
+              }
+              sectorUsed.add(bestSlot);
+              bot.flankSectorAngle = SQUAD_WING_SECTORS[bestSlot];
+            }
+          }
+
+          let activeFlankersCount = 0;
+          for (let fi = 0; fi < enemies.length; fi++) {
+            if (enemies[fi].aiState === 'flank') activeFlankersCount += 1;
+          }
+          const maxSimultaneousFlankers = Math.max(2, Math.ceil(enemies.length * 0.65));
+          const pLookX = -Math.sin(yaw);
+          const pLookZ = -Math.cos(yaw);
+
           const maxIsland = ARENA_HALF - 8.5;
           for (let i = enemies.length - 1; i >= 0; i--) {
             const e = enemies[i];
@@ -6146,6 +7130,11 @@ export function BlockForceGame({
 
             e.hurtTimer = Math.max(0, e.hurtTimer - dt);
             e.blindTimer = Math.max(0, e.blindTimer - dt);
+            e.suppressedTimer = Math.max(0, e.suppressedTimer - dt);
+            e.reactionTimer = Math.max(0, e.reactionTimer - dt);
+            e.evadeTimer = Math.max(0, e.evadeTimer - dt);
+            e.pathTimer -= dt;
+            e.calloutTimer -= dt;
             e.aiTimer -= dt;
             e.glanceTimer -= dt;
             e.wallDetourTimer = Math.max(0, e.wallDetourTimer - dt);
@@ -6154,7 +7143,7 @@ export function BlockForceGame({
             e.scanPhase += dt * (e.aiState === 'cover_hide' ? 1.85 : 1.15);
 
             const angleToPlayer = Math.abs(wrapBotAngle(yawToPlayer - e.yaw));
-            const inFOV = angleToPlayer < 1.56 || dist < 9.0 || e.hurtTimer > 0.08;
+            const inFOV = angleToPlayer < 1.58 || dist < 8.5 || e.hurtTimer > 0.08;
             const eyeY = e.pos.y + (e.crouching ? 1.12 : 1.48);
             const canSeePlayer =
               e.blindTimer <= 0 &&
@@ -6162,23 +7151,97 @@ export function BlockForceGame({
               inFOV &&
               botHasLOS(e.pos.x, eyeY, e.pos.z, playerPos.x, playerPos.y - 0.15, playerPos.z);
 
+            // Human-like target acquisition delay when newly spotting player (gives fair peek/ambush counterplay!)
+            if (canSeePlayer && !e.wasSeeingPlayer) {
+              const caughtFromBehind = angleToPlayer > 1.2;
+              const baseDelay = wave <= 1 ? 0.44 : 0.31;
+              e.reactionTimer = Math.max(e.reactionTimer, caughtFromBehind ? baseDelay + 0.2 : baseDelay);
+            }
+            e.wasSeeingPlayer = canSeePlayer;
+
             if (canSeePlayer) {
               e.lastSeenPos.copy(playerPos);
               e.seenTimer = 0;
+              // Delayed squad callout to nearby teammates (respects human communication time, never wallhacks)
+              if (e.calloutTimer <= 0) {
+                e.calloutTimer = 1.25 + Math.random() * 0.45;
+                for (let j = 0; j < enemies.length; j++) {
+                  if (j === i) continue;
+                  const mate = enemies[j];
+                  if (mate.blindTimer > 0 || mate.seenTimer < 1.1) continue;
+                  if (mate.pos.distanceToSquared(e.pos) <= 16 * 16) {
+                    mate.lastSeenPos.set(
+                      playerPos.x + (Math.random() - 0.5) * 2.2,
+                      playerPos.y,
+                      playerPos.z + (Math.random() - 0.5) * 2.2,
+                    );
+                    mate.seenTimer = Math.min(mate.seenTimer, 1.35);
+                    if (mate.aiState === 'patrol') {
+                      if (
+                        (mate.role === 'flanker' || mate.role === 'rusher' || Math.abs(mate.flankSectorAngle) >= 1.1) &&
+                        activeFlankersCount < maxSimultaneousFlankers
+                      ) {
+                        mate.strafeDir = mate.flankSectorAngle >= 0 ? 1 : -1;
+                        pickFlankSpot(
+                          mate.pos,
+                          mate.lastSeenPos,
+                          mate.strafeDir,
+                          mate.patrolTarget,
+                          mate.weaponId === 'm870' ? 7.0 : 12.8,
+                          mate,
+                        );
+                        mate.aiState = 'flank';
+                        mate.aiTimer = 3.2 + Math.random() * 1.4;
+                        activeFlankersCount += 1;
+                      } else {
+                        mate.aiState = 'alert_turn';
+                        mate.aiTimer = 0.75 + Math.random() * 0.35;
+                      }
+                    }
+                  }
+                }
+              }
             } else {
               e.seenTimer += dt;
             }
 
-            // Occasional brief reactive sidestep when player aims/fires straight at bot (long cooldown prevents pacing)
-            const pLookX = -Math.sin(yaw);
-            const pLookZ = -Math.cos(yaw);
-            const pToBotDot = (-dirX * pLookX - dirZ * pLookZ);
-            const threatenedByAim = canSeePlayer && dist < 32 && pToBotDot > 0.975 && (adsBlend > 0.45 || shotsInBurst > 0);
+            // Never cheat with true playerPos when LOS is lost
+            const knownThreatPos = canSeePlayer ? playerPos : e.lastSeenPos;
+
+            // Player aim & suppression pressure: +1 means player is staring straight at this bot, <0 means player looks away
+            const pToBotDot = -dirX * pLookX - dirZ * pLookZ;
+            const playerLookingStraightAtBot = canSeePlayer && dist < 34 && pToBotDot > 0.962;
+            const threatenedByAim =
+              playerLookingStraightAtBot && (adsBlend > 0.4 || shotsInBurst > 0 || e.suppressedTimer > 0.25);
+
             if (threatenedByAim && e.jukeTimer <= 0 && e.jukeCooldown <= 0 && e.reloadTimer <= 0) {
               e.jukeDir = Math.random() > 0.5 ? 1 : -1;
-              e.jukeTimer = 0.36;
-              e.jukeCooldown = 2.6 + Math.random() * 1.4;
+              e.jukeTimer = 0.38;
+              e.jukeCooldown = 2.4 + Math.random() * 1.2;
               e.strafeDir = e.jukeDir;
+            }
+
+            // Grenade / TNT hazard awareness: scramble away after brief realistic reaction
+            if (e.blindTimer <= 0 && tntBombs.length > 0 && e.evadeTimer <= 0.1) {
+              for (let bi = 0; bi < tntBombs.length; bi++) {
+                const bomb = tntBombs[bi];
+                if (bomb.kind === 'flash') continue;
+                // Let thrown bomb settle/travel slightly so well-cooked grenades still reward the player
+                if (bomb.bounces === 0 && bomb.fuse > 1.22) continue;
+                const bx = e.pos.x - bomb.pos.x;
+                const bz = e.pos.z - bomb.pos.z;
+                const bDist = Math.hypot(bx, bz);
+                if (bDist < 8.4 && bDist > 0.05) {
+                  e.evadeTimer = 0.72;
+                  e.evadeDirX = bx / bDist;
+                  e.evadeDirZ = bz / bDist;
+                  if (e.aiState === 'cover_hide' || e.aiState === 'cover_peek') {
+                    e.aiState = 'engage';
+                    e.aiTimer = 1.6;
+                  }
+                  break;
+                }
+              }
             }
 
             // Real weapon reload stage progression (NEVER plays inspect!)
@@ -6221,49 +7284,82 @@ export function BlockForceGame({
               }
             }
 
-            // Tactical state transitions: cover-seeking reload, cover-peek bursts, flanking & low-HP retreat
+            // Tactical state transitions: cover-seeking reload, cover-peek (lateral & vertical), suppressed ducking, & squad split flanking
             const hpRatio = e.hp / e.maxHp;
             const lowAmmo = e.ammo <= Math.max(1, Math.floor(e.maxAmmo * 0.25));
-            const idealFlankDist = e.weaponId === 'm870' ? 6.8 : 13.0;
+            const idealFlankDist = e.weaponId === 'm870' ? 6.8 : 13.5;
+            const playerFacingAway = pToBotDot < 0.35;
+            const assignedWideWing = Math.abs(e.flankSectorAngle) >= 1.1;
 
             if (e.aiState === 'engage') {
               if (e.ammo <= 0 && e.reloadTimer <= 0) {
                 startBotReload(e);
-                if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget)) {
-                  e.hasCoverTarget = true;
-                  e.hasPeekTarget = Math.hypot(e.peekTarget.x - e.coverTarget.x, e.peekTarget.z - e.coverTarget.z) > 0.6;
-                  e.aiState = 'take_cover';
-                  e.aiTimer = 4.2;
-                }
-              } else if (e.hurtTimer > 0.45 && hpRatio < 0.38) {
-                if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget)) {
-                  e.hasCoverTarget = true;
-                  e.hasPeekTarget = Math.hypot(e.peekTarget.x - e.coverTarget.x, e.peekTarget.z - e.coverTarget.z) > 0.6;
-                  e.aiState = 'take_cover';
-                  e.aiTimer = 3.8;
+                assignCoverForBot(e, knownThreatPos, 4.2);
+              } else if (
+                (e.hurtTimer > 0.4 && hpRatio < 0.44) ||
+                (e.suppressedTimer > 0.7 && e.role !== 'rusher' && Math.random() < 0.08)
+              ) {
+                if (assignCoverForBot(e, knownThreatPos, 3.8)) {
                   if (lowAmmo && e.reloadTimer <= 0) startBotReload(e);
                 }
-              } else if (!canSeePlayer && e.seenTimer > 1.85) {
-                e.strafeDir = pickSplitFlankSide(i);
-                pickFlankSpot(e.pos, e.lastSeenPos, e.strafeDir, e.patrolTarget, idealFlankDist);
+              } else if (
+                dist > 11.5 &&
+                assignedWideWing &&
+                pToBotDot > 0.65 &&
+                !threatenedByAim &&
+                activeFlankersCount < maxSimultaneousFlankers &&
+                e.aiTimer < 1.6
+              ) {
+                // Wing-assigned bots break off from head-on lanes into wide flanking arcs instead of marching down the center!
+                e.strafeDir = e.flankSectorAngle >= 0 ? 1 : -1;
+                pickFlankSpot(e.pos, knownThreatPos, e.strafeDir, e.patrolTarget, idealFlankDist, e);
                 e.aiState = 'flank';
-                e.aiTimer = 3.0 + Math.random() * 1.4;
-              } else if (e.aiTimer <= 0) {
-                if (e.weaponId === 'm870' && dist > 11.0) {
-                  // Shotgun raiders push into close quarters when too far out
-                  e.strafeDir = pickSplitFlankSide(i);
-                  pickFlankSpot(e.pos, playerPos, e.strafeDir, e.patrolTarget, 6.5);
+                e.aiTimer = 3.6 + Math.random() * 1.4;
+                activeFlankersCount += 1;
+              } else if (!canSeePlayer && e.seenTimer > 1.25) {
+                if (activeFlankersCount < maxSimultaneousFlankers || e.role !== 'anchor') {
+                  e.strafeDir = e.flankSectorAngle >= 0 ? 1 : pickSplitFlankSide(i);
+                  pickFlankSpot(e.pos, e.lastSeenPos, e.strafeDir, e.patrolTarget, idealFlankDist, e);
                   e.aiState = 'flank';
-                  e.aiTimer = 2.6 + Math.random() * 1.2;
+                  e.aiTimer = 3.5 + Math.random() * 1.4;
+                  activeFlankersCount += 1;
                 } else {
-                  e.aiTimer = 3.0 + Math.random() * 2.0;
+                  if (!assignCoverForBot(e, e.lastSeenPos, 3.2)) {
+                    e.aiTimer = 2.0;
+                  }
+                }
+              } else if (e.aiTimer <= 0) {
+                if (
+                  (assignedWideWing || e.role === 'flanker' || e.role === 'rusher' || (e.weaponId === 'm870' && dist > 10.5)) &&
+                  !threatenedByAim &&
+                  activeFlankersCount < maxSimultaneousFlankers
+                ) {
+                  e.strafeDir = e.flankSectorAngle >= 0 ? 1 : pickSplitFlankSide(i);
+                  pickFlankSpot(
+                    e.pos,
+                    knownThreatPos,
+                    e.strafeDir,
+                    e.patrolTarget,
+                    e.weaponId === 'm870' ? 6.8 : 13.2,
+                    e,
+                  );
+                  e.aiState = 'flank';
+                  e.aiTimer = 3.4 + Math.random() * 1.2;
+                  activeFlankersCount += 1;
+                } else if (e.role === 'anchor' && Math.random() < 0.5 && assignCoverForBot(e, knownThreatPos, 3.4)) {
+                  // Anchor holds staggered forward cover & peeks cleanly
+                } else {
+                  e.aiTimer = 2.5 + Math.random() * 1.5;
                 }
               }
             } else if (e.aiState === 'take_cover') {
               const distCover = Math.hypot(e.coverTarget.x - e.pos.x, e.coverTarget.z - e.pos.z);
               if (!e.hasCoverTarget || distCover < 1.15 || e.aiTimer <= 0) {
                 e.aiState = 'cover_hide';
-                e.aiTimer = e.reloadTimer > 0 ? Math.max(0.75, e.reloadTimer + 0.25) : 0.7 + Math.random() * 0.6;
+                e.aiTimer =
+                  e.reloadTimer > 0
+                    ? Math.max(0.75, e.reloadTimer + 0.25)
+                    : 0.65 + Math.random() * 0.55;
                 if (e.reloadTimer <= 0 && e.ammo < Math.ceil(e.maxAmmo * 0.65)) {
                   startBotReload(e);
                   e.aiTimer = Math.max(e.aiTimer, e.reloadTimer + 0.2);
@@ -6273,27 +7369,33 @@ export function BlockForceGame({
               e.coverCheckTimer -= dt;
               let exposedHere = false;
               if (e.coverCheckTimer <= 0) {
-                e.coverCheckTimer = 0.2;
-                exposedHere = botHasLOS(e.pos.x, e.pos.y + 1.05, e.pos.z, playerPos.x, playerPos.y - 0.15, playerPos.z);
+                e.coverCheckTimer = 0.18;
+                exposedHere = botHasLOS(
+                  e.pos.x,
+                  e.pos.y + 1.05,
+                  e.pos.z,
+                  playerPos.x,
+                  playerPos.y - 0.15,
+                  playerPos.z,
+                );
               }
-              if (exposedHere && e.reloadTimer <= 0 && e.hurtTimer > 0.2) {
-                if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget)) {
-                  e.hasCoverTarget = true;
-                  e.hasPeekTarget = Math.hypot(e.peekTarget.x - e.coverTarget.x, e.peekTarget.z - e.coverTarget.z) > 0.6;
-                  e.aiState = 'take_cover';
-                  e.aiTimer = 3.2;
+              if (exposedHere && e.reloadTimer <= 0) {
+                e.reactionTimer = Math.max(e.reactionTimer, 0.28);
+                if (hpRatio < 0.55 && assignCoverForBot(e, playerPos, 3.2)) {
+                  // Relocate to fresh cover shielding the new angle
                 } else {
                   e.aiState = 'engage';
-                  e.aiTimer = 3.0;
+                  e.aiTimer = 2.8;
                 }
               } else if (e.aiTimer <= 0 && e.reloadTimer <= 0) {
-                if (e.hasPeekTarget && dist < 34 && Math.random() < 0.65) {
+                if (e.hasPeekTarget && dist < 36 && (Math.random() < 0.76 || e.verticalPeek)) {
                   e.aiState = 'cover_peek';
                   e.peekBurstCount = 0;
-                  e.aiTimer = 2.0 + Math.random() * 1.0;
+                  e.reactionTimer = Math.max(e.reactionTimer, 0.24);
+                  e.aiTimer = 2.1 + Math.random() * 0.9;
                 } else {
                   e.aiState = 'engage';
-                  e.aiTimer = 3.0 + Math.random() * 1.8;
+                  e.aiTimer = 2.8 + Math.random() * 1.6;
                 }
               }
             } else if (e.aiState === 'cover_peek') {
@@ -6301,68 +7403,127 @@ export function BlockForceGame({
                 startBotReload(e);
                 e.aiState = 'cover_hide';
                 e.aiTimer = e.reloadTimer + 0.3;
-              } else if (e.hurtTimer > 0.35 && hpRatio < 0.45) {
+              } else if ((e.hurtTimer > 0.35 && hpRatio < 0.48) || (e.suppressedTimer > 0.95 && hpRatio < 0.6)) {
                 e.aiState = 'cover_hide';
-                e.aiTimer = 0.75 + Math.random() * 0.5;
+                e.aiTimer = 0.75 + Math.random() * 0.55;
               } else if (e.peekBurstCount >= (e.weaponId === 'm870' ? 1 : 3) || e.aiTimer <= 0) {
-                e.aiState = hpRatio < 0.5 ? 'cover_hide' : 'engage';
-                e.aiTimer = hpRatio < 0.5 ? 0.7 + Math.random() * 0.5 : 3.0 + Math.random() * 1.5;
+                if (hpRatio < 0.68 || e.role === 'anchor') {
+                  e.aiState = 'cover_hide';
+                  e.aiTimer = 0.7 + Math.random() * 0.55;
+                } else {
+                  e.aiState = 'engage';
+                  e.aiTimer = 2.6 + Math.random() * 1.4;
+                }
               }
             } else if (e.aiState === 'flank') {
               const distFlank = Math.hypot(e.patrolTarget.x - e.pos.x, e.patrolTarget.z - e.pos.z);
+              const stillHeadOn = pToBotDot > 0.72 && dist > 8.8;
               if (e.ammo <= 0 && e.reloadTimer <= 0) {
                 startBotReload(e);
-                if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget)) {
-                  e.hasCoverTarget = true;
-                  e.hasPeekTarget = Math.hypot(e.peekTarget.x - e.coverTarget.x, e.peekTarget.z - e.coverTarget.z) > 0.6;
-                  e.aiState = 'take_cover';
-                  e.aiTimer = 4.0;
+                assignCoverForBot(e, knownThreatPos, 4.0);
+              } else if (
+                canSeePlayer &&
+                ((!stillHeadOn && dist < (e.weaponId === 'm870' ? 9.5 : 15.5)) ||
+                  dist < 7.2 ||
+                  (playerFacingAway && dist < 24) ||
+                  e.hurtTimer > 0.4)
+              ) {
+                // Spring out of flank ONLY once off-angle (outside player's center view), close ambush, or tagged!
+                if (e.hurtTimer > 0.4 && hpRatio < 0.48 && assignCoverForBot(e, playerPos, 3.4)) {
+                  // Tagged mid-flank: duck into nearby cover cleanly
+                } else {
+                  e.aiState = 'engage';
+                  e.aiTimer = 2.8 + Math.random() * 1.5;
                 }
-              } else if (canSeePlayer && dist < (e.weaponId === 'm870' ? 10.5 : 22)) {
-                e.aiState = 'engage';
-                e.aiTimer = 3.0 + Math.random() * 1.8;
-              } else if (distFlank < 1.8 || e.aiTimer <= 0) {
+              } else if (distFlank < 1.85 || e.aiTimer <= 0) {
                 if (canSeePlayer || dist < 24) {
                   e.aiState = 'engage';
-                  e.aiTimer = 3.0 + Math.random() * 1.8;
+                  e.aiTimer = 2.8 + Math.random() * 1.5;
                 } else {
                   pickPatrolSpot(e.pos, e.patrolTarget);
+                  computeBotPath(e, e.patrolTarget.x, e.patrolTarget.z, false);
                   e.aiState = 'patrol';
-                  e.aiTimer = 3.8 + Math.random() * 2.2;
+                  e.aiTimer = 3.6 + Math.random() * 2.0;
                 }
               }
             } else if (e.aiState === 'patrol') {
               if (canSeePlayer) {
-                if ((hpRatio < 0.5 || e.ammo <= 0) && pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget)) {
-                  e.hasCoverTarget = true;
-                  e.hasPeekTarget = Math.hypot(e.peekTarget.x - e.coverTarget.x, e.peekTarget.z - e.coverTarget.z) > 0.6;
+                if (assignedWideWing && dist > 11.5 && activeFlankersCount < maxSimultaneousFlankers) {
+                  e.strafeDir = e.flankSectorAngle >= 0 ? 1 : -1;
+                  pickFlankSpot(e.pos, playerPos, e.strafeDir, e.patrolTarget, idealFlankDist, e);
+                  e.aiState = 'flank';
+                  e.aiTimer = 3.5 + Math.random() * 1.2;
+                  activeFlankersCount += 1;
+                } else if ((hpRatio < 0.5 || e.ammo <= 0 || e.role === 'anchor') && assignCoverForBot(e, playerPos, 3.5)) {
                   if (e.ammo <= 0 && e.reloadTimer <= 0) startBotReload(e);
-                  e.aiState = 'take_cover';
-                  e.aiTimer = 3.5;
                 } else {
                   e.aiState = 'engage';
-                  e.aiTimer = 2.4 + Math.random() * 1.8;
+                  e.aiTimer = 2.4 + Math.random() * 1.6;
                 }
               } else if (e.aiTimer <= 0 || Math.hypot(e.patrolTarget.x - e.pos.x, e.patrolTarget.z - e.pos.z) < 1.8) {
-                if (dist > 24) {
-                  pickFlankSpot(e.pos, e.lastSeenPos, pickSplitFlankSide(i), e.patrolTarget, idealFlankDist);
+                if (dist > 20 && activeFlankersCount < maxSimultaneousFlankers) {
+                  e.strafeDir = e.flankSectorAngle >= 0 ? 1 : pickSplitFlankSide(i);
+                  pickFlankSpot(e.pos, e.lastSeenPos, e.strafeDir, e.patrolTarget, idealFlankDist, e);
+                  e.aiState = 'flank';
+                  activeFlankersCount += 1;
                 } else {
                   pickPatrolSpot(e.pos, e.patrolTarget);
+                  computeBotPath(e, e.patrolTarget.x, e.patrolTarget.z, false);
                 }
-                e.aiTimer = 3.6 + Math.random() * 2.4;
+                e.aiTimer = 3.4 + Math.random() * 2.2;
               }
             } else if (e.aiState === 'alert_turn') {
-              if (angleToPlayer < 0.42 || e.aiTimer <= 0) {
-                if (hpRatio < 0.52 && pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget)) {
-                  e.hasCoverTarget = true;
-                  e.hasPeekTarget = Math.hypot(e.peekTarget.x - e.coverTarget.x, e.peekTarget.z - e.coverTarget.z) > 0.6;
-                  e.aiState = 'take_cover';
+              if (canSeePlayer || angleToPlayer < 0.42 || e.aiTimer <= 0) {
+                if (assignedWideWing && dist > 11.5 && activeFlankersCount < maxSimultaneousFlankers) {
+                  e.strafeDir = e.flankSectorAngle >= 0 ? 1 : -1;
+                  pickFlankSpot(e.pos, knownThreatPos, e.strafeDir, e.patrolTarget, idealFlankDist, e);
+                  e.aiState = 'flank';
+                  activeFlankersCount += 1;
+                } else if (hpRatio < 0.54 && assignCoverForBot(e, knownThreatPos, 3.4)) {
+                  // duck into cover
                 } else {
                   e.aiState = 'engage';
                 }
                 e.aiTimer = 2.4 + Math.random() * 1.6;
               }
             }
+
+            // Refresh A* waypoints lazily during navigation states so bots adapt if player places blocks or moves
+            if (e.pathTimer <= 0 && (e.aiState === 'take_cover' || e.aiState === 'flank' || e.aiState === 'patrol')) {
+              const goal = e.aiState === 'take_cover' ? e.coverTarget : e.patrolTarget;
+              if (Math.hypot(goal.x - e.pos.x, goal.z - e.pos.z) > 3.2) {
+                computeBotPath(
+                  e,
+                  goal.x,
+                  goal.z,
+                  e.aiState !== 'patrol',
+                  knownThreatPos.x,
+                  knownThreatPos.z,
+                );
+              } else {
+                e.pathTimer = 0.6;
+              }
+            }
+
+            const followWaypointsToward = (goalX: number, goalZ: number, outVec: THREE.Vector3): number => {
+              while (e.waypointIdx < e.waypoints.length) {
+                const wp = e.waypoints[e.waypointIdx];
+                if (Math.hypot(wp.x - e.pos.x, wp.z - e.pos.z) < 1.35) {
+                  e.waypointIdx += 1;
+                } else {
+                  break;
+                }
+              }
+              const tx = (e.waypointIdx < e.waypoints.length ? e.waypoints[e.waypointIdx].x : goalX) - e.pos.x;
+              const tz = (e.waypointIdx < e.waypoints.length ? e.waypoints[e.waypointIdx].z : goalZ) - e.pos.z;
+              const td = Math.hypot(tx, tz);
+              if (td > 0.01) {
+                outVec.set(tx / td, 0, tz / td);
+              } else {
+                outVec.set(0, 0, 0);
+              }
+              return Math.hypot(goalX - e.pos.x, goalZ - e.pos.z);
+            };
 
             // Compute desired move vector, speed, desired facing yaw, crouch, and low-ready posture
             _tmpV3.set(0, 0, 0);
@@ -6372,17 +7533,21 @@ export function BlockForceGame({
             let wantCrouch = false;
             let lowReady = 0;
 
-            if (e.aiState === 'take_cover') {
-              const tx = e.coverTarget.x - e.pos.x;
-              const tz = e.coverTarget.z - e.pos.z;
-              const td = Math.hypot(tx, tz) || 0.001;
-              _tmpV3.set(tx / td, 0, tz / td);
-              moveSpeedMult = 1.58;
+            if (e.evadeTimer > 0) {
+              // Sprint away from nearby grenade/TNT!
+              _tmpV3.set(e.evadeDirX, 0, e.evadeDirZ);
+              moveSpeedMult = 1.56;
+              desiredYaw = Math.atan2(_tmpV3.x, _tmpV3.z);
+              turnSpeed = 8.2;
+              lowReady = 0.8;
+            } else if (e.aiState === 'take_cover') {
+              const td = followWaypointsToward(e.coverTarget.x, e.coverTarget.z, _tmpV3);
+              moveSpeedMult = 1.54;
               if (td > 2.6 && (e.hurtTimer > 0.1 || e.reloadTimer > 0)) {
-                const weave = Math.sin(elapsed * 4.8 + e.id * 1.7) * 0.24;
+                const weave = Math.sin(elapsed * 4.6 + e.id * 1.7) * 0.2;
                 _tmpV3.x += -_tmpV3.z * weave;
                 _tmpV3.z += _tmpV3.x * weave;
-                _tmpV3.normalize();
+                if (_tmpV3.lengthSq() > 0.001) _tmpV3.normalize();
               }
               desiredYaw = e.reloadTimer > 0 && td < 3.6 ? yawToPlayer : Math.atan2(_tmpV3.x, _tmpV3.z);
               turnSpeed = 7.0;
@@ -6391,19 +7556,24 @@ export function BlockForceGame({
               const tx = e.coverTarget.x - e.pos.x;
               const tz = e.coverTarget.z - e.pos.z;
               const td = Math.hypot(tx, tz);
-              if (td > 0.45) {
+              if (td > 0.42) {
                 _tmpV3.set(tx / td, 0, tz / td);
                 moveSpeedMult = 0.85;
               }
               wantCrouch = true;
               lowReady = e.reloadTimer > 0 ? 0.12 : 0.22;
-              desiredYaw = Math.atan2(e.lastSeenPos.x - e.pos.x, e.lastSeenPos.z - e.pos.z) + Math.sin(e.scanPhase) * 0.22;
+              desiredYaw =
+                Math.atan2(e.lastSeenPos.x - e.pos.x, e.lastSeenPos.z - e.pos.z) +
+                Math.sin(e.scanPhase) * 0.2;
               turnSpeed = 5.4;
             } else if (e.aiState === 'cover_peek') {
-              const tx = e.peekTarget.x - e.pos.x;
-              const tz = e.peekTarget.z - e.pos.z;
+              // Vertical crouch-peek stands straight up over low cover; corner peek steps laterally out
+              const targetX = e.verticalPeek ? e.coverTarget.x : e.peekTarget.x;
+              const targetZ = e.verticalPeek ? e.coverTarget.z : e.peekTarget.z;
+              const tx = targetX - e.pos.x;
+              const tz = targetZ - e.pos.z;
               const td = Math.hypot(tx, tz);
-              if (td > 0.35) {
+              if (td > 0.32) {
                 _tmpV3.set(tx / td, 0, tz / td);
                 moveSpeedMult = 0.96;
               }
@@ -6412,46 +7582,56 @@ export function BlockForceGame({
               desiredYaw = canSeePlayer
                 ? yawToPlayer
                 : Math.atan2(e.lastSeenPos.x - e.pos.x, e.lastSeenPos.z - e.pos.z);
-              turnSpeed = 8.0;
+              turnSpeed = 7.6;
             } else if (e.aiState === 'flank') {
-              const tx = e.patrolTarget.x - e.pos.x;
-              const tz = e.patrolTarget.z - e.pos.z;
-              const td = Math.hypot(tx, tz) || 0.001;
-              _tmpV3.set(tx / td, 0, tz / td);
-              moveSpeedMult = 1.46;
+              followWaypointsToward(e.patrolTarget.x, e.patrolTarget.z, _tmpV3);
+              moveSpeedMult = 1.44;
               desiredYaw = canSeePlayer && dist < 15 ? yawToPlayer : Math.atan2(_tmpV3.x, _tmpV3.z);
               turnSpeed = 6.0;
-              lowReady = e.reloadTimer > 0 ? 0.14 : canSeePlayer && dist < 15 ? 0.08 : 0.65;
+              lowReady = e.reloadTimer > 0 ? 0.14 : canSeePlayer && dist < 14 ? 0.08 : 0.65;
             } else if (e.aiState === 'patrol') {
-              const tx = e.patrolTarget.x - e.pos.x;
-              const tz = e.patrolTarget.z - e.pos.z;
-              const td = Math.hypot(tx, tz) || 0.001;
-              _tmpV3.set(tx / td, 0, tz / td);
+              followWaypointsToward(e.patrolTarget.x, e.patrolTarget.z, _tmpV3);
               moveSpeedMult = 0.78;
-              desiredYaw = Math.atan2(_tmpV3.x, _tmpV3.z) + Math.sin(e.scanPhase) * 0.34;
+              desiredYaw =
+                (_tmpV3.lengthSq() > 0.01 ? Math.atan2(_tmpV3.x, _tmpV3.z) : e.yaw) +
+                Math.sin(e.scanPhase) * 0.32;
               turnSpeed = 3.2;
               lowReady = 0.82;
             } else if (e.aiState === 'alert_turn') {
               desiredYaw = Math.atan2(e.lastSeenPos.x - e.pos.x, e.lastSeenPos.z - e.pos.z);
-              turnSpeed = 8.2;
+              turnSpeed = 7.6;
               lowReady = 0.12;
             } else {
-              // 'engage': hold firing stance cleanly inside optimal weapon range instead of constant pacing
+              // 'engage': advance along split tangential wing arcs (never straight head-on!) inside optimal weapon range
               const preferredMaxDist = e.weaponId === 'm870' ? 9.0 : 18.0;
               const preferredMinDist = e.weaponId === 'm870' ? 3.5 : 5.8;
+              const wingSign = e.flankSectorAngle >= 0 ? 1 : -1;
+              const wingWeight = THREE.MathUtils.clamp(Math.abs(e.flankSectorAngle) * 0.48, 0.28, 0.85);
               if (!canSeePlayer && e.seenTimer > 0.25) {
-                // Player stepped out of view: advance steadily toward last seen spot
                 const lsX = e.lastSeenPos.x - e.pos.x;
                 const lsZ = e.lastSeenPos.z - e.pos.z;
                 const lsD = Math.hypot(lsX, lsZ);
                 if (lsD > 1.2) {
-                  _tmpV3.set(lsX / lsD, 0, lsZ / lsD);
+                  const nx = lsX / lsD;
+                  const nz = lsZ / lsD;
+                  // Curve slightly toward assigned wing instead of walking single-file behind teammates
+                  _tmpV3.set(nx - nz * wingSign * (wingWeight * 0.6), 0, nz + nx * wingSign * (wingWeight * 0.6));
                 }
               } else if (dist > preferredMaxDist) {
-                _tmpV3.set(dirX, 0, dirZ);
+                // Close distance diagonally onto assigned left/right flank wing rather than rushing head-on
+                const perpX = -dirZ * wingSign;
+                const perpZ = dirX * wingSign;
+                _tmpV3.set(dirX * 0.72 + perpX * wingWeight, 0, dirZ * 0.72 + perpZ * wingWeight);
               } else if (dist < preferredMinDist) {
                 if (isBotSpotClear(e.pos.x - dirX * 1.2, e.pos.y, e.pos.z - dirZ * 1.2, 0.58)) {
                   _tmpV3.set(-dirX * 0.78, 0, -dirZ * 0.78);
+                }
+              } else if (enemies.length > 1 && Math.abs(e.flankSectorAngle) >= 1.1 && !threatenedByAim) {
+                // Subtly orbit outward along assigned wing so multiple bots naturally form a crossfire
+                const perpX = -dirZ * wingSign;
+                const perpZ = dirX * wingSign;
+                if (isBotSpotClear(e.pos.x + perpX * 1.2, e.pos.y, e.pos.z + perpZ * 1.2, 0.58)) {
+                  _tmpV3.set(perpX * 0.65, 0, perpZ * 0.65);
                 }
               }
               if (e.jukeTimer > 0) {
@@ -6476,12 +7656,16 @@ export function BlockForceGame({
                       : 0.94;
               wantCrouch =
                 e.reloadTimer > 0 ||
-                (canSeePlayer && dist <= preferredMaxDist && dist >= preferredMinDist && hpRatio < 0.6 && e.jukeTimer <= 0);
+                (canSeePlayer &&
+                  dist <= preferredMaxDist &&
+                  dist >= preferredMinDist &&
+                  (hpRatio < 0.62 || e.suppressedTimer > 0.3) &&
+                  e.jukeTimer <= 0);
               lowReady = e.reloadTimer > 0 ? 0.14 : canSeePlayer ? 0 : 0.3;
               desiredYaw = canSeePlayer
                 ? yawToPlayer
                 : Math.atan2(e.lastSeenPos.x - e.pos.x, e.lastSeenPos.z - e.pos.z);
-              turnSpeed = 7.4;
+              turnSpeed = 7.2;
             }
 
             if (e.blindTimer > 0) {
@@ -6577,7 +7761,7 @@ export function BlockForceGame({
               resolveHorizontal(e.pos, 0.56, e.pos.y, false, 1.68);
             }
 
-            // Net progress watchdog: if a route stays obstructed over 0.85s, cleanly pick a fresh clear route (zero jittering!)
+            // Net progress watchdog: if a route stays obstructed over 0.85s, cleanly recompute fresh A* route
             if (wantMove) {
               e.progressCheckTimer -= dt;
               if (e.progressCheckTimer <= 0) {
@@ -6588,9 +7772,9 @@ export function BlockForceGame({
                   e.wallFollowSign = -e.wallFollowSign;
                   e.wallDetourTimer = 1.5;
                   if (e.aiState === 'patrol' || e.aiState === 'flank') {
-                    pickFlankSpot(e.pos, e.lastSeenPos, e.wallFollowSign, e.patrolTarget, idealFlankDist);
+                    pickFlankSpot(e.pos, e.lastSeenPos, e.wallFollowSign, e.patrolTarget, idealFlankDist, e);
                   } else if (e.aiState === 'take_cover' || e.aiState === 'cover_peek') {
-                    if (!pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget)) {
+                    if (!assignCoverForBot(e, knownThreatPos, 3.2)) {
                       e.aiState = 'engage';
                       e.aiTimer = 2.0;
                     }
@@ -6657,7 +7841,7 @@ export function BlockForceGame({
               alertness: botAlertness,
             });
 
-            // Bots fire predictive lead-aimed bursts during engage OR while peeking out from cover!
+            // Bots fire predictive lead-aimed bursts during engage OR while peeking out from cover (never instant aimbot snap!)
             e.fireTimer -= dt;
             const aimedAtPlayer = Math.abs(wrapBotAngle(yawToPlayer - e.yaw)) < 0.42;
             const botWeaponSpec = getWeaponSpec(e.weaponId);
@@ -6665,6 +7849,8 @@ export function BlockForceGame({
             const canFireState = e.aiState === 'engage' || e.aiState === 'cover_peek';
             if (
               e.blindTimer <= 0 &&
+              e.evadeTimer <= 0 &&
+              e.reactionTimer <= 0 &&
               e.fireTimer <= 0 &&
               canFireState &&
               e.reloadTimer <= 0 &&
@@ -6676,30 +7862,27 @@ export function BlockForceGame({
               e.ammo -= 1;
               e.fireAlt = !e.fireAlt;
               if (e.aiState === 'cover_peek') e.peekBurstCount += 1;
-              const leadTime = Math.min(0.42, (dist / 24) * 0.48);
+              const leadScale = wave <= 1 ? 0.34 : 0.44;
+              const leadTime = Math.min(0.4, (dist / 24) * leadScale);
               const aimX = playerPos.x + playerHorizVel.x * leadTime;
               const aimY = playerPos.y - 0.24;
               const aimZ = playerPos.z + playerHorizVel.z * leadTime;
+              const movingSpreadBonus = botActualSpeed > 1.2 ? 0.22 : 0;
 
               if (e.weaponId === 'm870') {
                 e.burstLeft = 1;
                 e.rig.playAction('animation.m870.shoot.nsight');
                 if (e.ammo <= 0) {
                   startBotReload(e);
-                  if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget)) {
-                    e.hasCoverTarget = true;
-                    e.hasPeekTarget = Math.hypot(e.peekTarget.x - e.coverTarget.x, e.peekTarget.z - e.coverTarget.z) > 0.6;
-                    e.aiState = 'take_cover';
-                    e.aiTimer = 4.2;
-                  }
+                  assignCoverForBot(e, playerPos, 4.2);
                   e.fireTimer = 1.4;
                 } else {
-                  e.fireTimer = 0.82 + Math.random() * 0.22;
+                  e.fireTimer = 0.84 + Math.random() * 0.24;
                 }
                 e.rig.triggerRecoil();
                 soundEngine.playEnemyShot(dist, 'm870');
                 const muzzleY = e.pos.y + (e.crouching ? 1.08 : 1.35);
-                const pelletSpread = 1.24 + dist * 0.04;
+                const pelletSpread = 1.24 + dist * 0.04 + movingSpreadBonus;
                 for (let pIdx = 0; pIdx < 5; pIdx++) {
                   const start = new THREE.Vector3(e.pos.x, muzzleY, e.pos.z);
                   _tmpV4
@@ -6730,12 +7913,7 @@ export function BlockForceGame({
                 e.rig.playAction(e.fireAlt ? 'animation.ak47.fire' : 'animation.ak47.fire2');
                 if (e.ammo <= 0) {
                   startBotReload(e);
-                  if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget)) {
-                    e.hasCoverTarget = true;
-                    e.hasPeekTarget = Math.hypot(e.peekTarget.x - e.coverTarget.x, e.peekTarget.z - e.coverTarget.z) > 0.6;
-                    e.aiState = 'take_cover';
-                    e.aiTimer = 4.2;
-                  }
+                  assignCoverForBot(e, playerPos, 4.2);
                   e.fireTimer = 1.5;
                 } else if (e.burstLeft <= 0) {
                   e.burstLeft = 3 + Math.floor(Math.random() * 2);
@@ -6747,7 +7925,10 @@ export function BlockForceGame({
                 e.rig.triggerRecoil();
                 soundEngine.playEnemyShot(dist, 'ak47');
                 const start = new THREE.Vector3(e.pos.x, e.pos.y + (e.crouching ? 1.08 : 1.35), e.pos.z);
-                const spread = e.aiState === 'cover_peek' ? 0.68 : e.variant === 'heavy' ? 0.96 : 0.80;
+                const spread =
+                  (e.aiState === 'cover_peek' ? 0.68 : e.variant === 'heavy' ? 0.94 : 0.8) +
+                  movingSpreadBonus +
+                  (wave <= 1 ? 0.14 : 0);
                 _tmpV4
                   .set(
                     aimX + (Math.random() - 0.5) * spread,
@@ -6913,45 +8094,15 @@ export function BlockForceGame({
             if (mode === 'skirmish') {
               let bestEnemyIdx = -1;
               let bestT = solidDist;
-              let bestHitY = _tmpPrevPos.y;
-              const segXZx = p.pos.x - _tmpPrevPos.x;
-              const segXZz = p.pos.z - _tmpPrevPos.z;
-              const segXZLenSq = segXZx * segXZx + segXZz * segXZz;
+              let bestZone: 'head' | 'body' | 'legs' = 'body';
 
               for (let eIdx = enemies.length - 1; eIdx >= 0; eIdx--) {
                 const e = enemies[eIdx];
-                const botTopY = e.pos.y + (e.crouching ? 1.62 : 2.25);
-                if (segXZLenSq <= 1e-6) {
-                  const dx = _tmpPrevPos.x - e.pos.x;
-                  const dz = _tmpPrevPos.z - e.pos.z;
-                  const minY = Math.min(_tmpPrevPos.y, p.pos.y);
-                  const maxY = Math.max(_tmpPrevPos.y, p.pos.y);
-                  if (dx * dx + dz * dz <= 0.68 * 0.68 && maxY >= e.pos.y - 0.05 && minY <= botTopY) {
-                    const hitDist = Math.max(0, Math.min(segLen, (_tmpPrevPos.y - (e.pos.y + 1.15)) * Math.sign(_tmpPrevPos.y - p.pos.y || 1)));
-                    if (hitDist <= bestT) {
-                      bestT = hitDist;
-                      bestEnemyIdx = eIdx;
-                      bestHitY = _tmpPrevPos.y;
-                    }
-                  }
-                  continue;
-                }
-                const u = THREE.MathUtils.clamp(
-                  ((e.pos.x - _tmpPrevPos.x) * segXZx + (e.pos.z - _tmpPrevPos.z) * segXZz) / segXZLenSq,
-                  0,
-                  1,
-                );
-                const hitDist = u * segLen;
-                if (hitDist > bestT) continue;
-                const cx = _tmpPrevPos.x + segXZx * u;
-                const cz = _tmpPrevPos.z + segXZz * u;
-                const cy = _tmpPrevPos.y + (p.pos.y - _tmpPrevPos.y) * u;
-                const dx = cx - e.pos.x;
-                const dz = cz - e.pos.z;
-                if (dx * dx + dz * dz <= 0.68 * 0.68 && cy >= e.pos.y - 0.05 && cy <= botTopY) {
-                  bestT = hitDist;
+                const hit = raycastEnemyHitZone(e, _tmpPrevPos, _tmpSegDir, segLen, bestT);
+                if (hit && hit.dist <= bestT) {
+                  bestT = hit.dist;
                   bestEnemyIdx = eIdx;
-                  bestHitY = cy;
+                  bestZone = hit.zone;
                 }
               }
 
@@ -6962,44 +8113,147 @@ export function BlockForceGame({
                 if (totalHitDist <= (p.maxRange ?? Infinity)) {
                   const weaponForFalloff = getWeaponSpec(p.weaponId ?? primaryWeapon.id);
                   const rangeFalloff = computeWeaponRangeFalloff(weaponForFalloff, totalHitDist);
-                  const headshot = bestHitY - e.pos.y >= (e.crouching ? 1.02 : 1.44);
-                  const rawDmg = headshot ? p.damage * 1.65 : p.damage;
+                  const headshot = bestZone === 'head';
+                  const zoneMult =
+                    headshot
+                      ? weaponForFalloff.id === 'awp'
+                        ? 3.2
+                        : weaponForFalloff.id === 'm870'
+                          ? 1.85
+                          : 2.4
+                      : bestZone === 'legs'
+                        ? 0.75
+                        : 1.0;
+
+                  let armorFactor = 1.0;
+                  let helmetMitigated = false;
+                  let helmetShattered = false;
+                  if (headshot) {
+                    const enemyHelm = getArmorHelmetSpec(e.rig.helmetId);
+                    if (
+                      !e.helmetBroken &&
+                      e.rig.helmetId !== 'none' &&
+                      weaponForFalloff.id !== 'awp' &&
+                      enemyHelm.stats.headReduction > 0
+                    ) {
+                      armorFactor = 1 - enemyHelm.stats.headReduction * 0.45;
+                      helmetMitigated = enemyHelm.stats.headReduction >= 0.3;
+                    }
+                  } else if (bestZone === 'body') {
+                    const enemyVest = getArmorVestSpec(e.rig.vestId);
+                    if (enemyVest.stats.damageReduction > 0) {
+                      armorFactor = 1 - enemyVest.stats.damageReduction * 0.35;
+                    }
+                  }
+
+                  const rawDmg = p.damage * zoneMult * armorFactor;
                   const finalDmg = Math.max(1, Math.round(rawDmg * rangeFalloff));
                   e.hp -= finalDmg;
+
+                  if (headshot && !e.helmetBroken && e.rig.helmetId !== 'none') {
+                    const dmgToHelmet = weaponForFalloff.id === 'awp' || e.hp <= 0 ? 99 : 1;
+                    e.helmetHp -= dmgToHelmet;
+                    if (e.helmetHp <= 0) {
+                      e.helmetBroken = true;
+                      helmetShattered = true;
+                      const popPower = weaponForFalloff.id === 'awp' ? 1.55 : e.hp <= 0 ? 1.25 : 1.05;
+                      popEnemyHelmet(e, _tmpSegDir, popPower);
+                      soundEngine.playShellClink(true);
+                      spawnParticles(_tmpV2, '#fff09c', 12, 6.4);
+                    }
+                  }
+
                   shotsHit += 1;
-                  hitTimer = 0.16;
-                  if (headshot) hitHeadshotTimer = 0.22;
+                  spawnDamageNumber(
+                    _tmpV2,
+                    finalDmg,
+                    helmetShattered || (headshot && helmetMitigated)
+                      ? 'helmet'
+                      : headshot
+                        ? 'headshot'
+                        : bestZone === 'legs'
+                          ? 'legs'
+                          : 'body',
+                  );
+                  hitTimer = headshot ? 0.22 : 0.16;
+                  if (headshot) {
+                    hitHeadshotTimer = 0.28;
+                    headshots += 1;
+                  }
                   remove = true;
                   solidHit = null;
-                if (e.hp <= 0) {
-                  kills += 1;
-                  score += (e.variant === 'heavy' ? 180 : 120) + (headshot ? 30 : 0);
-                  killTimer = 0.26;
-                  soundEngine.playHit(true);
-                  spawnParticles(_tmpV2, '#ff453a', headshot ? 12 : 9, 6);
-                  const killPower = p.damage >= 80 ? 1.55 : headshot ? 1.25 : 1.05;
-                  spawnEnemyRagdoll(e, _tmpV2, _tmpSegDir, killPower, false);
-                  enemies.splice(bestEnemyIdx, 1);
-                } else {
-                  soundEngine.playHit(headshot);
-                  spawnParticles(_tmpV2, headshot ? '#ff3b30' : '#ffd24d', headshot ? 7 : 4, headshot ? 4.4 : 3.5);
-                  e.hurtTimer = 1.6;
-                  e.lastSeenPos.copy(playerPos);
-                  e.seenTimer = 0;
-                  // Subtle impact momentum without pushing into walls
-                  e.velX += _tmpSegDir.x * 1.4;
-                  e.velZ += _tmpSegDir.z * 1.4;
-                  if (e.hp / e.maxHp < 0.36 && Math.random() < 0.65) {
-                    if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget)) {
-                      e.hasCoverTarget = true;
-                      e.hasPeekTarget = Math.hypot(e.peekTarget.x - e.coverTarget.x, e.peekTarget.z - e.coverTarget.z) > 0.6;
-                      e.aiState = 'take_cover';
-                      e.aiTimer = 3.2;
+                  if (e.hp <= 0) {
+                    kills += 1;
+                    score += (e.variant === 'heavy' ? 180 : 120) + (headshot ? 45 : 0);
+                    killTimer = headshot ? 0.32 : 0.26;
+                    soundEngine.playHit(true, headshot);
+                    soundEngine.playDeath(true, e.pos.distanceTo(playerPos));
+                    if (headshot) {
+                      triggerHeadshotBadge(
+                        helmetShattered ? 'HELMET BREAK' : 'HEADSHOT KILL',
+                        finalDmg,
+                        true,
+                        helmetMitigated || helmetShattered,
+                      );
+                      spawnParticles(_tmpV2, '#ff2a1f', 15, 7.2);
+                      spawnParticles(_tmpV2, '#ffd8a8', 5, 5.4);
                     } else {
-                      e.aiState = 'alert_turn';
-                      e.aiTimer = 0.6;
+                      spawnParticles(_tmpV2, '#ff453a', 9, 6);
                     }
+                    const killPower =
+                      weaponForFalloff.id === 'awp'
+                        ? headshot
+                          ? 1.9
+                          : 1.55
+                        : headshot
+                          ? 1.48
+                          : 1.05;
+                    spawnEnemyRagdoll(e, _tmpV2, _tmpSegDir, killPower, false);
+                    enemies.splice(bestEnemyIdx, 1);
+                  } else {
+                    soundEngine.playHit(false, headshot);
+                    if (headshot) {
+                      if (helmetMitigated && !helmetShattered) {
+                        soundEngine.playShellClink(false);
+                        spawnParticles(_tmpV2, '#fff09c', 9, 5.8);
+                      }
+                      spawnParticles(_tmpV2, '#ff2a1f', 9, 5.2);
+                      triggerHeadshotBadge(
+                        helmetShattered
+                          ? 'HELMET BREAK'
+                          : helmetMitigated
+                            ? 'HELMET CRACK'
+                            : 'HEADSHOT',
+                        finalDmg,
+                        false,
+                        helmetMitigated || helmetShattered,
+                      );
+                    } else {
+                      spawnParticles(_tmpV2, bestZone === 'legs' ? '#d9dde2' : '#ffd24d', 4, 3.5);
+                    }
+                    e.hurtTimer = headshot ? 2.1 : 1.6;
+                    e.suppressedTimer = Math.max(e.suppressedTimer, 1.35);
+                    e.lastSeenPos.copy(playerPos);
+                    e.seenTimer = 0;
+                    // Extra impact flinch on headshot without pushing into walls
+                    const knockMult = headshot ? 2.2 : 1.4;
+                    e.velX += _tmpSegDir.x * knockMult;
+                    e.velZ += _tmpSegDir.z * knockMult;
+                    if (e.hp / e.maxHp < 0.42 && Math.random() < 0.72) {
+                      if (pickSafeCoverSpot(e.pos, playerPos, e.coverTarget, e.peekTarget, e)) {
+                        e.hasCoverTarget = true;
+                        e.hasPeekTarget =
+                          e.verticalPeek ||
+                          Math.hypot(e.peekTarget.x - e.coverTarget.x, e.peekTarget.z - e.coverTarget.z) > 0.55;
+                        e.aiState = 'take_cover';
+                        e.aiTimer = 3.4;
+                        computeBotPath(e, e.coverTarget.x, e.coverTarget.z, true, playerPos.x, playerPos.z);
+                      } else {
+                        e.aiState = 'alert_turn';
+                        e.aiTimer = 0.6;
+                      }
                     } else if (e.aiState === 'patrol' || e.aiState === 'flank' || e.aiState === 'cover_hide') {
+                      e.reactionTimer = Math.max(e.reactionTimer, 0.26);
                       e.aiState = 'alert_turn';
                       e.aiTimer = 0.75;
                     }
@@ -7009,26 +8263,46 @@ export function BlockForceGame({
             } else {
               let hitTarget: TargetEntity | null = null;
               let bestT = solidDist;
+              let bestDistSq = 0.92 * 0.92;
               for (let ti = 0; ti < targets.length; ti++) {
                 const t = targets[ti];
                 _tmpV2.copy(t.mesh.position).sub(_tmpPrevPos);
                 const proj = THREE.MathUtils.clamp(_tmpV2.dot(_tmpSegDir), 0, segLen);
                 if (proj > bestT) continue;
                 _tmpV3.copy(_tmpPrevPos).addScaledVector(_tmpSegDir, proj);
-                if (_tmpV3.distanceToSquared(t.mesh.position) <= 0.92 * 0.92) {
+                const distSq = _tmpV3.distanceToSquared(t.mesh.position);
+                if (distSq <= 0.92 * 0.92) {
                   bestT = proj;
+                  bestDistSq = distSq;
                   hitTarget = t;
                 }
               }
               if (hitTarget) {
                 const totalHitDist = p.origin ? p.origin.distanceTo(hitTarget.mesh.position) : (p.distTraveled ?? bestT);
                 if (totalHitDist <= (p.maxRange ?? Infinity)) {
+                  const isBullseye = bestDistSq <= 0.36 * 0.36;
+                  const targetDmg = Math.round(p.damage * (isBullseye ? 2.4 : 1));
                   shotsHit += 1;
                   kills += 1;
-                  hitTimer = 0.14;
-                  killTimer = 0.2;
-                  soundEngine.playHit(true);
-                  spawnParticles(hitTarget.mesh.position, '#ff594d', 8, 5);
+                  spawnDamageNumber(
+                    hitTarget.mesh.position,
+                    targetDmg,
+                    isBullseye ? 'bullseye' : 'body',
+                  );
+                  if (isBullseye) {
+                    headshots += 1;
+                    hitHeadshotTimer = 0.28;
+                    triggerHeadshotBadge('BULLSEYE', targetDmg, true, false);
+                  }
+                  hitTimer = isBullseye ? 0.2 : 0.14;
+                  killTimer = isBullseye ? 0.28 : 0.2;
+                  soundEngine.playHit(true, isBullseye);
+                  spawnParticles(
+                    hitTarget.mesh.position,
+                    isBullseye ? '#ffd24d' : '#ff594d',
+                    isBullseye ? 13 : 8,
+                    isBullseye ? 6.2 : 5,
+                  );
                   hitTarget.basePos.x = (Math.random() - 0.5) * 20;
                   hitTarget.basePos.y = 2.0 + Math.random() * 2.2;
                   remove = true;
@@ -7307,6 +8581,94 @@ export function BlockForceGame({
           }
 
           dw.pivot.position.copy(dw.pos);
+        }
+
+        // True multi-point rigid-body impulse & torque physics for detached 3D helmets
+        // Substepped contact solver uses actual helmet vertices (brim, visor, NVG, earmuffs, crown)
+        // so helmets tumble, wobble, bounce, and naturally settle flush to their real shape with zero clipping
+        const helmetWorldBound = ARENA_HALF - 0.25;
+        for (let hi = droppedHelmets.length - 1; hi >= 0; hi--) {
+          const dh = droppedHelmets[hi];
+          dh.life += dt;
+          if (dh.life >= dh.maxLife) {
+            dynamicGroup.remove(dh.pivot);
+            dh.dispose();
+            droppedHelmets.splice(hi, 1);
+            continue;
+          }
+          const remain = dh.maxLife - dh.life;
+          if (remain < dh.fadeSec) {
+            const f = Math.max(0.01, remain / dh.fadeSec);
+            dh.pivot.scale.copy(dh.baseScale).multiplyScalar(0.15 + 0.85 * f);
+          }
+          if (dh.settled) continue;
+
+          const travelDist = dh.vel.length() * dt + dh.angVel.length() * 0.35 * dt;
+          const substeps = Math.max(2, Math.min(8, Math.ceil(travelDist / 0.08)));
+          const subDt = dt / substeps;
+          let grounded = false;
+          let peakImpact = 0;
+          let lastContactCount = 0;
+
+          const linDampStep = Math.exp(-(dh.linDrag ?? 0.4) * subDt);
+          const angDampStep = Math.exp(-(dh.angDrag ?? 0.28) * subDt);
+
+          for (let si = 0; si < substeps; si++) {
+            dh.vel.x *= linDampStep;
+            dh.vel.z *= linDampStep;
+            dh.vel.y -= 20.5 * subDt;
+            dh.angVel.multiplyScalar(angDampStep);
+
+            dh.pos.addScaledVector(dh.vel, subDt);
+
+            const angSpd = dh.angVel.length();
+            if (angSpd > 1e-4) {
+              _dropAxisTmp.copy(dh.angVel).multiplyScalar(1 / angSpd);
+              _dropQuatTmp.setFromAxisAngle(_dropAxisTmp, angSpd * subDt);
+              dh.pivot.quaternion.premultiply(_dropQuatTmp).normalize();
+            }
+
+            const res = resolveHelmetBlockCollisions(dh, helmetWorldBound, true);
+            if (res.grounded) grounded = true;
+            if (res.maxImpactSpeed > peakImpact) peakImpact = res.maxImpactSpeed;
+            lastContactCount = res.contactCount;
+          }
+
+          if (peakImpact > 1.2 && elapsed - (dh.lastSoundAt ?? 0) > 0.075) {
+            dh.lastSoundAt = elapsed;
+            if (dh.isSoftCap) {
+              soundEngine.playBodyThud(THREE.MathUtils.clamp(peakImpact * 0.06, 0.12, 0.28));
+            } else {
+              soundEngine.playShellClink(Boolean(dh.isHeavyMetal));
+              if (dh.isHeavyMetal && peakImpact > 2.4) {
+                soundEngine.playBodyThud(THREE.MathUtils.clamp(peakImpact * 0.07, 0.18, 0.42));
+              }
+            }
+          }
+
+          if (grounded) {
+            // Subtle rolling/surface damping when resting on real contact points
+            const groundLinDamp = Math.exp(-(lastContactCount >= 3 ? 6.5 : 3.2) * dt);
+            const groundAngDamp = Math.exp(-(lastContactCount >= 3 ? 7.2 : 2.6) * dt);
+            dh.vel.x *= groundLinDamp;
+            dh.vel.z *= groundLinDamp;
+            dh.angVel.multiplyScalar(groundAngDamp);
+
+            if (dh.vel.lengthSq() < 0.025 && dh.angVel.lengthSq() < 0.12 && lastContactCount >= 2) {
+              dh.sleepTimer += dt;
+              if (dh.sleepTimer >= 0.36) {
+                dh.settled = true;
+                dh.vel.set(0, 0, 0);
+                dh.angVel.set(0, 0, 0);
+              }
+            } else {
+              dh.sleepTimer = 0;
+            }
+          } else {
+            dh.sleepTimer = 0;
+          }
+
+          dh.pivot.position.copy(dh.pos);
         }
 
         // True 8-corner oriented-box rigid-body physics for ejected spent casings & dropped magazines
@@ -8355,6 +9717,7 @@ export function BlockForceGame({
         hitTimer = Math.max(0, hitTimer - dt);
         hitHeadshotTimer = Math.max(0, hitHeadshotTimer - dt);
         killTimer = Math.max(0, killTimer - dt);
+        headshotBadgeTimer = Math.max(0, headshotBadgeTimer - dt);
         damageFlash = Math.max(0, damageFlash - dt * 1.15);
         healFlash = Math.max(0, healFlash - dt * 1.6);
         flashBlindTimer = Math.max(0, flashBlindTimer - dt * 0.55);
@@ -8503,14 +9866,132 @@ export function BlockForceGame({
       const hm = hitmarkerWrapRef.current;
       if (hm) {
         const showHm = !pausedRef.current && !gameOver && !playerDying && (hitTimer > 0 || killTimer > 0);
-        const isCrit = killTimer > 0 || hitHeadshotTimer > 0;
-        const hmState = showHm ? (isCrit ? 'crit' : 'hit') : 'off';
+        const isHs = hitHeadshotTimer > 0;
+        const isKill = killTimer > 0;
+        const hmState = showHm
+          ? isKill && isHs
+            ? 'crit_kill_hs'
+            : isHs
+              ? 'crit_hs'
+              : isKill
+                ? 'crit'
+                : 'hit'
+          : 'off';
         if (hmState !== lastHitmarkerState) {
           lastHitmarkerState = hmState;
           hm.style.display = showHm ? 'flex' : 'none';
-          hm.style.color = isCrit ? '#ff3b30' : '#ffd24d';
-          hm.style.transform = isCrit ? 'scale(1.22)' : 'scale(1)';
+          hm.style.color = isKill || isHs ? '#ff3b30' : '#ffd24d';
+          hm.style.transform =
+            isKill && isHs
+              ? 'scale(1.38)'
+              : isHs
+                ? 'scale(1.26)'
+                : isKill
+                  ? 'scale(1.22)'
+                  : 'scale(1)';
+          if (hitmarkerRingRef.current) {
+            hitmarkerRingRef.current.style.opacity = isHs ? '0.95' : '0';
+            hitmarkerRingRef.current.style.transform = isHs ? 'scale(1.15)' : 'scale(0.6)';
+            hitmarkerRingRef.current.style.borderColor =
+              isKill && isHs ? '#ff3b30' : '#ffd24d';
+          }
         }
+      }
+      const hsBadge = headshotBadgeRef.current;
+      if (hsBadge) {
+        const showHsBadge =
+          !pausedRef.current && !gameOver && !playerDying && headshotBadgeTimer > 0;
+        const nextHsVis = showHsBadge ? 'flex' : 'none';
+        if (nextHsVis !== lastHeadshotBadgeVis) {
+          lastHeadshotBadgeVis = nextHsVis;
+          hsBadge.style.display = nextHsVis;
+        }
+        if (showHsBadge) {
+          const pNorm = 1 - headshotBadgeTimer / headshotBadgeMaxDur;
+          const popScale = pNorm < 0.14 ? 0.8 + (pNorm / 0.14) * 0.3 : 1.1 - Math.min(0.1, (pNorm - 0.14) * 0.25);
+          const fadeOp = pNorm < 0.58 ? 1 : Math.max(0, 1 - (pNorm - 0.58) / 0.42);
+          const risePx = Math.round(pNorm * 10);
+          hsBadge.style.opacity = fadeOp.toFixed(2);
+          hsBadge.style.transform = `translate3d(-50%, ${-risePx}px, 0) scale(${popScale.toFixed(2)})`;
+          const key = `${headshotBadgeLabel}|${headshotBadgeDmg}|${headshotBadgeIsKill}|${headshotBadgeWasHelmet}`;
+          if (key !== lastHeadshotBadgeKey) {
+            lastHeadshotBadgeKey = key;
+            if (headshotBadgeTextRef.current) {
+              headshotBadgeTextRef.current.textContent = headshotBadgeLabel;
+            }
+            if (headshotBadgeDmgRef.current) {
+              headshotBadgeDmgRef.current.textContent = `-${headshotBadgeDmg}`;
+            }
+            hsBadge.style.color = headshotBadgeIsKill
+              ? '#ff453a'
+              : headshotBadgeWasHelmet
+                ? '#ffd24d'
+                : '#ff7066';
+          }
+        }
+      }
+      // Project pooled 3D floating damage numbers (Minecraft Ten font) with GPU transforms only
+      const hideAllDmg = pausedRef.current || gameOver || playerDying;
+      camera.getWorldDirection(_dmgCamFwd);
+      const vpW = renderer.domElement.clientWidth || window.innerWidth;
+      const vpH = renderer.domElement.clientHeight || window.innerHeight;
+      for (let di = 0; di < damageNumbers.length; di++) {
+        const dn = damageNumbers[di];
+        const el = dmgNumberRefs.current[di];
+        if (!dn.active || !el) continue;
+        if (!pausedRef.current) {
+          dn.life += dt;
+          if (dn.life >= dn.maxLife) {
+            dn.active = false;
+            if (dn.visible) {
+              dn.visible = false;
+              el.style.display = 'none';
+            }
+            continue;
+          }
+          dn.vel.y -= 3.8 * dt;
+          const dDrag = Math.exp(-2.8 * dt);
+          dn.vel.x *= dDrag;
+          dn.vel.z *= dDrag;
+          dn.pos.addScaledVector(dn.vel, dt);
+        }
+        if (hideAllDmg) {
+          if (dn.visible) {
+            dn.visible = false;
+            el.style.display = 'none';
+          }
+          continue;
+        }
+        _dmgToPt.subVectors(dn.pos, camera.position);
+        if (_dmgToPt.dot(_dmgCamFwd) <= 0.15) {
+          if (dn.visible) {
+            dn.visible = false;
+            el.style.display = 'none';
+          }
+          continue;
+        }
+        _dmgProj.copy(dn.pos).project(camera);
+        if (_dmgProj.z < -1 || _dmgProj.z > 1) {
+          if (dn.visible) {
+            dn.visible = false;
+            el.style.display = 'none';
+          }
+          continue;
+        }
+        const sx = (_dmgProj.x * 0.5 + 0.5) * vpW;
+        const sy = (-_dmgProj.y * 0.5 + 0.5) * vpH;
+        const pNorm = dn.life / dn.maxLife;
+        const popScale =
+          (pNorm < 0.14
+            ? 0.72 + (pNorm / 0.14) * 0.46
+            : 1.18 - Math.min(0.24, (pNorm - 0.14) * 0.34)) * dn.baseScale;
+        const fadeOp = pNorm < 0.52 ? 1 : Math.max(0, 1 - (pNorm - 0.52) / 0.48);
+        if (!dn.visible) {
+          dn.visible = true;
+          el.style.display = 'block';
+        }
+        el.style.opacity = fadeOp.toFixed(2);
+        el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${popScale.toFixed(2)})`;
       }
       // Helper: GPU-only quantized opacity + visibility toggle (zero layout/paint cost)
       if (scopeVignetteRef.current) {
@@ -8536,8 +10017,13 @@ export function BlockForceGame({
           persistentBlood = 0;
         }
       }
+      const lowHpActive = hp <= 35 && hp > 0 && !playerDying && !pausedRef.current && !gameOver;
       const heartRate = hp <= 20 ? 5.8 : 4.2;
       const heartPulse = hp <= 35 && hp > 0 ? Math.pow(Math.max(0, Math.sin(elapsed * heartRate)), 3) : 0;
+      const heartIntensity = lowHpActive
+        ? THREE.MathUtils.clamp(0.24 + ((35 - hp) / 35) * 0.62, 0.24, 0.86)
+        : 0;
+      soundEngine.setHeartbeatState(lowHpActive, heartIntensity, hp <= 20 ? 1.22 : 1.0);
       const bloodIntensity = THREE.MathUtils.clamp(
         Math.max(damageFlash, persistentBlood * (1 + heartPulse * 0.28) + damageFlash * 0.35),
         0,
@@ -8627,6 +10113,73 @@ export function BlockForceGame({
         }
       }
 
+      // Render top-left square tactical minimap directly to canvas (zero React re-renders)
+      const mmCanvas = minimapCanvasRef.current;
+      if (mmCanvas && !pausedRef.current && !gameOver) {
+        const mmCtx = mmCanvas.getContext('2d');
+        if (mmCtx) {
+          minimapEnemyBlips.length = enemies.length;
+          for (let i = 0; i < enemies.length; i++) {
+            const e = enemies[i];
+            const slot = minimapEnemyBlips[i];
+            const spotted = e.wasSeeingPlayer || e.seenTimer > 2.2;
+            if (slot) {
+              slot.x = e.pos.x;
+              slot.z = e.pos.z;
+              slot.yaw = e.yaw;
+              slot.variant = e.variant;
+              slot.spotted = spotted;
+            } else {
+              minimapEnemyBlips[i] = {
+                x: e.pos.x,
+                z: e.pos.z,
+                yaw: e.yaw,
+                variant: e.variant,
+                spotted,
+              };
+            }
+          }
+          minimapTargetBlips.length = targets.length;
+          for (let i = 0; i < targets.length; i++) {
+            const t = targets[i];
+            const slot = minimapTargetBlips[i];
+            if (slot) {
+              slot.x = t.mesh.position.x;
+              slot.z = t.mesh.position.z;
+            } else {
+              minimapTargetBlips[i] = { x: t.mesh.position.x, z: t.mesh.position.z };
+            }
+          }
+          minimapHazardBlips.length = tntBombs.length;
+          for (let i = 0; i < tntBombs.length; i++) {
+            const b = tntBombs[i];
+            const slot = minimapHazardBlips[i];
+            if (slot) {
+              slot.x = b.pos.x;
+              slot.z = b.pos.z;
+              slot.kind = b.kind;
+            } else {
+              minimapHazardBlips[i] = { x: b.pos.x, z: b.pos.z, kind: b.kind };
+            }
+          }
+          drawTacticalMinimap({
+            ctx: mmCtx,
+            size: mmCanvas.width,
+            mapId,
+            terrainCanvas: minimapTerrainCanvas,
+            playerX: playerPos.x,
+            playerZ: playerPos.z,
+            playerYaw: yaw,
+            colliders,
+            staticColliderCount,
+            enemies: minimapEnemyBlips,
+            targets: minimapTargetBlips,
+            hazards: minimapHazardBlips,
+            elapsed,
+          });
+        }
+      }
+
       // Only push React HUD updates when numeric/text HUD values actually change (~10Hz max)
       hudTimer += dt;
       if (hudTimer >= 0.1) {
@@ -8706,8 +10259,9 @@ export function BlockForceGame({
       }
       rigDisposed = true;
       soundEngine.stopAk47Foley();
+      soundEngine.stopHeartbeat();
       if (ak47Rig) {
-        vmPivot.remove(ak47Rig.root);
+        vmCarryOffset.remove(ak47Rig.root);
         ak47Rig.dispose();
         ak47Rig = null;
       }
@@ -9200,7 +10754,7 @@ export function BlockForceGame({
         </div>
       </div>
 
-      {/* Crisp Diagonal X Hitmarker (visible both hipfire & scoped ADS; flares crimson on headshot/kill) */}
+      {/* Crisp Diagonal X Hitmarker (visible both hipfire & scoped ADS; flares crimson with ring on headshot/kill) */}
       <div
         ref={hitmarkerWrapRef}
         aria-hidden="true"
@@ -9213,6 +10767,40 @@ export function BlockForceGame({
           <span className="absolute top-0 left-1/2 h-1.5 w-[2px] -translate-x-1/2 bg-current shadow-[0_1px_0_#000]" />
           <span className="absolute bottom-0 left-1/2 h-1.5 w-[2px] -translate-x-1/2 bg-current shadow-[0_1px_0_#000]" />
         </div>
+        <span
+          ref={hitmarkerRingRef}
+          className="absolute h-7 w-7 rounded-full border-2 border-[#ffd24d] transition-transform duration-100"
+          style={{ opacity: 0, transform: 'scale(0.6)' }}
+        />
+      </div>
+
+      {/* Tactical Floating Headshot Confirmation Badge */}
+      <div
+        ref={headshotBadgeRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed top-[calc(50%+30px)] left-1/2 z-10 flex items-center gap-1.5 whitespace-nowrap font-mc-ten text-[11px] font-bold tracking-[0.14em] uppercase [text-shadow:0_2px_0_#000,0_0_8px_rgba(0,0,0,0.85)] sm:text-xs"
+        style={{ display: 'none', opacity: 0, color: '#ff453a', transform: 'translate3d(-50%, 0, 0)' }}
+      >
+        <Skull className="h-3.5 w-3.5 shrink-0 drop-shadow-[0_1px_0_#000]" />
+        <span ref={headshotBadgeTextRef}>HEADSHOT</span>
+        <span
+          ref={headshotBadgeDmgRef}
+          className="text-[10px] text-[#ffd24d] tabular-nums sm:text-[11px]"
+        />
+      </div>
+
+      {/* Pooled 3D Floating Damage Numbers (Minecraft Ten font) */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+        {Array.from({ length: 20 }).map((_, idx) => (
+          <span
+            key={idx}
+            ref={(el) => {
+              dmgNumberRefs.current[idx] = el;
+            }}
+            className="font-mc-ten absolute top-0 left-0 text-[13px] font-bold tracking-wider tabular-nums select-none [text-shadow:0_2px_0_#000,1px_1px_0_#000,-1px_-1px_0_#000,1px_-1px_0_#000,-1px_1px_0_#000] sm:text-[15px]"
+            style={{ display: 'none', opacity: 0, willChange: 'transform, opacity' }}
+          />
+        ))}
       </div>
 
       {/* Top-left HUD — Edge-docked slanted Ore UI Pause button & match counters (all platforms) */}
@@ -9221,6 +10809,9 @@ export function BlockForceGame({
           type="button"
           onClick={() => {
             pausedRef.current = !pausedRef.current;
+            if (pausedRef.current) {
+              soundEngine.stopHeartbeat();
+            }
             if (document.pointerLockElement) {
               lastPointerLockExitAtRef.current = performance.now();
               document.exitPointerLock?.();
@@ -9254,6 +10845,31 @@ export function BlockForceGame({
           </div>
         )}
       </div>
+
+      {/* Top-left Square Tactical Minimap (below Pause dock, clear of touch joystick) */}
+      {!hud.paused && !result && (
+        <div
+          aria-label="Tactical Minimap"
+          className={`pointer-events-none fixed left-2 z-20 sm:left-3 ${
+            isTouchHud ? 'top-[50px]' : 'top-[56px]'
+          }`}
+        >
+          <div
+            className={`relative border-2 border-[#1e1e1f] bg-[#141619]/90 p-[2px] shadow-[0_3px_0_rgba(0,0,0,0.55)] ring-1 ring-inset ring-white/15 ${
+              isTouchHud
+                ? 'h-[86px] w-[86px]'
+                : 'h-[112px] w-[112px] sm:h-[126px] sm:w-[126px]'
+            }`}
+          >
+            <canvas
+              ref={minimapCanvasRef}
+              width={124}
+              height={124}
+              className="block h-full w-full"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Training Hits Badge (top-center, flush to top edge with smooth rounded bottom corners on all devices) */}
       {mode === 'target_range' && !result && (
@@ -9905,6 +11521,23 @@ export function BlockForceGame({
                   {mode === 'target_range' ? 'Hits' : 'Elims'}
                 </div>
                 <div className="font-mc-ten text-lg text-white tabular-nums">{result.kills}</div>
+              </div>
+              <div className="ore-inset p-2.5">
+                <div className="font-mc-ten text-[10px] text-[#9ea4ab]">Accuracy</div>
+                <div className="font-mc-ten text-lg text-white tabular-nums">
+                  {result.accuracy}%
+                </div>
+              </div>
+              <div className="ore-inset p-2.5">
+                <div className="font-mc-ten text-[10px] text-[#9ea4ab]">
+                  {mode === 'target_range' ? 'Bullseyes' : 'Headshots'}
+                </div>
+                <div className="font-mc-ten text-lg text-[#ff6b61] tabular-nums">
+                  {result.headshots ?? 0}
+                  {result.kills > 0
+                    ? ` (${Math.min(100, Math.round(((result.headshots ?? 0) / result.kills) * 100))}%)`
+                    : ''}
+                </div>
               </div>
               <div className="ore-inset p-2.5">
                 <div className="font-mc-ten text-[10px] text-[#9ea4ab]">XP Earned</div>

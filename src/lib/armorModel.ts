@@ -1176,7 +1176,33 @@ export async function loadStandaloneGearRig(
   };
 }
 
+export interface DetachedHelmetDrop {
+  pivot: THREE.Group;
+  worldPos: THREE.Vector3;
+  worldQuat: THREE.Quaternion;
+  halfExtents: THREE.Vector3;
+  contactPoints: THREE.Vector3[];
+  helmetId: ArmorHelmetId;
+  dispose: () => void;
+}
+
+const HELMET_SAMPLE_DIRS: ReadonlyArray<[number, number, number]> = (() => {
+  const dirs: Array<[number, number, number]> = [];
+  for (let x = -1; x <= 1; x++) {
+    for (let y = -1; y <= 1; y++) {
+      for (let z = -1; z <= 1; z++) {
+        if (x === 0 && y === 0 && z === 0) continue;
+        const len = Math.hypot(x, y, z);
+        dirs.push([x / len, y / len, z / len]);
+      }
+    }
+  }
+  return dirs;
+})();
+
 export interface ArmorAttachHandle {
+  detachHelmet: () => DetachedHelmetDrop | null;
+  isHelmetDetached: () => boolean;
   dispose: () => void;
 }
 
@@ -1196,10 +1222,13 @@ export function attachArmorToHumanoid(
   const { castShadow = true, receiveShadow = false, onMounted } = options;
   let disposed = false;
   let hidHat = false;
-  const mounted: Array<{ parent: THREE.Object3D; mesh: THREE.Mesh }> = [];
+  let helmetDetached = false;
+  let mountedHelmetId: ArmorHelmetId = (gear.helmet as ArmorHelmetId) ?? 'none';
+  const mounted: Array<{ parent: THREE.Object3D; mesh: THREE.Mesh; slot: 'armor' | 'helmet' }> = [];
 
   const mountAsset = (asset: CachedGearAsset | null) => {
     if (!asset || disposed) return;
+    if (asset.slot === 'helmet' && helmetDetached) return;
     const targetMap: Record<AttachBoneKey, THREE.Group> = {
       body: humanoid.body,
       head: humanoid.head,
@@ -1218,7 +1247,7 @@ export function attachArmorToHumanoid(
       mesh.receiveShadow = receiveShadow;
       // Zero offset: vertices are already built directly in parent bone's exact pivot coordinates
       parent.add(mesh);
-      mounted.push({ parent, mesh });
+      mounted.push({ parent, mesh, slot: asset.slot });
       mountedCount++;
     });
 
@@ -1226,6 +1255,7 @@ export function attachArmorToHumanoid(
       if (asset.slot === 'helmet') {
         humanoid.hat.visible = false;
         hidHat = true;
+        mountedHelmetId = asset.id as ArmorHelmetId;
       }
       onMounted?.(asset.slot, asset.id);
     }
@@ -1233,6 +1263,7 @@ export function attachArmorToHumanoid(
 
   const mountSlot = (slot: 'armor' | 'helmet', id: string | undefined) => {
     if (!id || id === 'none') return;
+    if (slot === 'helmet' && helmetDetached) return;
     const syncAsset = resolvedGearCache.get(`${slot}:${id}`);
     if (syncAsset) {
       mountAsset(syncAsset);
@@ -1244,7 +1275,154 @@ export function attachArmorToHumanoid(
   mountSlot('armor', gear.armor);
   mountSlot('helmet', gear.helmet);
 
+  const detachHelmet = (): DetachedHelmetDrop | null => {
+    if (helmetDetached || disposed) return null;
+    helmetDetached = true;
+
+    const helmetItems = mounted.filter((item) => item.slot === 'helmet');
+    if (hidHat) {
+      humanoid.hat.visible = true;
+      hidHat = false;
+    }
+    if (helmetItems.length === 0) return null;
+
+    humanoid.head.updateWorldMatrix(true, false);
+    const worldQuat = new THREE.Quaternion();
+    const worldScale = new THREE.Vector3();
+    humanoid.head.getWorldQuaternion(worldQuat);
+    humanoid.head.getWorldScale(worldScale);
+
+    // Measure exact local bounding box of this helmet model so pivot sits at its true geometric center
+    // and collision half-extents match visors/NVG/earmuffs without ever sinking into blocks
+    const localBox = new THREE.Box3();
+    for (const item of helmetItems) {
+      item.mesh.geometry.computeBoundingBox();
+      if (item.mesh.geometry.boundingBox) {
+        localBox.union(item.mesh.geometry.boundingBox);
+      }
+    }
+    const localCenter = new THREE.Vector3(0, 4, 0);
+    const localSize = new THREE.Vector3(8, 8, 8);
+    if (!localBox.isEmpty()) {
+      localBox.getCenter(localCenter);
+      localBox.getSize(localSize);
+    }
+
+    // Subtle realistic center-of-mass bias per helmet shape
+    // (front-heavy NVG on Ops-Core, low heavy steel rim on Maska-1 Killa, slightly forward visor on Cap Black)
+    if (mountedHelmetId === 'ocf_gpnvg18') {
+      localCenter.z -= localSize.z * 0.08;
+      localCenter.y -= localSize.y * 0.05;
+    } else if (mountedHelmetId === 'maska1_killa') {
+      localCenter.y -= localSize.y * 0.1;
+      localCenter.z -= localSize.z * 0.04;
+    } else if (mountedHelmetId === 'cap_black') {
+      localCenter.y -= localSize.y * 0.08;
+    }
+
+    // Sample 26 real directional extreme vertices from the actual helmet geometry (in centered world meters)
+    // so the helmet collides, bounces, tips, and rests flush on its real brim/visor/NVG/earmuffs/crown
+    const sx = Math.abs(worldScale.x);
+    const sy = Math.abs(worldScale.y);
+    const sz = Math.abs(worldScale.z);
+    const bestDots = new Float32Array(HELMET_SAMPLE_DIRS.length).fill(-Infinity);
+    const bestVerts: Array<[number, number, number]> = HELMET_SAMPLE_DIRS.map(() => [0, 0, 0]);
+    for (const item of helmetItems) {
+      const posAttr = item.mesh.geometry.getAttribute('position');
+      if (!posAttr) continue;
+      for (let vi = 0; vi < posAttr.count; vi++) {
+        const lx = (posAttr.getX(vi) - localCenter.x) * sx;
+        const ly = (posAttr.getY(vi) - localCenter.y) * sy;
+        const lz = (posAttr.getZ(vi) - localCenter.z) * sz;
+        for (let di = 0; di < HELMET_SAMPLE_DIRS.length; di++) {
+          const d = HELMET_SAMPLE_DIRS[di];
+          const dot = lx * d[0] + ly * d[1] + lz * d[2];
+          if (dot > bestDots[di]) {
+            bestDots[di] = dot;
+            bestVerts[di][0] = lx;
+            bestVerts[di][1] = ly;
+            bestVerts[di][2] = lz;
+          }
+        }
+      }
+    }
+
+    // Deduplicate near-coincident surface points so solver contacts remain crisp and fast
+    const contactPoints: THREE.Vector3[] = [];
+    for (let di = 0; di < bestVerts.length; di++) {
+      if (bestDots[di] === -Infinity) continue;
+      const v = bestVerts[di];
+      let dup = false;
+      for (let ci = 0; ci < contactPoints.length; ci++) {
+        const p = contactPoints[ci];
+        const dx = p.x - v[0];
+        const dy = p.y - v[1];
+        const dz = p.z - v[2];
+        if (dx * dx + dy * dy + dz * dz < 0.038 * 0.038) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) {
+        contactPoints.push(new THREE.Vector3(v[0], v[1], v[2]));
+      }
+    }
+
+    // Fallback to centered box corners if attribute was missing
+    let maxAbsX = 0.16;
+    let maxAbsY = 0.14;
+    let maxAbsZ = 0.16;
+    for (let i = 0; i < contactPoints.length; i++) {
+      const p = contactPoints[i];
+      if (Math.abs(p.x) > maxAbsX) maxAbsX = Math.abs(p.x);
+      if (Math.abs(p.y) > maxAbsY) maxAbsY = Math.abs(p.y);
+      if (Math.abs(p.z) > maxAbsZ) maxAbsZ = Math.abs(p.z);
+    }
+
+    const worldPos = localCenter.clone().applyMatrix4(humanoid.head.matrixWorld);
+    const halfExtents = new THREE.Vector3(
+      Math.max(0.16, maxAbsX),
+      Math.max(0.14, maxAbsY),
+      Math.max(0.16, maxAbsZ),
+    );
+
+    const pivot = new THREE.Group();
+    pivot.name = 'dropped_helmet_pivot';
+    pivot.position.copy(worldPos);
+    pivot.quaternion.copy(worldQuat);
+    pivot.scale.copy(worldScale);
+
+    const centerOffset = new THREE.Group();
+    centerOffset.position.set(-localCenter.x, -localCenter.y, -localCenter.z);
+    pivot.add(centerOffset);
+
+    for (let i = mounted.length - 1; i >= 0; i--) {
+      const item = mounted[i];
+      if (item.slot !== 'helmet') continue;
+      item.parent.remove(item.mesh);
+      item.mesh.castShadow = true;
+      centerOffset.add(item.mesh);
+      mounted.splice(i, 1);
+    }
+
+    return {
+      pivot,
+      worldPos,
+      worldQuat,
+      halfExtents,
+      contactPoints,
+      helmetId: mountedHelmetId,
+      dispose: () => {
+        // Geometries and materials are shared in gear cache; only clear detached group hierarchy
+        centerOffset.clear();
+        pivot.clear();
+      },
+    };
+  };
+
   return {
+    detachHelmet,
+    isHelmetDetached: () => helmetDetached,
     dispose: () => {
       disposed = true;
       if (hidHat) {

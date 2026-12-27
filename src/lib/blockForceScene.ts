@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
   ArenaMapId,
+  ArmorHelmetId,
+  ArmorVestId,
   PrimaryWeaponId,
   WardrobeConfig,
 } from '../types/blockForce';
@@ -16,6 +18,7 @@ import {
   createPlayerSkinTexture,
 } from './minecraftHumanoid';
 import {
+  type DetachedHelmetDrop,
   type EquippedArmorGear,
   attachArmorToHumanoid,
   getArmorVestSpec,
@@ -2130,6 +2133,8 @@ export interface EnemyBotRig {
   group: THREE.Group;
   humanoid: MinecraftHumanoidRig;
   weaponId: 'ak47' | 'm870';
+  helmetId: ArmorHelmetId;
+  vestId: ArmorVestId;
   scaleMultiplier: number;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
@@ -2162,6 +2167,8 @@ export interface EnemyBotRig {
   playAction: (clipName: string, opts?: any) => void;
   setAdditionalMagHidden: (hidden: boolean) => void;
   detachWeapon: () => DetachedWeaponDrop | null;
+  detachHelmet: () => DetachedHelmetDrop | null;
+  isHelmetDetached: () => boolean;
   dispose: () => void;
 }
 
@@ -2503,6 +2510,8 @@ export function createEnemyBot(
     group,
     humanoid,
     weaponId,
+    helmetId: botGear.helmet,
+    vestId: botGear.armor,
     scaleMultiplier,
     leftLeg: humanoid.leftLeg,
     rightLeg: humanoid.rightLeg,
@@ -2513,6 +2522,8 @@ export function createEnemyBot(
     playAction,
     setAdditionalMagHidden,
     detachWeapon,
+    detachHelmet: () => armorHandle.detachHelmet(),
+    isHelmetDetached: () => armorHandle.isHelmetDetached(),
     dispose: () => {
       disposed = true;
       armorHandle.dispose();
