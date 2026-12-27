@@ -37,7 +37,6 @@ import { preloadSkinImages } from '../lib/minecraftHumanoid';
 import { renderWeaponThumbnail } from '../lib/weaponThumbnail';
 import { SKINS, xpRequiredForLevel } from '../lib/blockForceStore';
 import { soundEngine } from '../lib/soundEngine';
-import { useIsTouchHudDevice, useViewportSize } from '../lib/touchHud';
 import {
   LoadoutModal,
   MailModal,
@@ -142,9 +141,6 @@ export function BlockForceMenu({
   const heroYawRef = useRef(Math.PI + 0.32);
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
-  const isTouchHud = useIsTouchHudDevice();
-  const viewport = useViewportSize();
-  const isCompactTouchPhone = isTouchHud && viewport.height < 520;
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [selectedMode, setSelectedMode] = useState<GameModeId | null>(null);
   const [isQueueing, setIsQueueing] = useState(false);
@@ -613,22 +609,12 @@ export function BlockForceMenu({
           type="button"
           onClick={() => openModal('modes')}
           aria-label="Select Game Mode"
-          className={`ore-dock-panel flex w-full cursor-pointer items-center justify-center border-r-0 border-b-0 text-white shadow-[0_-2px_0_rgba(0,0,0,0.35)] transition-all hover:brightness-125 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-            isCompactTouchPhone
-              ? 'min-h-[24px] px-2.5 py-0.5'
-              : isTouchHud
-                ? 'min-h-[30px] px-3.5 py-1'
-                : 'min-h-[28px] px-3 py-1 sm:min-h-[38px] sm:px-4 sm:py-1.5 md:min-h-[44px] md:px-5'
-          }`}
+          className="ore-dock-panel flex min-h-[28px] w-full cursor-pointer items-center justify-center border-r-0 border-b-0 px-3 py-1 text-white shadow-[0_-2px_0_rgba(0,0,0,0.35)] transition-all hover:brightness-125 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-[38px] sm:px-4 sm:py-1.5 md:min-h-[44px] md:px-5"
         >
           <span
-            className={`font-mc-ten truncate tracking-wider uppercase [text-shadow:0_1px_0_#141516] ${
-              isCompactTouchPhone
-                ? 'text-[9px]'
-                : isTouchHud
-                  ? 'text-[11px]'
-                  : 'text-[11px] sm:text-sm md:text-base'
-            } ${!selectedMode ? 'animate-pulse font-bold text-[#ffd24d]' : 'text-white'}`}
+            className={`font-mc-ten truncate text-[11px] tracking-wider uppercase [text-shadow:0_1px_0_#141516] sm:text-sm md:text-base ${
+              !selectedMode ? 'animate-pulse font-bold text-[#ffd24d]' : 'text-white'
+            }`}
           >
             {selectedModeLabel}
           </span>
@@ -640,23 +626,9 @@ export function BlockForceMenu({
             type="button"
             onClick={() => openModal('loadout')}
             aria-label="Loadout"
-            className={`ore-dock-btn ore-dock-stone flex shrink-0 cursor-pointer items-center justify-center border-b-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-              isCompactTouchPhone
-                ? 'h-[34px] w-[34px]'
-                : isTouchHud
-                  ? 'h-[44px] w-[44px]'
-                  : 'h-[40px] w-[40px] sm:h-[52px] sm:w-[52px] md:h-[64px] md:w-[64px]'
-            }`}
+            className="ore-dock-btn ore-dock-stone flex h-[40px] w-[40px] shrink-0 cursor-pointer items-center justify-center border-b-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-[52px] sm:w-[52px] md:h-[64px] md:w-[64px]"
           >
-            <span
-              className={`flex items-center justify-center ${
-                isCompactTouchPhone
-                  ? 'h-5 w-5'
-                  : isTouchHud
-                    ? 'h-7 w-7'
-                    : 'h-6 w-6 sm:h-8 sm:w-8 md:h-10 md:w-10'
-              }`}
-            >
+            <span className="flex h-6 w-6 items-center justify-center sm:h-8 sm:w-8 md:h-10 md:w-10">
               <img
                 src="/assets/aistudio/_Pngtree_stylized_pixelated_backpack_illustration_23716078_f769c741.png"
                 alt="Loadout"
@@ -672,66 +644,20 @@ export function BlockForceMenu({
             aria-label={isSearching ? 'Cancel Match' : 'Play Game'}
             className={`ore-dock-btn ${
               isSearching ? 'ore-dock-amber' : 'ore-dock-green'
-            } flex flex-1 cursor-pointer items-center justify-center border-r-0 border-b-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-              isCompactTouchPhone
-                ? '-ml-[2px] h-[34px] min-w-[106px] px-3'
-                : isTouchHud
-                  ? '-ml-[2px] h-[44px] min-w-[144px] px-5'
-                  : '-ml-[2px] h-[40px] min-w-[125px] px-3 sm:-ml-[3px] sm:h-[52px] sm:min-w-[170px] sm:px-6 md:h-[64px] md:min-w-[230px] md:px-8'
-            }`}
+            } -ml-[2px] flex h-[40px] min-w-[125px] flex-1 cursor-pointer items-center justify-center border-r-0 border-b-0 px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:-ml-[3px] sm:h-[52px] sm:min-w-[170px] sm:px-6 md:h-[64px] md:min-w-[230px] md:px-8`}
           >
-            <span
-              className={`flex items-center ${
-                isCompactTouchPhone
-                  ? 'gap-1'
-                  : isTouchHud
-                    ? 'gap-1.5'
-                    : 'gap-1.5 sm:gap-2.5'
-              }`}
-            >
+            <span className="flex items-center gap-1.5 sm:gap-2.5">
               {isSearching ? (
                 <>
-                  <X
-                    className={`shrink-0 ${
-                      isCompactTouchPhone
-                        ? 'h-3.5 w-3.5'
-                        : isTouchHud
-                          ? 'h-4 w-4'
-                          : 'h-4 w-4 sm:h-5 sm:w-5 md:h-6 md:w-6'
-                    }`}
-                  />
-                  <span
-                    className={`font-mc-ten tracking-[0.08em] uppercase ${
-                      isCompactTouchPhone
-                        ? 'text-xs'
-                        : isTouchHud
-                          ? 'text-base'
-                          : 'text-sm sm:text-lg md:text-2xl'
-                    }`}
-                  >
+                  <X className="h-4 w-4 shrink-0 sm:h-5 sm:w-5 md:h-6 md:w-6" />
+                  <span className="font-mc-ten text-sm tracking-[0.08em] uppercase sm:text-lg md:text-2xl">
                     Cancel
                   </span>
                 </>
               ) : (
                 <>
-                  <Play
-                    className={`shrink-0 fill-current ${
-                      isCompactTouchPhone
-                        ? 'h-3.5 w-3.5'
-                        : isTouchHud
-                          ? 'h-4 w-4'
-                          : 'h-4 w-4 sm:h-5 sm:w-5 md:h-6 md:w-6'
-                    }`}
-                  />
-                  <span
-                    className={`font-mc-ten tracking-[0.08em] uppercase ${
-                      isCompactTouchPhone
-                        ? 'text-xs'
-                        : isTouchHud
-                          ? 'text-base'
-                          : 'text-sm sm:text-lg md:text-2xl'
-                    }`}
-                  >
+                  <Play className="h-4 w-4 shrink-0 fill-current sm:h-5 sm:w-5 md:h-6 md:w-6" />
+                  <span className="font-mc-ten text-sm tracking-[0.08em] uppercase sm:text-lg md:text-2xl">
                     Play
                   </span>
                 </>

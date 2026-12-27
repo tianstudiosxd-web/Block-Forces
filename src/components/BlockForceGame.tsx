@@ -423,8 +423,8 @@ export function BlockForceGame({
     renderer.shadowMap.autoUpdate = false;
     const scene = new THREE.Scene();
     const isCargoDepot = mapId === 'cargo_depot';
-    const horizon = new THREE.Color(isCargoDepot ? '#b7c6d6' : '#a3cef4');
-    const fogDensity = isCargoDepot ? 0.0044 : 0.0038;
+    const horizon = new THREE.Color(isCargoDepot ? '#c7d1db' : '#a3cef4');
+    const fogDensity = isCargoDepot ? 0.0040 : 0.0036;
     scene.fog = new THREE.FogExp2(horizon, fogDensity);
     const envTex = applyStudioEnvironment(
       renderer,
@@ -497,6 +497,7 @@ export function BlockForceGame({
       atmosphere: 'day',
       isMobile: window.innerWidth < 900,
       skipGroundIsland: true,
+      skipOcean: isCargoDepot,
     });
     scene.add(env.group);
 
@@ -3179,18 +3180,31 @@ export function BlockForceGame({
 
     const spawnWave = (waveNum: number) => {
       const count = 3 + waveNum * 2;
-      const spawns = [
-        [0, -18],
-        [-10, -16],
-        [10, -16],
-        [0, -11],
-        [-10, 16],
-        [10, 16],
-        [-32, -2],
-        [32, -2],
-        [-14, 13],
-        [22, 11],
-      ];
+      const spawns = isCargoDepot
+        ? [
+            [0, -24],
+            [0, 22],
+            [21, 12],
+            [21, -12],
+            [-12, 0],
+            [-12, 24],
+            [-12, -24],
+            [18, 28],
+            [-2, 32],
+            [2, -32],
+          ]
+        : [
+            [1, -14],
+            [-4, -12],
+            [10, -14],
+            [18, -8],
+            [-10, 25],
+            [13, 20],
+            [-30, 8],
+            [28, 8],
+            [-4, 19],
+            [24, -18],
+          ];
       for (let i = 0; i < count; i++) {
         const sp = spawns[i % spawns.length];
         const variant: 'raider' | 'heavy' = i % 3 === 2 && waveNum >= 2 ? 'heavy' : 'raider';
@@ -4007,8 +4021,12 @@ export function BlockForceGame({
       camera.fov = DEFAULT_GAME_FOV;
       camera.updateProjectionMatrix();
       updateEyelidOverlayDom(0);
-      const startX = mode === 'target_range' ? -8 : 0;
-      const startZ = mode === 'target_range' ? 2 : 26;
+      const startX = isCargoDepot ? 0 : 2;
+      const startZ = isCargoDepot
+        ? mode === 'target_range'
+          ? 24
+          : 34
+        : 12;
       const startGroundY = Math.max(0, getArenaTerrainY(startX, startZ));
       playerPos.set(startX, startGroundY + PLAYER_HEIGHT, startZ);
       playerVel.set(0, 0, 0);

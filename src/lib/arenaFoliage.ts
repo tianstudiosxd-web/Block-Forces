@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { ArenaCollider } from './blockForceScene';
 import { ensureRealTexLoaded, tryDrawRealTex } from './mcRealTextures';
 import { HollowVoxelGridBuilder } from './voxelMeshBuilder';
-import { getArenaTerrainY, isOnVillageTrail } from './arenaTerrain';
+import { getArenaTerrainY, isOnBastionDirtPath, isOnVillageTrail } from './arenaTerrain';
 
 export interface ArenaNatureBuild {
   group: THREE.Group;
@@ -168,13 +168,33 @@ function createGrassClumpGeometry(
   return geo;
 }
 
+export interface CustomTreePlacement {
+  x: number;
+  z: number;
+  kind: 'oak_classic' | 'oak_tall' | 'oak_wide' | 'birch' | 'spruce_pine';
+  height?: number;
+  seed: number;
+  ignoreTrail?: boolean;
+  ignoreExclude?: boolean;
+}
+
+export interface CustomBushPlacement {
+  x: number;
+  z: number;
+  kind: 'oak' | 'spruce' | 'birch';
+  size: 1 | 2;
+  seed: number;
+}
+
 export function createArenaNatureLayer(options: {
   colliders: ArenaCollider[];
   maxAnisotropy: number;
   arenaHalf?: number;
   excludeZones?: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
+  customTrees?: CustomTreePlacement[];
+  customBushes?: CustomBushPlacement[];
 }): ArenaNatureBuild {
-  const { colliders, maxAnisotropy, arenaHalf = 40, excludeZones = [] } = options;
+  const { colliders, maxAnisotropy, arenaHalf = 40, excludeZones = [], customTrees, customBushes } = options;
   const group = new THREE.Group();
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
@@ -482,13 +502,13 @@ export function createArenaNatureLayer(options: {
 
   const placedTrees: TreeSpec[] = [];
 
-  const buildTree = (spec: TreeSpec) => {
+  const buildTree = (spec: TreeSpec & { ignoreTrail?: boolean; ignoreExclude?: boolean }) => {
     const { x: bx, z: bz, kind, seed } = spec;
     const baseY = getArenaTerrainY(bx, bz);
     // Keep trees off beaches/ocean and out of house/spawn exclusion pads
     if (baseY < 1) return;
-    if (isInsideExcludeZone(bx, bz, 0.8)) return;
-    if (isOnVillageTrail(bx + 0.5, bz + 0.5)) return;
+    if (!spec.ignoreExclude && isInsideExcludeZone(bx, bz, 0.8)) return;
+    if (!spec.ignoreTrail && (isOnVillageTrail(bx + 0.5, bz + 0.5) || isOnBastionDirtPath(bx + 0.5, bz + 0.5))) return;
 
     placedTrees.push(spec);
 
@@ -633,7 +653,9 @@ export function createArenaNatureLayer(options: {
     { x: 29, z: 36, kind: 'oak_wide', height: 4, seed: 113 },
   ];
 
-  for (const tp of treePositions) {
+  const activeTrees: Array<TreeSpec & { ignoreTrail?: boolean; ignoreExclude?: boolean }> =
+    customTrees ?? treePositions;
+  for (const tp of activeTrees) {
     buildTree(tp);
   }
 
@@ -659,11 +681,12 @@ export function createArenaNatureLayer(options: {
     { x: -3, z: -15, kind: 'oak', size: 1, seed: 277 },
   ];
 
-  for (const bush of bushPositions) {
+  const activeBushes = customBushes ?? bushPositions;
+  for (const bush of activeBushes) {
     const baseY = getArenaTerrainY(bush.x, bush.z);
     if (baseY < 1) continue;
     if (isInsideExcludeZone(bush.x, bush.z, 0.2)) continue;
-    if (isOnVillageTrail(bush.x + 0.5, bush.z + 0.5)) continue;
+    if (isOnVillageTrail(bush.x + 0.5, bush.z + 0.5) || isOnBastionDirtPath(bush.x + 0.5, bush.z + 0.5)) continue;
     const leafMat = bush.kind === 'birch' ? birchLeavesMat : bush.kind === 'spruce' ? spruceLeavesMat : oakLeavesMat;
     const r = bush.size;
     for (let dx = -r; dx <= r; dx++) {
@@ -715,7 +738,7 @@ export function createArenaNatureLayer(options: {
   const isGroundClearForGrass = (x: number, z: number, topY: number, margin: number): boolean => {
     if (topY < 1) return false; // Keep grass off water and sandy beaches
     if (Math.abs(x) > grassLimit || Math.abs(z) > grassLimit) return false;
-    if (isOnVillageTrail(x, z)) return false;
+    if (isOnVillageTrail(x, z) || isOnBastionDirtPath(x, z)) return false;
     // Skip steep cliff edges so grass doesn't hover off ledges
     const ix = Math.floor(x);
     const iz = Math.floor(z);

@@ -55,11 +55,8 @@ export const DEFAULT_TOUCH_HUD_LAYOUT: TouchHudLayout = {
  * Computes a proportional display multiplier from the smaller viewport axis so
  * touch buttons stay compact on Android phones and balanced on tablets.
  */
-export function getTouchViewportScale(viewportW: number, viewportH: number): number {
-  const minDim = Math.max(1, Math.min(viewportW, viewportH));
-  if (minDim <= 360) return 0.84;
-  if (minDim >= 768) return 1.0;
-  return 0.84 + ((minDim - 360) / (768 - 360)) * 0.16;
+export function getTouchViewportScale(_viewportW: number, _viewportH: number): number {
+  return 1.0;
 }
 
 export function cloneDefaultTouchHudLayout(): TouchHudLayout {

@@ -85,6 +85,8 @@ export interface EnvironmentOptions {
   isMobile?: boolean;
   /** Skip the default flat square grass slab when the arena builds its own organic 3D island. */
   skipGroundIsland?: boolean;
+  /** Skip the surrounding ocean and seabed for landlocked industrial maps like Cargo Depot. */
+  skipOcean?: boolean;
 }
 
 // Pre-allocated scratch math helpers so render-loop updates generate zero GC pressure
@@ -990,21 +992,23 @@ export function createMinecraftEnvironment(
     [maxX, oceanMaxX, minZ, maxZ],
   ];
 
-  for (const [sx0, sx1, sz0, sz1] of waterBounds) {
-    const stripGeo = createWorldUVStrip(sx0, sx1, sz0, sz1, waterY);
-    const stripMesh = new THREE.Mesh(stripGeo, waterMat);
-    stripMesh.receiveShadow = false;
-    stripMesh.renderOrder = 1;
-    group.add(stripMesh);
-    disposables.push(stripGeo);
-  }
+  if (!options?.skipOcean) {
+    for (const [sx0, sx1, sz0, sz1] of waterBounds) {
+      const stripGeo = createWorldUVStrip(sx0, sx1, sz0, sz1, waterY);
+      const stripMesh = new THREE.Mesh(stripGeo, waterMat);
+      stripMesh.receiveShadow = false;
+      stripMesh.renderOrder = 1;
+      group.add(stripMesh);
+      disposables.push(stripGeo);
+    }
 
-  const seabedGeo = new THREE.PlaneGeometry(oceanHalf * 2, oceanHalf * 2);
-  seabedGeo.rotateX(-Math.PI / 2);
-  const seabedMesh = new THREE.Mesh(seabedGeo, seabedMat);
-  seabedMesh.position.set(centerX, seabedY, centerZ);
-  group.add(seabedMesh);
-  disposables.push(seabedGeo);
+    const seabedGeo = new THREE.PlaneGeometry(oceanHalf * 2, oceanHalf * 2);
+    seabedGeo.rotateX(-Math.PI / 2);
+    const seabedMesh = new THREE.Mesh(seabedGeo, seabedMat);
+    seabedMesh.position.set(centerX, seabedY, centerZ);
+    group.add(seabedMesh);
+    disposables.push(seabedGeo);
+  }
 
   // ── 3. Atmospheric Scattering Sky Dome ──
   const skyGeo = new THREE.SphereGeometry(340, 24, 16);

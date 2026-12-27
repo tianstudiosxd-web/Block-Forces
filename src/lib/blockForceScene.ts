@@ -37,6 +37,8 @@ import {
   setActiveArenaMap,
 } from './arenaTerrain';
 import { ECLIPSE_CONSTANTS, createLanternHaloTexture } from './eclipseShaderUtils';
+import { buildBastionIslandArena } from './bastionIslandBuilder';
+import { buildCargoDepotArena } from './cargoDepotBuilder';
 
 let cachedSoftwareWebGL: boolean | null = null;
 
@@ -183,7 +185,8 @@ export type BlockTexKind =
   | 'sand'
   | 'dirt'
   | 'grass_top'
-  | 'glowstone';
+  | 'glowstone'
+  | 'tinted_glass';
 
 const REAL_BLOCK_TEX_KEY: Partial<Record<BlockTexKind, string>> = {
   stone_bricks: 'stone_bricks',
@@ -218,13 +221,15 @@ const REAL_BLOCK_TEX_KEY: Partial<Record<BlockTexKind, string>> = {
   birch_log_top: 'birch_log_top',
   birch_leaves: 'birch_leaves',
   spruce_leaves: 'spruce_leaves',
+  tinted_glass: 'tinted_glass',
 };
 
 export function createPixelBlockTexture(
   kind: BlockTexKind,
   maxAnisotropy = 4,
 ): THREE.CanvasTexture {
-  const size = 16;
+  const isConnectedGlass = kind === 'tinted_glass';
+  const size = isConnectedGlass ? 14 : 16;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -474,6 +479,17 @@ export function createPixelBlockTexture(
       } else if (kind === 'glowstone') {
         const c = hash2(Math.floor(x / 2), Math.floor(y / 2), 271);
         put(x, y, c > 0.78 ? '#fff0a8' : c > 0.45 ? '#f5c75d' : c > 0.2 ? '#cf8c32' : '#9c6020');
+      } else if (kind === 'tinted_glass') {
+        const glint =
+          (x === 1 && y === 1) ||
+          (x === 2 && y === 1) ||
+          (x === 1 && y === 2) ||
+          (x === 3 && y === 2) ||
+          (x === 11 && y === 12) ||
+          (x === 12 && y === 11) ||
+          (x === 12 && y === 12);
+        if (glint) put(x, y, 'rgba(130, 122, 150, 0.78)');
+        else put(x, y, 'rgba(26, 22, 34, 0.62)');
       } else {
         // grass_trim
         if (y < 4) put(x, y, h > 0.5 ? '#79a845' : '#669137');
@@ -497,7 +513,7 @@ export function createPixelBlockTexture(
     const applyRealTexture = () => {
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, size, size);
-      const drawn = tryDrawRealTex(ctx, realKey);
+      const drawn = tryDrawRealTex(ctx, realKey, size, isConnectedGlass ? 1 : 0);
       if (drawn) {
         tex.needsUpdate = true;
       }
@@ -3082,360 +3098,44 @@ export function createBlockForceArena(
   });
   mats.push(lanternHaloMat);
 
-  // Terrain uses cullFloorY: 999 so hidden underside (-Y) faces inside hollow hills are never emitted.
-  const terrainGrid = new HollowVoxelGridBuilder({ cullFloorY: 999 });
-  // Structures & props use cullFloorY: -1 so porch overhangs and roof eaves keep crisp underside faces.
-  const voxelGrid = new HollowVoxelGridBuilder({ cullFloorY: -1 });
-  const boxBatch = new HollowBoxBatchBuilder({ cullFloorY: -1 });
-  const foliageExcludeZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
-
-  const addRegionCollider = (
-    minX: number,
-    minY: number,
-    minZ: number,
-    maxX: number,
-    maxY: number,
-    maxZ: number,
-    surface: BlockSurfaceKind = 'stone',
-    walkSolid = true,
-  ) => {
-    if (maxX <= minX || maxY <= minY || maxZ <= minZ) return;
-    colliders.push({
-      minX,
-      maxX,
-      minY,
-      maxY,
-      minZ,
-      maxZ,
-      surface,
-      walkSolid,
-    });
-  };
-
-  const placeVoxelRegion = (
-    minX: number,
-    minY: number,
-    minZ: number,
-    maxX: number,
-    maxY: number,
-    maxZ: number,
-    mat: THREE.Material | THREE.Material[],
-    surface: BlockSurfaceKind = 'stone',
-    castShadow = true,
-    addCollider = true,
-  ) => {
-    if (maxX <= minX || maxY <= minY || maxZ <= minZ) return;
-    voxelGrid.fillBox(minX, minY, minZ, maxX, maxY, maxZ, mat, {
-      opaque: true,
-      castShadow,
-      receiveShadow: true,
-    });
-    if (addCollider) {
-      addRegionCollider(minX, minY, minZ, maxX, maxY, maxZ, surface, true);
-    }
-    if (mat === lanternMat) {
-      const halo = new THREE.Sprite(lanternHaloMat);
-      halo.position.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
-      halo.scale.set(3.4, 3.4, 1);
-      group.add(halo);
-    }
-  };
-
-  // Helper to build a single straight wall at elevation baseY with crisp doorway/window cutouts
-  const buildWallWithOpenings = (
-    axis: 'x' | 'z',
-    fixedCoord: number,
-    start: number,
-    end: number,
-    baseY: number,
-    height: number,
-    baseMat: THREE.Material | THREE.Material[],
-    wallMat: THREE.Material | THREE.Material[],
-    surface: BlockSurfaceKind,
-    openings: Array<{ from: number; to: number; minY: number; maxY: number }>,
-  ) => {
-    const placeCell = (u: number, y: number, m: THREE.Material | THREE.Material[]) => {
-      if (axis === 'x') {
-        voxelGrid.setVoxel(u, y, fixedCoord, m, { opaque: true, castShadow: true, receiveShadow: true });
-      } else {
-        voxelGrid.setVoxel(fixedCoord, y, u, m, { opaque: true, castShadow: true, receiveShadow: true });
-      }
-    };
-
-    const isOpen = (u: number, relY: number) =>
-      openings.some((o) => u >= o.from && u < o.to && relY >= o.minY && relY < o.maxY);
-
-    for (let u = start; u < end; u++) {
-      let runStart = -1;
-      for (let relY = 0; relY <= height; relY++) {
-        const solid = relY < height && !isOpen(u, relY);
-        if (solid) {
-          placeCell(u, baseY + relY, relY === 0 ? baseMat : wallMat);
-          if (runStart === -1) runStart = baseY + relY;
-        } else if (runStart !== -1) {
-          if (axis === 'x') {
-            addRegionCollider(u, runStart, fixedCoord, u + 1, baseY + relY, fixedCoord + 1, surface, true);
-          } else {
-            addRegionCollider(fixedCoord, runStart, u, fixedCoord + 1, baseY + relY, u + 1, surface, true);
-          }
-          runStart = -1;
-        }
-      }
-    }
-  };
-
-  // Solid stone/cobble foundation plinth extending down into surrounding terrain slopes
-  const buildHouseFoundation = (minX: number, maxX: number, minZ: number, maxZ: number, padY: number) => {
-    const floorDepthY = Math.max(-1, padY - 2);
-    for (let ix = minX; ix < maxX; ix++) {
-      for (let iz = minZ; iz < maxZ; iz++) {
-        const isEdge = ix === minX || ix === maxX - 1 || iz === minZ || iz === maxZ - 1;
-        const h = hash2(ix, iz, 503);
-        const fMat = h > 0.65 ? mossyMat : h > 0.35 ? cobbleMat : rawStoneMat;
-        // Extend outer perimeter down into slopes; keep interior floor 1 block thick (hollow underneath)
-        const startY = isEdge ? floorDepthY : padY - 1;
-        for (let y = startY; y < padY; y++) {
-          voxelGrid.setVoxel(ix, y, iz, y === padY - 1 && !isEdge ? oakMat : fMat, {
-            opaque: true,
-            castShadow: true,
-            receiveShadow: true,
-          });
-        }
-      }
-    }
-  };
-
-  // Classic pitched gable roof (along X or Z axis)
-  const buildGableRoof = (
-    minX: number,
-    maxX: number,
-    minZ: number,
-    maxZ: number,
-    baseY: number,
-    ridgeAxis: 'x' | 'z',
-    roofMat: THREE.Material,
-    gableMat: THREE.Material,
-    gableSurface: BlockSurfaceKind,
-  ) => {
-    const span = ridgeAxis === 'x' ? maxZ - minZ : maxX - minX;
-    const layers = Math.ceil(span / 2);
-    for (let step = 0; step < layers; step++) {
-      const y = baseY + step;
-      if (ridgeAxis === 'x') {
-        const z0 = minZ + step;
-        const z1 = maxZ - step;
-        if (z1 <= z0) break;
-        placeVoxelRegion(minX - 1, y, z0 - (step === 0 ? 1 : 0), maxX + 1, y + 1, z0 + 1, roofMat, 'stone', true, false);
-        placeVoxelRegion(minX - 1, y, z1 - 1, maxX + 1, y + 1, z1 + (step === 0 ? 1 : 0), roofMat, 'stone', true, false);
-        if (step > 0 && z1 - z0 > 2) {
-          placeVoxelRegion(minX, y, z0 + 1, minX + 1, y + 1, z1 - 1, gableMat, gableSurface, true, false);
-          placeVoxelRegion(maxX - 1, y, z0 + 1, maxX, y + 1, z1 - 1, gableMat, gableSurface, true, false);
-        }
-        if (z1 - z0 <= 2) {
-          placeVoxelRegion(minX - 1, y, z0, maxX + 1, y + 1, z1, roofMat, 'stone', true, false);
-        }
-      } else {
-        const x0 = minX + step;
-        const x1 = maxX - step;
-        if (x1 <= x0) break;
-        placeVoxelRegion(x0 - (step === 0 ? 1 : 0), y, minZ - 1, x0 + 1, y + 1, maxZ + 1, roofMat, 'stone', true, false);
-        placeVoxelRegion(x1 - 1, y, minZ - 1, x1 + (step === 0 ? 1 : 0), y + 1, maxZ + 1, roofMat, 'stone', true, false);
-        if (step > 0 && x1 - x0 > 2) {
-          placeVoxelRegion(x0 + 1, y, minZ, x1 - 1, y + 1, minZ + 1, gableMat, gableSurface, true, false);
-          placeVoxelRegion(x0 + 1, y, maxZ - 1, x1 - 1, y + 1, maxZ, gableMat, gableSurface, true, false);
-        }
-        if (x1 - x0 <= 2) {
-          placeVoxelRegion(x0, y, minZ - 1, x1, y + 1, maxZ + 1, roofMat, 'stone', true, false);
-        }
-      }
-    }
-    addRegionCollider(minX, baseY, minZ, maxX, baseY + layers, maxZ, 'stone', true);
-  };
-
-  // Support post down to terrain surface so porch corners never float on sloped ground
-  const buildSupportPostToGround = (px: number, pz: number, topY: number, mat: THREE.Material | THREE.Material[]) => {
-    const gY = Math.max(-1, getArenaTerrainY(px, pz) - 1);
-    if (topY <= gY) return;
-    placeVoxelRegion(px, gY, pz, px + 1, topY, pz + 1, mat, 'wood', true, true);
-  };
-
-  // ────────── CARGO DEPOT MAP BRANCH ──────────
   if (mapId === 'cargo_depot') {
-    const steelMat = loadMat('bunker_steel', 0.42, 0.72);
-    const hazardMat = loadMat('hazard_stripe', 0.65, 0.24);
     const grateMat = loadMat('steel_grate', 0.48, 0.68);
-    const ammoSideMat = loadMat('ammo_crate', 0.78, 0.14);
-    const ammoMats: THREE.Material[] = [
-      ammoSideMat,
-      ammoSideMat,
-      crateTopMat,
-      crateTopMat,
-      ammoSideMat,
-      ammoSideMat,
-    ];
-    const blastDoorMat = loadMat('blast_door', 0.48, 0.68);
+    const hazardMat = loadMat('hazard_stripe', 0.65, 0.24);
+    const glassTex = createPixelBlockTexture('tinted_glass', maxAnisotropy);
+    texs.push(glassTex);
+    const glassMat = new THREE.MeshStandardMaterial({
+      map: glassTex,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+      roughness: 0.14,
+      metalness: 0.35,
+    });
+    mats.push(glassMat);
     const lampTex = createPixelBlockTexture('bunker_lamp', maxAnisotropy);
     texs.push(lampTex);
     const bunkerLampMat = new THREE.MeshStandardMaterial({
       map: lampTex,
-      emissive: new THREE.Color('#ffd08a'),
-      emissiveIntensity: 1.45,
-      roughness: 0.4,
-      metalness: 0.2,
+      emissive: new THREE.Color('#fff2d4'),
+      emissiveIntensity: 1.5,
+      roughness: 0.35,
+      metalness: 0.15,
     });
     mats.push(bunkerLampMat);
-    const emeraldSteelMat = loadMat('emerald_block', 0.42, 0.45);
-    const rustContainerMat = loadMat('oak_planks', 0.76, 0.18);
 
-    // 1. Paved Industrial Yard Terrain
-    for (let iz = -ARENA_HALF; iz <= ARENA_HALF; iz++) {
-      for (let ix = -ARENA_HALF; ix <= ARENA_HALF; ix++) {
-        const topY = getArenaTerrainY(ix, iz, 'cargo_depot');
-        if (topY < 0) continue;
-        const nE = getArenaTerrainY(ix + 1, iz, 'cargo_depot');
-        const nW = getArenaTerrainY(ix - 1, iz, 'cargo_depot');
-        const nS = getArenaTerrainY(ix, iz + 1, 'cargo_depot');
-        const nN = getArenaTerrainY(ix, iz - 1, 'cargo_depot');
-        const minNeighbor = Math.min(nE, nW, nS, nN);
-        const startY = Math.max(-1, Math.min(topY - 1, minNeighbor));
-        const isEdgeTrim = Math.abs(ix) === 46 || Math.abs(iz) === 46;
-        const isCenterDeck = ix >= -7 && ix <= 6 && iz >= -5 && iz <= 4;
-        const isLaneStripe = Math.abs(ix) === 15 || Math.abs(iz) === 16;
-
-        for (let y = startY; y < topY; y++) {
-          const isTop = y === topY - 1;
-          let mat: THREE.Material = andesiteMat;
-          if (topY === 0) {
-            mat = deepslateMat;
-          } else if (isTop) {
-            if (isEdgeTrim) mat = hazardMat;
-            else if (isCenterDeck) mat = Math.abs(ix) === 6 || Math.abs(iz) === 4 ? hazardMat : grateMat;
-            else if (isLaneStripe) mat = deepslateMat;
-            else mat = hash2(ix, iz, 313) > 0.68 ? rawStoneMat : andesiteMat;
-          } else {
-            mat = cobbleMat;
-          }
-          terrainGrid.setVoxel(ix, y, iz, mat, {
-            opaque: true,
-            castShadow: true,
-            receiveShadow: true,
-          });
-        }
-      }
-    }
-
-    // 2. Reinforced Perimeter Yard Walls (height 5)
-    placeVoxelRegion(-47, 1, -47, 48, 5, -46, stoneMat, 'stone');
-    placeVoxelRegion(-47, 1, 46, 48, 5, 47, stoneMat, 'stone');
-    placeVoxelRegion(-47, 1, -46, -46, 5, 46, stoneMat, 'stone');
-    placeVoxelRegion(46, 1, -46, 47, 5, 46, stoneMat, 'stone');
-
-    // Helper for Shipping Containers (hollow walk-through or sealed tactical container)
-    const placeContainer = (
-      x0: number,
-      z0: number,
-      x1: number,
-      z1: number,
-      mat: THREE.Material | THREE.Material[],
-      hollowAxis?: 'x' | 'z',
-    ) => {
-      const py = 1;
-      if (!hollowAxis) {
-        placeVoxelRegion(x0, py, z0, x1, py + 3, z1, mat, 'stone', true, true);
-        return;
-      }
-      // Walk-through shipping container with solid roof + side walls + open ends
-      placeVoxelRegion(x0, py + 3, z0, x1, py + 4, z1, mat, 'stone', true, true);
-      if (hollowAxis === 'z') {
-        placeVoxelRegion(x0, py, z0, x0 + 1, py + 3, z1, mat, 'stone', true, true);
-        placeVoxelRegion(x1 - 1, py, z0, x1, py + 3, z1, mat, 'stone', true, true);
-      } else {
-        placeVoxelRegion(x0, py, z0, x1, py + 3, z0 + 1, mat, 'stone', true, true);
-        placeVoxelRegion(x0, py, z1 - 1, x1, py + 3, z1, mat, 'stone', true, true);
-      }
-    };
-
-    // 3. West & East Cargo Container Lanes (rich flank corridors & cover)
-    placeContainer(-29, 10, -24, 21, steelMat, 'z');
-    placeContainer(-29, -22, -24, -10, emeraldSteelMat);
-    placeContainer(-20, -6, -15, 5, rustContainerMat, 'z');
-    placeContainer(-38, -5, -33, 6, steelMat);
-
-    placeContainer(24, -21, 29, -10, steelMat, 'z');
-    placeContainer(24, 10, 29, 22, emeraldSteelMat);
-    placeContainer(15, -5, 20, 6, rustContainerMat, 'z');
-    placeContainer(33, -6, 38, 5, steelMat);
-
-    // 4. North & South Tactical Security Bunkers (clear of spawn zones)
-    const buildBunker = (x0: number, z0: number, x1: number, z1: number, doorDir: 'north' | 'south') => {
-      const py = 1;
-      const midX = Math.floor((x0 + x1) * 0.5);
-      // Roof with warm industrial light
-      placeVoxelRegion(x0, py + 4, z0, x1, py + 5, z1, deepslateMat, 'stone', true, true);
-      placeVoxelRegion(midX, py + 3, Math.floor((z0 + z1) * 0.5), midX + 1, py + 4, Math.floor((z0 + z1) * 0.5) + 1, bunkerLampMat, 'stone', false, false);
-      // Side walls with window slits
-      buildWallWithOpenings('z', x0, z0, z1, py, 4, hazardMat, steelMat, 'stone', [
-        { from: z0 + 2, to: z1 - 2, minY: 1, maxY: 3 },
-      ]);
-      buildWallWithOpenings('z', x1 - 1, z0, z1, py, 4, hazardMat, steelMat, 'stone', [
-        { from: z0 + 2, to: z1 - 2, minY: 1, maxY: 3 },
-      ]);
-      // Front/Back walls with doorways
-      const frontZ = doorDir === 'south' ? z1 - 1 : z0;
-      const backZ = doorDir === 'south' ? z0 : z1 - 1;
-      buildWallWithOpenings('x', frontZ, x0 + 1, x1 - 1, py, 4, hazardMat, blastDoorMat, 'stone', [
-        { from: midX - 1, to: midX + 2, minY: 0, maxY: 3 },
-      ]);
-      buildWallWithOpenings('x', backZ, x0 + 1, x1 - 1, py, 4, hazardMat, steelMat, 'stone', [
-        { from: midX - 2, to: midX + 2, minY: 1, maxY: 3 },
-      ]);
-    };
-
-    buildBunker(-14, -38, -4, -31, 'south');
-    buildBunker(4, 31, 14, 38, 'north');
-
-    // 5. Central Loading Deck Pillars, Catwalk Cover & Crate Stacks
-    placeVoxelRegion(-7, 2, -5, -5, 4, -3, hazardMat, 'stone');
-    placeVoxelRegion(4, 2, 2, 6, 4, 4, hazardMat, 'stone');
-    placeVoxelRegion(-2, 2, -1, 1, 3, 1, ammoMats, 'wood');
-
-    // Mid-lane tactical crate & ammo stacks
-    const placeYardCrate = (cx: number, cz: number, w = 2, h = 2, ammo = false) => {
-      const gy = Math.max(1, getArenaTerrainY(cx, cz, 'cargo_depot'));
-      placeVoxelRegion(cx, gy, cz, cx + w, gy + h, cz + w, ammo ? ammoMats : crateMats, 'wood');
-    };
-    placeYardCrate(-9, 13, 2, 2, true);
-    placeYardCrate(8, -14, 2, 2, true);
-    placeYardCrate(10, 12, 2, 2, false);
-    placeYardCrate(-11, -13, 2, 2, false);
-    placeYardCrate(-19, 19, 2, 2, true);
-    placeYardCrate(18, -20, 2, 2, true);
-    placeYardCrate(-34, -22, 2, 2, false);
-    placeYardCrate(32, 20, 2, 2, false);
-    placeYardCrate(3, -10, 2, 1, true);
-    placeYardCrate(-5, 9, 2, 1, false);
-
-    // Industrial Floodlight Posts
-    const placeLampPost = (lx: number, lz: number) => {
-      placeVoxelRegion(lx, 1, lz, lx + 1, 6, lz + 1, steelMat, 'stone');
-      placeVoxelRegion(lx, 6, lz, lx + 1, 7, lz + 1, bunkerLampMat, 'stone', false, false);
-      const pt = new THREE.PointLight('#ffe0a8', 2.2, 16, 1.8);
-      pt.position.set(lx + 0.5, 6.2, lz + 0.5);
-      group.add(pt);
-    };
-    placeLampPost(-12, -1);
-    placeLampPost(12, 1);
-    placeLampPost(-22, 25);
-    placeLampPost(22, -25);
-
-    terrainGrid.build(group, geos, mats);
-    voxelGrid.build(group, geos, mats);
-    boxBatch.build(group, geos);
+    const depot = buildCargoDepotArena(maxAnisotropy, {
+      crateMats,
+      steelGrateMat: grateMat,
+      hazardMat,
+      bunkerLampMat,
+      glassMat,
+    });
 
     return {
-      group,
-      colliders,
+      group: depot.group,
+      colliders: depot.colliders,
       dispose: () => {
+        depot.dispose();
         geos.forEach((g) => g.dispose());
         mats.forEach((m) => m.dispose());
         texs.forEach((t) => t.dispose());
@@ -3443,357 +3143,32 @@ export function createBlockForceArena(
     };
   }
 
-  // ────────── 1. SCULPTED 112×112 HOLLOW MINECRAFT ISLAND TERRAIN ──────────
-  for (let iz = -ARENA_HALF; iz <= ARENA_HALF; iz++) {
-    for (let ix = -ARENA_HALF; ix <= ARENA_HALF; ix++) {
-      const topY = getArenaTerrainY(ix, iz);
-      // Ocean floor outside the sandy coastline uses the environment's seabed plane
-      if (topY < 0) continue;
-
-      const nE = getArenaTerrainY(ix + 1, iz);
-      const nW = getArenaTerrainY(ix - 1, iz);
-      const nS = getArenaTerrainY(ix, iz + 1);
-      const nN = getArenaTerrainY(ix, iz - 1);
-      const minNeighbor = Math.min(nE, nW, nS, nN);
-
-      // Expose only the top surface voxel and vertical cliff strata facing lower neighbors
-      const startY = Math.max(-1, Math.min(topY - 1, minNeighbor));
-      const steepDrop = topY - minNeighbor >= 2;
-      const onTrail = topY >= 1 && isOnVillageTrail(ix + 0.5, iz + 0.5);
-      const h = hash2(ix, iz, 911);
-
-      for (let y = startY; y < topY; y++) {
-        const isTop = y === topY - 1;
-        let mat: THREE.Material | THREE.Material[];
-        if (topY === 0) {
-          mat = sandMat;
-        } else if (isTop) {
-          if (onTrail && h > 0.24) {
-            mat = h > 0.72 ? mossyMat : h > 0.48 ? cobbleMat : andesiteMat;
-          } else if (steepDrop && topY >= 4 && h > 0.42) {
-            mat = h > 0.74 ? andesiteMat : h > 0.58 ? mossBlockMat : rawStoneMat;
-          } else {
-            mat = grassBlockMats;
-          }
-        } else {
-          // Exposed hillside strata below top face
-          const d = topY - 1 - y;
-          if (d >= 2 || (topY >= 4 && h > 0.4)) {
-            mat = h > 0.65 ? andesiteMat : h > 0.85 ? mossBlockMat : rawStoneMat;
-          } else {
-            mat = dirtMat;
-          }
-        }
-        terrainGrid.setVoxel(ix, y, iz, mat, {
-          opaque: true,
-          castShadow: true,
-          receiveShadow: true,
-        });
-      }
-    }
-  }
-
-  // ────────── 2. FIVE NON-SYMMETRIC HANDCRAFTED HOUSES ON TERRAIN PADS ──────────
-  const padMap = new Map(HOUSE_PADS.map((p) => [p.id, p]));
-  const addWarmLight = (x: number, y: number, z: number, intensity = 1.6) => {
-    const pt = new THREE.PointLight('#ffbb66', intensity, 11, 2);
-    pt.position.set(x, y, z);
-    pt.castShadow = false;
-    group.add(pt);
-  };
-
-  // House 1: SW Oak Farmhouse (porch overhang, stone chimney, glowing lantern)
-  {
-    const pad = padMap.get('farmhouse_sw')!;
-    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, padY: py } = pad;
-    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 3.8, minZ: z0 - 2.5, maxZ: z1 + 2.5 });
-    buildHouseFoundation(x0, x1, z0, z1, py);
-    placeVoxelRegion(x0, py, z0, x0 + 1, py + 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, py, z0, x1, py + 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x0, py, z1 - 1, x0 + 1, py + 4, z1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, py, z1 - 1, x1, py + 4, z1, spruceMats, 'wood');
-    // East doorway facing trail [-17, 12], North doorway facing center clearing
-    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, py, 4, cobbleMat, oakMat, 'wood', [
-      { from: 11, to: 14, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, py, 4, cobbleMat, oakMat, 'wood', [
-      { from: -25, to: -22, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, py, 4, cobbleMat, oakMat, 'wood', [
-      { from: -25, to: -22, minY: 1, maxY: 3 },
-    ]);
-    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, py, 4, cobbleMat, oakMat, 'wood', [
-      { from: 11, to: 14, minY: 1, maxY: 3 },
-    ]);
-    buildGableRoof(x0, x1, z0, z1, py + 4, 'z', deepslateMat, oakMat, 'wood');
-    // Stone chimney rising past ridge on SW corner
-    placeVoxelRegion(x0 + 1, py, z1 - 3, x0 + 3, py + 11, z1 - 1, cobbleMat, 'stone', true, true);
-    placeVoxelRegion(x0 + 1, py + 11, z1 - 3, x0 + 3, py + 12, z1 - 1, rawStoneMat, 'stone', true, false);
-    // Front East porch overhang + posts down to slope + glowing lantern
-    placeVoxelRegion(x1, py + 3, z0 + 2, x1 + 3, py + 4, z1 - 2, oakMat, 'wood', true, false);
-    buildSupportPostToGround(x1 + 2, z0 + 2, py + 3, spruceMats);
-    buildSupportPostToGround(x1 + 2, z1 - 3, py + 3, spruceMats);
-    placeVoxelRegion(x1, py + 2, 10, x1 + 1, py + 3, 11, lanternMat, 'stone', false, false);
-    // Interior crates & hay bales
-    placeVoxelRegion(x0 + 1, py, z0 + 1, x0 + 3, py + 2, z0 + 3, hayMats, 'wood');
-    placeVoxelRegion(x0 + 2, py, z1 - 4, x0 + 4, py + 2, z1 - 2, crateMats, 'wood');
-    addWarmLight(x1 + 0.5, py + 2.5, 10.5, 1.8);
-  }
-
-  // House 2: NE Highland Stone Watchtower Keep (elevated bluff, turret, beacon lantern)
-  {
-    const pad = padMap.get('watchtower_ne')!;
-    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, padY: py } = pad;
-    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 2.5 });
-    buildHouseFoundation(x0, x1, z0, z1, py);
-    placeVoxelRegion(x0, py, z0, x0 + 1, py + 4, z0 + 1, andesiteMat, 'stone');
-    placeVoxelRegion(x1 - 1, py, z0, x1, py + 4, z0 + 1, andesiteMat, 'stone');
-    placeVoxelRegion(x0, py, z1 - 1, x0 + 1, py + 4, z1, andesiteMat, 'stone');
-    placeVoxelRegion(x1 - 1, py, z1 - 1, x1, py + 4, z1, andesiteMat, 'stone');
-    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, py, 4, mossyMat, stoneMat, 'stone', [
-      { from: -24, to: -21, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, py, 4, mossyMat, stoneMat, 'stone', [
-      { from: 23, to: 26, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, py, 4, mossyMat, stoneMat, 'stone', [
-      { from: 23, to: 26, minY: 1, maxY: 3 },
-    ]);
-    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, py, 4, mossyMat, stoneMat, 'stone', [
-      { from: -24, to: -21, minY: 1, maxY: 3 },
-    ]);
-    // Flat deepslate roof + stone crenellation merlons
-    placeVoxelRegion(x0, py + 4, z0, x1, py + 5, z1, deepslateMat, 'stone', true, true);
-    for (let mx = x0; mx < x1; mx += 2) {
-      placeVoxelRegion(mx, py + 5, z0, mx + 1, py + 6, z0 + 1, mossyMat, 'stone', true, false);
-      placeVoxelRegion(mx, py + 5, z1 - 1, mx + 1, py + 6, z1, mossyMat, 'stone', true, false);
-    }
-    for (let mz = z0 + 2; mz < z1 - 1; mz += 2) {
-      placeVoxelRegion(x0, py + 5, mz, x0 + 1, py + 6, mz + 1, stoneMat, 'stone', true, false);
-      placeVoxelRegion(x1 - 1, py + 5, mz, x1, py + 6, mz + 1, stoneMat, 'stone', true, false);
-    }
-    // Raised NE turret rising 3 blocks above main roof with glowing beacon
-    const tx0 = x1 - 4;
-    const tz1 = z0 + 4;
-    placeVoxelRegion(tx0, py + 5, z0, tx0 + 1, py + 8, z0 + 1, andesiteMat, 'stone', true, false);
-    placeVoxelRegion(x1 - 1, py + 5, z0, x1, py + 8, z0 + 1, andesiteMat, 'stone', true, false);
-    placeVoxelRegion(tx0, py + 5, tz1 - 1, tx0 + 1, py + 8, tz1, andesiteMat, 'stone', true, false);
-    placeVoxelRegion(x1 - 1, py + 5, tz1 - 1, x1, py + 8, tz1, andesiteMat, 'stone', true, false);
-    placeVoxelRegion(tx0, py + 8, z0, x1, py + 9, tz1, deepslateMat, 'stone', true, false);
-    placeVoxelRegion(tx0 + 1, py + 6, z0 + 1, tx0 + 2, py + 7, z0 + 2, lanternMat, 'stone', false, false);
-    // Entrance lantern & interior supply crate
-    placeVoxelRegion(x0 - 1, py + 2, -25, x0, py + 3, -24, lanternMat, 'stone', false, false);
-    placeVoxelRegion(x1 - 3, py, z0 + 1, x1 - 1, py + 2, z0 + 3, crateMats, 'wood');
-    placeVoxelRegion(x1 - 3, py, z1 - 3, x1 - 1, py + 1, z1 - 1, andesiteMat, 'stone');
-  }
-
-  // House 3: NW Cozy Lakeside Spruce Cabin
-  {
-    const pad = padMap.get('cabin_nw')!;
-    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, padY: py } = pad;
-    foliageExcludeZones.push({ minX: x0 - 2.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 3.5 });
-    buildHouseFoundation(x0, x1, z0, z1, py);
-    placeVoxelRegion(x0, py, z0, x0 + 1, py + 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, py, z0, x1, py + 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x0, py, z1 - 1, x0 + 1, py + 4, z1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, py, z1 - 1, x1, py + 4, z1, spruceMats, 'wood');
-    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: -22, to: -19, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: -27, to: -24, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: -27, to: -24, minY: 1, maxY: 3 },
-    ]);
-    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: -22, to: -19, minY: 1, maxY: 3 },
-    ]);
-    buildGableRoof(x0, x1, z0, z1, py + 4, 'x', deepslateMat, oakMat, 'wood');
-    // Small stone chimney & South porch awning
-    placeVoxelRegion(x0 + 1, py, z0 + 1, x0 + 3, py + 10, z0 + 3, rawStoneMat, 'stone', true, true);
-    placeVoxelRegion(x0 + 2, py + 3, z1, x1 - 2, py + 4, z1 + 2, oakMat, 'wood', true, false);
-    buildSupportPostToGround(x0 + 2, z1 + 1, py + 3, spruceMats);
-    buildSupportPostToGround(x1 - 3, z1 + 1, py + 3, spruceMats);
-    placeVoxelRegion(-23, py + 2, z1, -22, py + 3, z1 + 1, lanternMat, 'stone', false, false);
-    placeVoxelRegion(x0 + 1, py, z1 - 3, x0 + 3, py + 1, z1 - 1, hayMats, 'wood');
-    placeVoxelRegion(x1 - 3, py, z0 + 1, x1 - 1, py + 2, z0 + 3, crateMats, 'wood');
-  }
-
-  // House 4: Off-Center Crossroads Village Tavern
-  {
-    const pad = padMap.get('tavern_center')!;
-    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, padY: py } = pad;
-    foliageExcludeZones.push({ minX: x0 - 3.5, maxX: x1 + 2.5, minZ: z0 - 2.5, maxZ: z1 + 2.5 });
-    buildHouseFoundation(x0, x1, z0, z1, py);
-    placeVoxelRegion(x0, py, z0, x0 + 1, py + 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, py, z0, x1, py + 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x0, py, z1 - 1, x0 + 1, py + 4, z1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, py, z1 - 1, x1, py + 4, z1, spruceMats, 'wood');
-    // West wide doorway facing center clearing trail [5, 3]; South doorway toward SE shed
-    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, py, 4, mossyMat, oakMat, 'wood', [
-      { from: 1, to: 4, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, py, 4, mossyMat, oakMat, 'wood', [
-      { from: 10, to: 13, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, py, 4, mossyMat, oakMat, 'wood', [
-      { from: 9, to: 13, minY: 1, maxY: 3 },
-    ]);
-    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, py, 4, mossyMat, oakMat, 'wood', [
-      { from: 1, to: 4, minY: 1, maxY: 3 },
-    ]);
-    buildGableRoof(x0, x1, z0, z1, py + 4, 'x', deepslateMat, sprucePlanksMat, 'wood');
-    // Chimney on NE edge
-    placeVoxelRegion(x1 - 3, py, z0 + 1, x1 - 1, py + 11, z0 + 3, cobbleMat, 'stone', true, true);
-    // Rustic outdoor lantern post beside West entrance
-    buildSupportPostToGround(x0 - 2, 0, py + 3, spruceMats);
-    placeVoxelRegion(x0 - 2, py + 3, 0, x0 - 1, py + 4, 1, oakMat, 'wood', true, false);
-    placeVoxelRegion(x0 - 1, py + 2, 0, x0, py + 3, 1, lanternMat, 'stone', false, false);
-    addWarmLight(x0 - 0.5, py + 2.5, 0.5, 1.9);
-    // Interior barrels & hay
-    placeVoxelRegion(x1 - 3, py, z1 - 3, x1 - 1, py + 2, z1 - 1, crateMats, 'wood');
-    placeVoxelRegion(x0 + 1, py, z0 + 1, x0 + 3, py + 1, z0 + 3, hayMats, 'wood');
-  }
-
-  // House 5: SE Forest Storage Shed (open-front timber shed)
-  {
-    const pad = padMap.get('shed_se')!;
-    const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, padY: py } = pad;
-    foliageExcludeZones.push({ minX: x0 - 2.2, maxX: x1 + 2.2, minZ: z0 - 2.2, maxZ: z1 + 2.2 });
-    buildHouseFoundation(x0, x1, z0, z1, py);
-    placeVoxelRegion(x0, py, z0, x0 + 1, py + 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, py, z0, x1, py + 4, z0 + 1, spruceMats, 'wood');
-    placeVoxelRegion(x0, py, z1 - 1, x0 + 1, py + 4, z1, spruceMats, 'wood');
-    placeVoxelRegion(x1 - 1, py, z1 - 1, x1, py + 4, z1, spruceMats, 'wood');
-    buildWallWithOpenings('z', x0, z0 + 1, z1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: 23, to: 27, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z0, x0 + 1, x1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: 24, to: 27, minY: 0, maxY: 3 },
-    ]);
-    buildWallWithOpenings('z', x1 - 1, z0 + 1, z1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: 24, to: 26, minY: 1, maxY: 3 },
-    ]);
-    buildWallWithOpenings('x', z1 - 1, x0 + 1, x1 - 1, py, 4, cobbleMat, sprucePlanksMat, 'wood', [
-      { from: 24, to: 26, minY: 1, maxY: 3 },
-    ]);
-    buildGableRoof(x0, x1, z0, z1, py + 4, 'x', deepslateMat, oakMat, 'wood');
-    placeVoxelRegion(x0 - 1, py + 2, 22, x0, py + 3, 23, lanternMat, 'stone', false, false);
-    placeVoxelRegion(x1 - 3, py, z1 - 3, x1 - 1, py + 2, z1 - 1, crateMats, 'wood');
-    placeVoxelRegion(x1 - 3, py, z0 + 1, x1 - 1, py + 2, z0 + 3, hayMats, 'wood');
-  }
-
-  // ────────── 3. NATURAL CENTRAL CLEARING COVER CRATES (TERRAIN-SNAPPED) ──────────
-  const placeGroundCrate = (cx: number, cz: number, size: number, mat: THREE.Material | THREE.Material[], surf: BlockSurfaceKind) => {
-    const gy = getArenaTerrainY(cx, cz);
-    if (gy < 1) return;
-    placeVoxelRegion(cx, gy, cz, cx + size, gy + 2, cz + size, mat, surf, true, true);
-  };
-  placeGroundCrate(-11, 8, 2, crateMats, 'wood');
-  placeGroundCrate(-2, -9, 2, crateMats, 'wood');
-  placeGroundCrate(-12, -8, 2, hayMats, 'wood');
-  placeGroundCrate(1, 13, 2, crateMats, 'wood');
-  placeGroundCrate(14, 15, 2, hayMats, 'wood');
-
-  // ────────── 4. SCENIC MOSSY BOULDERS (STONE, MOSS BLOCK, ANDESITE) ──────────
-  const buildMossyBoulder = (
-    cx: number,
-    cz: number,
-    rx: number,
-    rz: number,
-    maxH: number,
-    seed: number,
-  ) => {
-    foliageExcludeZones.push({
-      minX: cx - rx - 0.8,
-      maxX: cx + rx + 0.8,
-      minZ: cz - rz - 0.8,
-      maxZ: cz + rz + 0.8,
-    });
-    for (let dx = -rx; dx <= rx; dx++) {
-      for (let dz = -rz; dz <= rz; dz++) {
-        const bx = cx + dx;
-        const bz = cz + dz;
-        const groundY = getArenaTerrainY(bx, bz);
-        if (groundY < 0) continue;
-        const nx = dx / Math.max(1, rx + 0.35);
-        const nz = dz / Math.max(1, rz + 0.35);
-        const distSq = nx * nx + nz * nz;
-        const jitter = (hash2(bx, bz, seed) - 0.5) * 0.42;
-        const score = 1 - distSq + jitter;
-        if (score <= 0.14) continue;
-        const colH = Math.max(1, Math.min(maxH, Math.ceil(score * maxH)));
-        const startY = Math.max(-1, groundY - 1);
-        const topY = groundY + colH;
-        for (let y = startY; y < topY; y++) {
-          const mHash = hash2(bx, bz + y * 11, seed + 37);
-          let mat: THREE.Material;
-          if (y === topY - 1 && mHash > 0.32) {
-            mat = mossBlockMat;
-          } else if (mHash > 0.78 && y >= groundY) {
-            mat = mossBlockMat;
-          } else if (mHash > 0.4) {
-            mat = andesiteMat;
-          } else {
-            mat = rawStoneMat;
-          }
-          voxelGrid.setVoxel(bx, y, bz, mat, {
-            opaque: true,
-            castShadow: true,
-            receiveShadow: true,
-          });
-        }
-        addRegionCollider(bx, groundY, bz, bx + 1, topY, bz + 1, 'stone', true);
-      }
-    }
-  };
-
-  buildMossyBoulder(-35, 19, 3, 2, 3, 101);
-  buildMossyBoulder(-17, 29, 2, 2, 2, 103);
-  buildMossyBoulder(-36, -12, 3, 2, 3, 107);
-  buildMossyBoulder(-13, -31, 3, 2, 3, 109);
-  buildMossyBoulder(12, -31, 2, 2, 2, 113);
-  buildMossyBoulder(36, -14, 3, 2, 3, 127);
-  buildMossyBoulder(36, 9, 2, 2, 3, 131);
-  buildMossyBoulder(13, 29, 3, 2, 2, 137);
-  buildMossyBoulder(-21, -2, 2, 2, 2, 139);
-  buildMossyBoulder(25, -4, 3, 2, 3, 149);
-  buildMossyBoulder(2, -36, 3, 2, 3, 151);
-  buildMossyBoulder(-6, 37, 2, 2, 2, 157);
-  buildMossyBoulder(35, 29, 2, 2, 2, 163);
-  buildMossyBoulder(-38, 4, 2, 2, 2, 167);
-
-  // Reserve clear player spawn corridors
-  for (const sp of SPAWN_ZONES) {
-    foliageExcludeZones.push({
-      minX: sp.x - sp.r * 0.72,
-      maxX: sp.x + sp.r * 0.72,
-      minZ: sp.z - sp.r * 0.72,
-      maxZ: sp.z + sp.r * 0.72,
-    });
-  }
-
-  terrainGrid.build(group, geos, mats);
-  voxelGrid.build(group, geos, mats);
-  boxBatch.build(group, geos);
-
-  // Sparse, well-spaced natural trees across terrain elevations, shrubs near boulders/houses,
-  // and lush terrain-snapped wind-animated meadow grass.
-  const nature = createArenaNatureLayer({
-    colliders,
-    maxAnisotropy,
-    arenaHalf: ARENA_HALF,
-    excludeZones: foliageExcludeZones,
+  const bastion = buildBastionIslandArena(maxAnisotropy, {
+    stoneMat,
+    mossyMat,
+    cobbleMat,
+    rawStoneMat,
+    andesiteMat,
+    mossBlockMat,
+    oakMat,
+    sprucePlanksMat,
+    sandMat,
+    dirtMat,
+    grassBlockMats,
+    spruceMats,
+    crateMats,
+    hayMats,
+    deepslateMat,
+    lanternMat,
+    lanternHaloMat,
   });
-  group.add(nature.group);
 
   return {
-    group,
-    colliders,
-    update: nature.update,
+    group: bastion.group,
+    colliders: bastion.colliders,
+    update: bastion.update,
     dispose: () => {
-      nature.dispose();
+      bastion.dispose();
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
       texs.forEach((t) => t.dispose());

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   Copy,
   Crosshair,
   Mail,
   MailOpen,
-  MapPin,
   Maximize2,
   Minimize2,
   RotateCcw,
@@ -51,6 +51,15 @@ import { TouchHudEditor } from './TouchHudEditor';
 import { ArmorIcon3D } from './ArmorIcon3D';
 import { BlockKitIcon3D } from './BlockKitIcon3D';
 import { WeaponIcon3D } from './WeaponIcon3D';
+import modeSkirmishPreview from '../assets/images/mode_skirmish_preview_1798354196977.jpg';
+import modeRangePreview from '../assets/images/mode_range_preview_1798354195719.jpg';
+import mapBastionIslandPreview from '../assets/images/map_bastion_island_1798354196800.jpg';
+import mapCargoDepotPreview from '../assets/images/map_cargo_depot_1798354197811.jpg';
+
+const MAP_PREVIEW_IMAGES: Record<ArenaMapId, string> = {
+  emerald_island: mapBastionIslandPreview,
+  cargo_depot: mapCargoDepotPreview,
+};
 
 function OreModalShell({
   title,
@@ -70,7 +79,7 @@ function OreModalShell({
   return (
     <div
       className={`ore-modal-backdrop fixed inset-0 z-40 flex items-center justify-center bg-black/72 select-none ${
-        compact ? 'p-1.5 sm:p-3' : 'p-2.5 sm:p-5'
+        compact ? 'p-1.5 sm:p-2.5' : 'p-2 sm:p-3.5'
       }`}
       role="dialog"
       aria-modal="true"
@@ -86,7 +95,7 @@ function OreModalShell({
       >
         <div
           className={`ore-header flex shrink-0 items-center justify-between gap-2 ${
-            compact ? 'px-2.5 py-1.5' : 'px-3.5 py-2.5 sm:px-5 sm:py-3'
+            compact ? 'px-2.5 py-1.5' : 'px-3 py-2 sm:px-4 sm:py-2.5'
           }`}
         >
           <h2
@@ -104,7 +113,7 @@ function OreModalShell({
               onClose();
             }}
             className={`ore-btn-stone flex shrink-0 cursor-pointer items-center justify-center ${
-              compact ? 'h-7 w-7' : 'h-9 w-9'
+              compact ? 'h-7 w-7' : 'h-8 w-8 sm:h-9 sm:w-9'
             }`}
           >
             <X className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
@@ -113,8 +122,8 @@ function OreModalShell({
         <div
           className={
             bodyScrollable
-              ? `ore-scroll min-h-0 flex-1 overflow-y-auto ${compact ? 'p-2' : 'p-3.5 sm:p-5'}`
-              : `flex min-h-0 flex-1 flex-col overflow-hidden ${compact ? 'p-2' : 'p-3.5 sm:p-5'}`
+              ? `ore-scroll min-h-0 flex-1 overflow-y-auto ${compact ? 'p-2' : 'p-2.5 sm:p-3.5'}`
+              : `flex min-h-0 flex-1 flex-col overflow-hidden ${compact ? 'p-2' : 'p-2.5 sm:p-3.5'}`
           }
         >
           {children}
@@ -138,6 +147,9 @@ export function ModeSelectModal({
   onSelectMap?: (mapId: ArenaMapId) => void;
   onClose: () => void;
 }) {
+  const [step, setStep] = useState<'mode' | 'map'>('mode');
+  const [chosenMode, setChosenMode] = useState<GameModeId | null>(selectedMode);
+
   const modes: Array<{
     id: GameModeId;
     title: string;
@@ -145,8 +157,8 @@ export function ModeSelectModal({
     detail: string;
     color: string;
     icon: React.ReactNode;
+    preview: string;
     primary?: boolean;
-    cta?: string;
   }> = [
     {
       id: 'skirmish',
@@ -154,9 +166,9 @@ export function ModeSelectModal({
       subtitle: 'Bot Combat',
       detail: 'Battle waves of voxel raider bots inside the arena with your equipped weapons and tactical kit.',
       color: 'bg-[#3c8527]',
-      icon: <Shield className="h-6 w-6" />,
+      icon: <Shield className="h-5 w-5 sm:h-6 sm:w-6" />,
+      preview: modeSkirmishPreview,
       primary: true,
-      cta: selectedMode === 'skirmish' ? 'Cancel Selection' : 'Select',
     },
     {
       id: 'target_range',
@@ -164,20 +176,114 @@ export function ModeSelectModal({
       subtitle: 'Training',
       detail: 'Practice shooting against moving redstone targets with no timer and no points earned.',
       color: 'bg-[#2d5d9f]',
-      icon: <Crosshair className="h-6 w-6" />,
-      cta: selectedMode === 'target_range' ? 'Cancel Selection' : 'Select',
+      icon: <Crosshair className="h-5 w-5 sm:h-6 sm:w-6" />,
+      preview: modeRangePreview,
     },
   ];
 
+  const activeModeObj = modes.find((m) => m.id === chosenMode) ?? null;
+
+  const cardHeightClass = 'h-[clamp(240px,64dvh,410px)]';
+
   return (
-    <OreModalShell title="Mode & Map" onClose={onClose} maxWidth="max-w-[820px]">
-      {onSelectMap && (
-        <div className="mb-4">
-          <div className="mb-2 flex items-center gap-1.5 text-xs tracking-wider text-[#cfd4dc] uppercase">
-            <MapPin className="h-3.5 w-3.5 text-[#ffd24d]" />
-            <span className="font-mc-ten">Combat Map</span>
+    <OreModalShell
+      title={step === 'mode' ? 'Select Mode' : 'Select Map'}
+      onClose={onClose}
+      maxWidth="max-w-[580px]"
+    >
+      <div className="flex flex-col gap-2">
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2">
+          {step === 'map' ? (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setStep('mode');
+              }}
+              className="ore-btn-stone font-mc-ten inline-flex h-7 cursor-pointer items-center gap-1.5 px-2.5 text-[11px] uppercase sm:text-xs"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back
+            </button>
+          ) : (
+            <span className="font-mc-ten text-[11px] tracking-wide text-[#9ea4ab] uppercase sm:text-xs">
+              Step 1 / 2
+            </span>
+          )}
+          <span className="font-mc-ten truncate text-[11px] tracking-wide text-[#8fe06a] uppercase sm:text-xs">
+            {step === 'map' && activeModeObj ? activeModeObj.title : 'Choose Mode'}
+          </span>
+        </div>
+
+        {step === 'mode' ? (
+          <div className="grid grid-cols-2 gap-3 sm:gap-4">
+            {modes.map((m) => {
+              const isSelected = selectedMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setChosenMode(m.id);
+                    onSelectMode(m.id);
+                    if (onSelectMap) {
+                      setStep('map');
+                    } else {
+                      onClose();
+                    }
+                  }}
+                  className={`group flex ${cardHeightClass} w-full cursor-pointer flex-col gap-2 overflow-hidden p-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] sm:gap-2.5 sm:p-4 ${
+                    isSelected
+                      ? 'border-[3px] border-[#63c241] bg-[#262d26]'
+                      : 'ore-inset hover:bg-[#323438]'
+                  }`}
+                >
+                  <div className="flex shrink-0 flex-col items-start gap-1.5 sm:gap-2">
+                    <div
+                      className={`ore-frame flex h-8 w-8 shrink-0 items-center justify-center text-white sm:h-10 sm:w-10 ${m.color}`}
+                    >
+                      {m.icon}
+                    </div>
+                    <div className="flex flex-col gap-0.5 sm:gap-1">
+                      <h3 className="font-mc-ten text-sm leading-tight tracking-wide text-white uppercase [text-shadow:0_2px_0_#141516] sm:text-lg">
+                        {m.title}
+                      </h3>
+                      <p className="font-mc-ten text-[10px] leading-none tracking-wide text-[#8fe06a] sm:text-xs">
+                        {m.subtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="relative min-h-0 w-full flex-1 overflow-hidden border-2 border-[#1e1e1f] bg-[#141517]">
+                    <img
+                      src={m.preview}
+                      alt={`${m.title} preview`}
+                      referrerPolicy="no-referrer"
+                      draggable={false}
+                      className="h-full w-full object-cover object-center transition-transform duration-200 group-hover:scale-105"
+                    />
+                    <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_12px_rgba(0,0,0,0.45)]" />
+                  </div>
+
+                  <div className="flex w-full shrink-0 flex-col gap-1.5 sm:gap-2">
+                    <p className="font-sans text-[10.5px] leading-snug text-[#cfd4dc] sm:text-[11.5px]">
+                      {m.detail}
+                    </p>
+                    <div
+                      className={`flex min-h-[34px] w-full items-center justify-center px-3 py-1 font-mc-ten text-xs tracking-wider uppercase sm:min-h-[38px] sm:text-sm ${
+                        isSelected || m.primary ? 'ore-btn-green' : 'ore-btn-stone'
+                      }`}
+                    >
+                      Select
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        ) : (
+          <div className="grid grid-cols-2 gap-3 sm:gap-4">
             {ARENA_MAPS.map((mapSpec) => {
               const active = selectedMap === mapSpec.id;
               return (
@@ -186,102 +292,58 @@ export function ModeSelectModal({
                   type="button"
                   onClick={() => {
                     soundEngine.playClick();
-                    onSelectMap(mapSpec.id);
+                    onSelectMap?.(mapSpec.id);
+                    onClose();
                   }}
-                  className={`flex cursor-pointer items-center justify-between gap-3 p-3 text-left transition-colors ${
-                    active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                  className={`group flex ${cardHeightClass} w-full cursor-pointer flex-col gap-2 overflow-hidden p-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] sm:gap-2.5 sm:p-4 ${
+                    active
+                      ? 'border-[3px] border-[#63c241] bg-[#262d26]'
+                      : 'ore-inset hover:bg-[#323438]'
                   }`}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex shrink-0 flex-col items-start gap-1.5 sm:gap-2">
                     <span
-                      className="ore-frame h-9 w-9 shrink-0"
+                      className="ore-frame h-8 w-8 shrink-0 sm:h-10 sm:w-10"
                       style={{ backgroundColor: mapSpec.accent }}
                     />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-mc-ten truncate text-sm text-white sm:text-base">
-                          {mapSpec.name}
-                        </h3>
-                        <span
-                          className={`font-mc-ten text-[9px] uppercase ${
-                            active ? 'text-[#ddf2d6]' : 'text-[#8fe06a]'
-                          }`}
-                        >
-                          {mapSpec.subtitle}
-                        </span>
-                      </div>
-                      <p
-                        className={`mt-0.5 font-sans text-[11px] leading-snug ${
-                          active ? 'text-white/90' : 'text-[#cfd4dc]'
-                        }`}
-                      >
-                        {mapSpec.detail}
+                    <div className="flex flex-col gap-0.5 sm:gap-1">
+                      <h3 className="font-mc-ten text-sm leading-tight tracking-wide text-white uppercase [text-shadow:0_2px_0_#141516] sm:text-lg">
+                        {mapSpec.name}
+                      </h3>
+                      <p className="font-mc-ten text-[10px] leading-none tracking-wide text-[#8fe06a] uppercase sm:text-xs">
+                        {mapSpec.subtitle}
                       </p>
                     </div>
                   </div>
-                  <div className="font-mc-ten shrink-0 text-xs uppercase text-white">
-                    {active ? <Check className="h-5 w-5" /> : null}
+
+                  <div className="relative min-h-0 w-full flex-1 overflow-hidden border-2 border-[#1e1e1f] bg-[#141517]">
+                    <img
+                      src={MAP_PREVIEW_IMAGES[mapSpec.id]}
+                      alt={`${mapSpec.name} preview`}
+                      referrerPolicy="no-referrer"
+                      draggable={false}
+                      className="h-full w-full object-cover object-center transition-transform duration-200 group-hover:scale-105"
+                    />
+                    <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_12px_rgba(0,0,0,0.45)]" />
+                  </div>
+
+                  <div className="flex w-full shrink-0 flex-col gap-1.5 sm:gap-2">
+                    <p className="font-sans text-[10.5px] leading-snug text-[#cfd4dc] sm:text-[11.5px]">
+                      {mapSpec.detail}
+                    </p>
+                    <div
+                      className={`flex min-h-[34px] w-full items-center justify-center px-3 py-1 font-mc-ten text-xs tracking-wider uppercase sm:min-h-[38px] sm:text-sm ${
+                        active ? 'ore-btn-green' : 'ore-btn-stone'
+                      }`}
+                    >
+                      Select
+                    </div>
                   </div>
                 </button>
               );
             })}
           </div>
-        </div>
-      )}
-
-      <div className="mb-2 text-xs tracking-wider text-[#cfd4dc] uppercase">
-        <span className="font-mc-ten">Game Mode</span>
-      </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {modes.map((m) => {
-          const isSelected = selectedMode === m.id;
-          return (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => {
-                soundEngine.playClick();
-                if (isSelected) {
-                  onSelectMode(null);
-                } else {
-                  onSelectMode(m.id);
-                  onClose();
-                }
-              }}
-              className={`ore-inset group flex cursor-pointer flex-col justify-between p-3.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] ${
-                isSelected ? 'border-[#ffd24d] bg-[#2c281e]' : 'hover:bg-[#323438]'
-              }`}
-            >
-              <div>
-                <div
-                  className={`ore-frame mb-3 flex h-12 w-12 items-center justify-center text-white ${m.color}`}
-                >
-                  {m.icon}
-                </div>
-                <h3 className="font-mc-ten text-lg leading-tight tracking-wide text-white [text-shadow:0_2px_0_#141516] sm:text-xl">
-                  {m.title}
-                </h3>
-                <p className="font-mc-ten mt-1 text-xs tracking-wide text-[#8fe06a]">
-                  {m.subtitle}
-                </p>
-                <p className="font-mc-ten mt-2.5 text-[11px] leading-relaxed text-[#cfd4dc]">
-                  {m.detail}
-                </p>
-              </div>
-              <div
-                className={`mt-4 flex min-h-[40px] w-full items-center justify-center px-3 py-1.5 font-mc-ten text-sm tracking-wider uppercase ${
-                  isSelected
-                    ? 'ore-btn-amber'
-                    : m.primary
-                      ? 'ore-btn-green'
-                      : 'ore-btn-stone'
-                }`}
-              >
-                {m.cta ?? (isSelected ? 'Cancel Selection' : 'Select')}
-              </div>
-            </button>
-          );
-        })}
+        )}
       </div>
     </OreModalShell>
   );
@@ -958,7 +1020,7 @@ export function WardrobeModal({
 
   return (
     <OreModalShell title="Wardrobe" onClose={onClose} maxWidth="max-w-[780px]">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {SKINS.map((s) => {
           const active = wardrobe.skin === s.id;
           const thumb = thumbs[s.id] ?? null;
@@ -970,11 +1032,11 @@ export function WardrobeModal({
                 soundEngine.playClick();
                 onChange({ ...wardrobe, skin: s.id });
               }}
-              className={`flex cursor-pointer flex-col items-center gap-1.5 p-2.5 text-center ${
+              className={`flex cursor-pointer flex-col items-center gap-1 p-2 text-center ${
                 active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
               }`}
             >
-              <div className="flex h-28 w-24 items-center justify-center">
+              <div className="flex h-24 w-20 items-center justify-center sm:h-28 sm:w-24">
                 {thumb ? (
                   <img
                     src={thumb}
@@ -1053,13 +1115,13 @@ export function MailModal({
       </div>
 
       {mails.length === 0 ? (
-        <div className="ore-inset flex flex-col items-center justify-center py-12 text-center">
-          <MailOpen className="mb-2 h-8 w-8 text-[#7e848c]" />
+        <div className="ore-inset flex flex-col items-center justify-center py-8 text-center">
+          <MailOpen className="mb-1.5 h-8 w-8 text-[#7e848c]" />
           <p className="font-mc-ten text-base text-[#cfd4dc]">Mail box is empty</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-          <div className="space-y-2 sm:col-span-5">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+          <div className="space-y-1.5 sm:col-span-5">
             {mails.map((mail) => {
               const active = selected?.id === mail.id;
               return (
@@ -1067,7 +1129,7 @@ export function MailModal({
                   key={mail.id}
                   type="button"
                   onClick={() => handleSelect(mail)}
-                  className={`flex w-full cursor-pointer items-start gap-2.5 p-2.5 text-left ${
+                  className={`flex w-full cursor-pointer items-start gap-2 p-2 text-left ${
                     active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
                   }`}
                 >
@@ -1090,24 +1152,24 @@ export function MailModal({
             })}
           </div>
 
-          <div className="ore-inset flex flex-col justify-between p-4 sm:col-span-7">
+          <div className="ore-inset flex flex-col gap-2.5 p-3 sm:col-span-7">
             {selected && (
               <>
                 <div>
-                  <div className="border-b-2 border-[#1e1e1f] pb-2.5">
-                    <h3 className="font-mc-ten text-lg text-white">{selected.subject}</h3>
-                    <p className="font-mc-ten mt-1 text-xs text-[#8fe06a]">
+                  <div className="border-b-2 border-[#1e1e1f] pb-2">
+                    <h3 className="font-mc-ten text-base text-white sm:text-lg">{selected.subject}</h3>
+                    <p className="font-mc-ten mt-0.5 text-xs text-[#8fe06a]">
                       From: {selected.sender} · {selected.date}
                     </p>
                   </div>
-                  <p className="font-mc-ten mt-3 text-xs leading-relaxed text-[#e4e6eb] sm:text-sm">
+                  <p className="font-mc-ten mt-2 text-xs leading-snug text-[#e4e6eb] sm:text-sm">
                     {selected.body}
                   </p>
                 </div>
 
                 {selected.reward && (
-                  <div className="mt-5 border-t-2 border-[#1e1e1f] pt-3">
-                    <div className="mb-2.5 flex flex-wrap items-center gap-3 text-xs">
+                  <div className="border-t-2 border-[#1e1e1f] pt-2.5">
+                    <div className="mb-2 flex flex-wrap items-center gap-2.5 text-xs">
                       <span className="font-mc-ten text-[#9ea4ab]">Reward:</span>
                       {selected.reward.coins ? (
                         <span className="font-mc-ten text-[#ffd24d] tabular-nums">
@@ -1188,11 +1250,11 @@ export function SettingsModal({
 
   return (
     <OreModalShell title="Settings" onClose={onClose} maxWidth="max-w-[680px]">
-      <div className="space-y-4">
+      <div className="space-y-2.5">
         {/* Audio */}
-        <section className="ore-inset space-y-3 p-3.5">
+        <section className="ore-inset space-y-2 p-2.5">
           <h3 className="font-mc-ten text-sm tracking-wider text-[#8fe06a] uppercase">Audio</h3>
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-mc-ten text-xs text-white sm:text-sm">Sound Effects</span>
             <button
               type="button"
@@ -1233,7 +1295,7 @@ export function SettingsModal({
         </section>
 
         {/* Controls */}
-        <section className="ore-inset space-y-3 p-3.5">
+        <section className="ore-inset space-y-2 p-2.5">
           <h3 className="font-mc-ten text-sm tracking-wider text-[#68b6ff] uppercase">Controls</h3>
           <div>
             <div className="mb-1 flex justify-between text-xs">
@@ -1304,7 +1366,7 @@ export function SettingsModal({
         </section>
 
         {/* Display */}
-        <section className="ore-inset space-y-3 p-3.5">
+        <section className="ore-inset space-y-2 p-2.5">
           <h3 className="font-mc-ten text-sm tracking-wider text-[#ffd24d] uppercase">Display</h3>
           <div>
             <div className="mb-1.5 font-mc-ten text-xs text-[#cfd4dc]">Camera Mode</div>
@@ -1488,11 +1550,11 @@ export function ProfileModal({
 
   return (
     <OreModalShell title="Player Profile" onClose={onClose} maxWidth="max-w-[560px]">
-      <div className="space-y-4">
-        <div className="ore-inset flex flex-wrap items-center justify-between gap-3 p-3.5">
+      <div className="space-y-2.5">
+        <div className="ore-inset flex flex-wrap items-center justify-between gap-2 p-2.5">
           <div>
             <div className="font-mc-ten text-xl text-white">{account.name}</div>
-            <div className="font-mc-ten mt-1 flex items-center gap-2 text-xs text-[#cfd4dc] tabular-nums">
+            <div className="font-mc-ten mt-0.5 flex items-center gap-2 text-xs text-[#cfd4dc] tabular-nums">
               <span>ID: {account.idNumber}</span>
               <button
                 type="button"
@@ -1526,21 +1588,21 @@ export function ProfileModal({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[
             { label: 'Matches', value: account.matches },
             { label: 'Wins', value: account.wins },
             { label: 'Elims', value: account.kills },
             { label: 'Best Range', value: account.bestRangeScore },
           ].map((stat) => (
-            <div key={stat.label} className="ore-inset p-2.5 text-center">
+            <div key={stat.label} className="ore-inset p-2 text-center">
               <div className="font-mc-ten text-[10px] text-[#9ea4ab]">{stat.label}</div>
-              <div className="font-mc-ten mt-1 text-lg text-white tabular-nums">{stat.value}</div>
+              <div className="font-mc-ten mt-0.5 text-lg text-white tabular-nums">{stat.value}</div>
             </div>
           ))}
         </div>
 
-        <form onSubmit={handleSaveName} className="ore-inset space-y-2.5 p-3.5">
+        <form onSubmit={handleSaveName} className="ore-inset space-y-2 p-2.5">
           <label htmlFor="bf-rename-input" className="font-mc-ten block text-xs text-[#cfd4dc]">
             Change Player Name
           </label>

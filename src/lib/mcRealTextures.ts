@@ -12,6 +12,7 @@ const REAL_TEX_MAP: Record<string, string> = {
   emerald_block: 'emerald_block',
   ex_sp_barrel_side: 'barrel_side',
   ex_sp_barrel_top: 'barrel_top',
+  glass: 'glass',
   grass_side: 'grass_block_side',
   grass_top: 'grass_block_top',
   hay_block_side: 'hay_block_side',
@@ -25,6 +26,7 @@ const REAL_TEX_MAP: Record<string, string> = {
   oak_planks: 'oak_planks',
   obsidian: 'obsidian',
   sand: 'sand',
+  tinted_glass: 'tinted_glass',
   glowstone: 'glowstone',
   spruce_leaves: 'spruce_leaves',
   spruce_log_side: 'spruce_log',
@@ -113,10 +115,14 @@ function drawSingleFrameTinted(
   clearFirst = true,
   targetSize = 16,
   snapBinaryAlpha = false,
+  cropBorderPx = 0,
 ) {
   const w = img.naturalWidth || 16;
   const h = img.naturalHeight || 16;
   const frameSize = Math.min(w, h);
+  const srcX = cropBorderPx;
+  const srcY = cropBorderPx;
+  const srcSpan = Math.max(1, frameSize - cropBorderPx * 2);
 
   if (clearFirst) {
     ctx.clearRect(0, 0, targetSize, targetSize);
@@ -124,7 +130,7 @@ function drawSingleFrameTinted(
   ctx.imageSmoothingEnabled = false;
 
   if (!tintHex && !snapBinaryAlpha) {
-    ctx.drawImage(img, 0, 0, frameSize, frameSize, 0, 0, targetSize, targetSize);
+    ctx.drawImage(img, srcX, srcY, srcSpan, srcSpan, 0, 0, targetSize, targetSize);
     return;
   }
 
@@ -133,7 +139,7 @@ function drawSingleFrameTinted(
   off.height = targetSize;
   const octx = off.getContext('2d')!;
   octx.imageSmoothingEnabled = false;
-  octx.drawImage(img, 0, 0, frameSize, frameSize, 0, 0, targetSize, targetSize);
+  octx.drawImage(img, srcX, srcY, srcSpan, srcSpan, 0, 0, targetSize, targetSize);
 
   const imgData = octx.getImageData(0, 0, targetSize, targetSize);
   const d = imgData.data;
@@ -169,6 +175,7 @@ function tryDrawNamedRealTex(
   ctx: CanvasRenderingContext2D,
   texName: string,
   targetSize = 16,
+  cropBorderPx = 0,
 ): boolean {
   const img = loadedImages.get(texName);
   if (!img) return false;
@@ -188,14 +195,20 @@ function tryDrawNamedRealTex(
     true,
     targetSize,
     texName === 'oak_leaves' || texName === 'birch_leaves' || texName === 'spruce_leaves',
+    cropBorderPx,
   );
   return true;
 }
 
-export function tryDrawRealTex(ctx: CanvasRenderingContext2D, key: string): boolean {
+export function tryDrawRealTex(
+  ctx: CanvasRenderingContext2D,
+  key: string,
+  targetSize = 16,
+  cropBorderPx = 0,
+): boolean {
   const name = REAL_TEX_MAP[key];
   if (!name) return false;
-  return tryDrawNamedRealTex(ctx, name, 16);
+  return tryDrawNamedRealTex(ctx, name, targetSize, cropBorderPx);
 }
 
 const keyReadyCallbacks = new Map<string, Set<() => void>>();

@@ -432,8 +432,8 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
           isCompactPhone
             ? 'gap-1.5'
             : isTabletTouch
-              ? 'gap-2.5'
-              : 'gap-2 sm:gap-3 md:gap-3.5'
+              ? 'gap-2'
+              : 'gap-2 sm:gap-2.5 md:gap-3'
         }`}
       >
         {/* Left tall STATS box — aligned 1:1 with the first category column below */}
@@ -442,8 +442,8 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
             isCompactPhone
               ? 'px-1.5 py-1.5'
               : isTabletTouch
-                ? 'px-2.5 py-2.5'
-                : 'px-2 py-2 sm:px-3 sm:py-3 md:px-4 md:py-4'
+                ? 'px-2 py-2'
+                : 'px-2 py-2 sm:px-2.5 sm:py-2.5 md:px-3 md:py-3'
           }`}
         >
           <h2
@@ -465,8 +465,8 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
               isCompactPhone
                 ? 'mt-1.5 text-[8.5px] tracking-wide'
                 : isTabletTouch
-                  ? 'mt-3 text-[11px] tracking-wide'
-                  : 'mt-2.5 text-[9px] tracking-wider sm:mt-4 sm:text-xs md:mt-5 md:text-base'
+                  ? 'mt-2 text-[11px] tracking-wide'
+                  : 'mt-2 text-[9px] tracking-wider sm:mt-2.5 sm:text-xs md:mt-3 md:text-base'
             }`}
           >
             STATS
@@ -475,10 +475,10 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
           <div
             className={`ore-scroll flex min-h-0 flex-1 flex-col overflow-y-auto ${
               isCompactPhone
-                ? 'mt-1.5 justify-between gap-1.5 pr-0.5'
+                ? 'mt-1.5 gap-2 pr-0.5'
                 : isTabletTouch
-                  ? 'mt-2.5 gap-3 pr-0.5'
-                  : 'mt-2 gap-2.5 sm:mt-3.5 sm:gap-3.5 md:mt-4 md:gap-5'
+                  ? 'mt-2 gap-2.5 pr-0.5'
+                  : 'mt-2 gap-2 sm:mt-2.5 sm:gap-2.5 md:mt-2.5 md:gap-3'
             }`}
           >
             {statBars.map((stat) => (
@@ -581,7 +581,7 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
       {/* Bottom section: 5 category header tabs on top, and 5 weapon card slots below showing ONLY the selected type */}
       <div
         className={`flex shrink-0 flex-col ${
-          isCompactPhone ? 'gap-1' : isTabletTouch ? 'gap-1.5' : 'gap-1.5 sm:gap-2'
+          isCompactPhone ? 'gap-1' : isTabletTouch ? 'gap-1.5' : 'gap-1.5'
         }`}
       >
         {/* Category tab headers */}
@@ -590,8 +590,8 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
             isCompactPhone
               ? 'gap-1.5'
               : isTabletTouch
-                ? 'gap-2.5'
-                : 'gap-2 sm:gap-3 md:gap-3.5'
+                ? 'gap-2'
+                : 'gap-2 sm:gap-2.5 md:gap-3'
           }`}
         >
           {STASH_CATEGORIES.map((cat) => {
@@ -609,7 +609,7 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                       ? 'h-[28px] border-[3px] text-[10.5px] tracking-wide'
                       : isNarrowWidth
                         ? 'h-[24px] border-2 text-[7.5px] tracking-normal'
-                        : 'h-[30px] border-[3px] text-xs tracking-wider md:h-[36px] md:text-sm'
+                        : 'h-[30px] border-[3px] text-xs tracking-wider md:h-[34px] md:text-sm'
                 } ${
                   isTabActive
                     ? 'border-[#63c241] bg-[#2a5c1d] text-white'
@@ -628,8 +628,8 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
             isCompactPhone
               ? 'gap-1.5'
               : isTabletTouch
-                ? 'gap-2.5'
-                : 'gap-2 sm:gap-3 md:gap-3.5'
+                ? 'gap-2'
+                : 'gap-2 sm:gap-2.5 md:gap-3'
           }`}
         >
           {Array.from({ length: STASH_SLOT_COUNT }).map((_, slotIdx) => {
@@ -667,7 +667,7 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                   soundEngine.playClick();
                   setSelectedWeaponId(weapon.id);
                 }}
-                className={`flex w-full cursor-pointer flex-col items-center justify-between overflow-hidden transition-colors ${cardSizeClass} ${
+                className={`flex w-full cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden transition-colors ${cardSizeClass} ${
                   isSelectedWeapon
                     ? 'border-[#63c241] bg-[#262b26]'
                     : 'border-[#1e1e1f] bg-[#252628] hover:bg-[#2f3033]'
