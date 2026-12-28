@@ -94,10 +94,9 @@ function OreModalShell({
     return () => ro.disconnect();
   }, [designWidth, designHeight, maxDesignHeight, title]);
 
-  const safePadX = viewport.width < 640 ? 12 : 24;
-  const safePadY = viewport.height < 520 ? 12 : 24;
-  const availW = Math.max(120, viewport.width - safePadX);
-  const availH = Math.max(120, viewport.height - safePadY);
+  const safePad = 8;
+  const availW = Math.max(120, viewport.width - safePad);
+  const availH = Math.max(120, viewport.height - safePad);
   const refH = designHeight ?? Math.min(measuredHeight || maxDesignHeight, maxDesignHeight);
   const fitScale = Math.min(1, availW / designWidth, availH / Math.max(1, refH));
 
@@ -319,7 +318,7 @@ export function ModeSelectModal({
                     <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_12px_rgba(0,0,0,0.45)]" />
                   </div>
 
-                  <div className="mt-auto flex w-full shrink-0 flex-col gap-2">
+                  <div className="flex w-full shrink-0 flex-col gap-2">
                     <p className="font-sans text-[11.5px] leading-snug text-[#cfd4dc]">
                       {m.detail}
                     </p>
@@ -391,7 +390,7 @@ export function ModeSelectModal({
                     <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_12px_rgba(0,0,0,0.45)]" />
                   </div>
 
-                  <div className="mt-auto flex w-full shrink-0 flex-col gap-2">
+                  <div className="flex w-full shrink-0 flex-col gap-2">
                     <p className="font-sans text-[11.5px] leading-snug text-[#cfd4dc]">
                       {mapSpec.detail}
                     </p>
@@ -466,7 +465,7 @@ export function LoadoutModal({
       title="Loadout"
       onClose={onClose}
       designWidth={960}
-      designHeight={580}
+      maxDesignHeight={580}
       bodyScrollable={false}
     >
       {/* Slot tabs (canonical Windows 4-column layout, scaled proportionally on tablet & Android) */}

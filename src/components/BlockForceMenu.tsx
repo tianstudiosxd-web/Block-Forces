@@ -150,10 +150,7 @@ export function BlockForceMenu({
   const pauseLobbyLoopRef = useRef(false);
 
   const viewport = useViewportSize();
-  const menuScale = Math.min(
-    1,
-    Math.max(0.54, Math.min(viewport.width / 1100, viewport.height / 660)),
-  );
+  const menuScale = Math.min(1, Math.min(viewport.width / 1100, viewport.height / 660));
   const scaleTransform = menuScale < 0.999 ? `scale(${menuScale})` : undefined;
 
   const isSearching = Boolean(isQueueing);
@@ -522,7 +519,7 @@ export function BlockForceMenu({
 
       {/* Centered floating BLOCK FORCE emblem + queue timer / MATCH FOUND directly below it */}
       <div
-        className="pointer-events-none fixed inset-x-0 top-2.5 z-10 flex flex-col items-center"
+        className="pointer-events-none fixed inset-x-0 top-0 z-10 flex flex-col items-center pt-2.5"
         style={{ transform: scaleTransform, transformOrigin: 'top center' }}
       >
         <h1 className="font-mc-ten text-4xl leading-none tracking-[0.08em] text-white [text-shadow:0_4px_0_#1e1e1f,0_6px_0_rgba(0,0,0,0.45)]">
@@ -611,7 +608,7 @@ export function BlockForceMenu({
           type="button"
           onClick={() => openModal('settings')}
           aria-label="Settings"
-          className="ore-dock-btn ore-dock-stone -ml-[3px] -mr-2.5 flex h-10 w-11 shrink-0 cursor-pointer items-center justify-center border-t-0 border-r-0 p-0 pl-1 pr-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          className="ore-dock-btn ore-dock-stone -ml-[4px] -mr-2.5 flex h-10 w-11 shrink-0 cursor-pointer items-center justify-center border-t-0 border-r-0 p-0 pl-1 pr-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
         >
           <span className="flex items-center justify-center">
             <Settings className="h-3.5 w-3.5 shrink-0" />
@@ -629,7 +626,7 @@ export function BlockForceMenu({
           type="button"
           onClick={() => openModal('modes')}
           aria-label="Select Game Mode"
-          className="ore-dock-panel flex min-h-[44px] w-full cursor-pointer items-center justify-center border-r-0 border-b-0 px-5 py-1.5 text-white shadow-[0_-2px_0_rgba(0,0,0,0.35)] transition-all hover:brightness-125 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          className="ore-dock-panel -mb-[1px] flex min-h-[44px] w-full cursor-pointer items-center justify-center border-r-0 border-b-0 px-5 py-1.5 text-white shadow-[0_-2px_0_rgba(0,0,0,0.35)] transition-all hover:brightness-125 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
         >
           <span
             className={`font-mc-ten truncate text-base tracking-wider uppercase [text-shadow:0_1px_0_#141516] ${
@@ -664,7 +661,7 @@ export function BlockForceMenu({
             aria-label={isSearching ? 'Cancel Match' : 'Play Game'}
             className={`ore-dock-btn ${
               isSearching ? 'ore-dock-amber' : 'ore-dock-green'
-            } -ml-[3px] flex h-[64px] min-w-[230px] flex-1 cursor-pointer items-center justify-center border-r-0 border-b-0 px-8 focus:outline-none focus-visible:ring-2 focus-visible:ring-white`}
+            } -ml-[4px] flex h-[64px] min-w-[230px] flex-1 cursor-pointer items-center justify-center border-r-0 border-b-0 px-8 focus:outline-none focus-visible:ring-2 focus-visible:ring-white`}
           >
             <span className="flex items-center gap-2.5">
               {isSearching ? (
@@ -710,7 +707,7 @@ export function BlockForceMenu({
           type="button"
           onClick={() => openModal('stash')}
           aria-label="Stash"
-          className="ore-dock-btn ore-dock-amber ore-skew-right -ml-[3px] flex min-h-[56px] cursor-pointer items-center justify-center border-b-0 px-5 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          className="ore-dock-btn ore-dock-amber ore-skew-right -ml-[4px] flex min-h-[56px] cursor-pointer items-center justify-center border-b-0 px-5 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
         >
           <span className="ore-unskew-right flex items-center gap-1.5">
             <Archive className="h-4 w-4 shrink-0" />

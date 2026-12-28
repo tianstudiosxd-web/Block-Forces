@@ -109,9 +109,9 @@ interface StashModalProps {
 
 export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
   const viewport = useViewportSize();
-  const uiScale = Math.min(1, Math.max(0.5, Math.min(viewport.width / 1280, viewport.height / 720)));
-  const px = (windowsPx: number, minPx = 0) => Math.max(minPx, Math.round(windowsPx * uiScale));
-  const scaledBorder = uiScale < 0.7 ? 2 : 3;
+  const uiScale = Math.min(1, Math.min(viewport.width / 1280, viewport.height / 720));
+  const px = (windowsPx: number) => `${Math.round(windowsPx * uiScale * 100) / 100}px`;
+  const scaledBorder = `${Math.max(1, Math.round(3 * uiScale * 100) / 100)}px`;
 
   const defaultCategory = useMemo<StashCategoryId>(() => {
     if (initialWeaponId && WEAPON_CATEGORY_MAP[initialWeaponId]) {
@@ -416,7 +416,7 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
   return (
     <div
       className="ore-modal-backdrop fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#16181c] select-none"
-      style={{ gap: `${px(12, 6)}px`, padding: `${px(16, 6)}px` }}
+      style={{ gap: px(12), padding: px(16) }}
       role="dialog"
       aria-modal="true"
       aria-label="Stash"
@@ -424,43 +424,43 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
       {/* Top section: Col 1 = vertical #GUN NAME + STATS panel, Cols 2-5 = rotatable #3D GUN MODEL */}
       <div
         className="grid min-h-0 flex-1 grid-cols-5"
-        style={{ gap: `${px(12, 6)}px` }}
+        style={{ gap: px(12) }}
       >
         {/* Left tall STATS box — aligned 1:1 with the first category column below */}
         <div
           className="ore-panel col-span-1 flex min-h-0 flex-col overflow-hidden"
           style={{
-            padding: `${px(12, 6)}px ${px(12, 6)}px`,
-            borderWidth: `${scaledBorder}px`,
+            padding: px(12),
+            borderWidth: scaledBorder,
           }}
         >
           <h2
             className="font-mc-ten shrink-0 text-center leading-tight tracking-wider text-white uppercase [text-shadow:0_2px_0_#141516]"
-            style={{ fontSize: `${px(20, 10)}px` }}
+            style={{ fontSize: px(20) }}
           >
             {activeWeapon ? activeWeapon.name : activeCategory.label}
           </h2>
 
           <div
             className="font-mc-ten shrink-0 leading-none tracking-wider text-white uppercase [text-shadow:0_1px_0_#141516]"
-            style={{ marginTop: `${px(12, 6)}px`, fontSize: `${px(16, 8.5)}px` }}
+            style={{ marginTop: px(12), fontSize: px(16) }}
           >
             STATS
           </div>
 
           <div
-            className="ore-scroll flex min-h-0 flex-1 flex-col overflow-y-auto pr-0.5"
-            style={{ marginTop: `${px(10, 6)}px`, gap: `${px(12, 6)}px` }}
+            className="ore-scroll flex min-h-0 flex-1 flex-col overflow-y-auto"
+            style={{ marginTop: px(10), gap: px(12) }}
           >
             {statBars.map((stat) => (
               <div
                 key={stat.key}
                 className="flex shrink-0 flex-col"
-                style={{ gap: `${px(4, 2)}px` }}
+                style={{ gap: px(4) }}
               >
                 <div
                   className="flex flex-wrap items-baseline justify-between gap-x-1 leading-none"
-                  style={{ fontSize: `${px(11, 7)}px` }}
+                  style={{ fontSize: px(11) }}
                 >
                   <span className="font-mc-ten whitespace-nowrap text-[#b9c0c7] uppercase">
                     {stat.label}
@@ -471,7 +471,7 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                 </div>
                 <div
                   className="w-full overflow-hidden bg-[#1a1b1e]"
-                  style={{ height: `${px(5, 3)}px` }}
+                  style={{ height: px(5) }}
                 >
                   <div
                     className="h-full bg-[#e6edf5] transition-[width] duration-200"
@@ -505,16 +505,16 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
               onClose();
             }}
             className="ore-btn-stone absolute top-0 right-0 z-10 flex cursor-pointer items-center justify-center"
-            style={{ width: `${px(36, 26)}px`, height: `${px(36, 26)}px` }}
+            style={{ width: px(36), height: px(36), borderWidth: scaledBorder }}
           >
-            <X style={{ width: `${px(16, 12)}px`, height: `${px(16, 12)}px` }} />
+            <X style={{ width: px(16), height: px(16) }} />
           </button>
 
           {!activeWeapon && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#16181c] px-2 text-center">
               <span
                 className="font-mc-ten leading-tight tracking-widest text-[#7a828c] uppercase"
-                style={{ fontSize: `${px(16, 10)}px` }}
+                style={{ fontSize: px(16) }}
               >
                 NO {activeCategory.label} AVAILABLE
               </span>
@@ -525,7 +525,7 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#16181c]">
               <span
                 className="font-mc-ten tracking-widest text-[#9ea4ab] uppercase"
-                style={{ fontSize: `${px(12, 9)}px` }}
+                style={{ fontSize: px(12) }}
               >
                 Loading
               </span>
@@ -535,11 +535,11 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
       </div>
 
       {/* Bottom section: category header tabs on top (horizontally scrollable), and 5 weapon card slots below */}
-      <div className="flex shrink-0 flex-col" style={{ gap: `${px(6, 4)}px` }}>
+      <div className="flex shrink-0 flex-col" style={{ gap: px(6) }}>
         {/* Category tab headers (horizontally scrollable) */}
         <div
-          className="ore-scroll flex flex-nowrap overflow-x-auto overflow-y-hidden pb-1 snap-x touch-pan-x"
-          style={{ gap: `${px(12, 6)}px` }}
+          className="ore-scroll flex flex-nowrap overflow-x-auto overflow-y-hidden snap-x touch-pan-x"
+          style={{ gap: px(12) }}
         >
           {STASH_CATEGORIES.map((cat) => {
             const isTabActive = cat.id === selectedCategory;
@@ -555,11 +555,11 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                     : 'border-[#1e1e1f] bg-[#313233] text-[#e5e9ee] hover:bg-[#3d3e40]'
                 }`}
                 style={{
-                  height: `${px(36, 24)}px`,
-                  minWidth: `${px(152, 76)}px`,
-                  borderWidth: `${scaledBorder}px`,
-                  paddingInline: `${px(16, 10)}px`,
-                  fontSize: `${px(14, 8.5)}px`,
+                  height: px(36),
+                  minWidth: px(152),
+                  borderWidth: scaledBorder,
+                  paddingInline: px(16),
+                  fontSize: px(14),
                 }}
               >
                 {cat.label}
@@ -569,14 +569,14 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
         </div>
 
         {/* Filtered weapon cards strictly for the selected category */}
-        <div className="grid grid-cols-5" style={{ gap: `${px(12, 6)}px` }}>
+        <div className="grid grid-cols-5" style={{ gap: px(12) }}>
           {Array.from({ length: STASH_SLOT_COUNT }).map((_, slotIdx) => {
             const weapon = categoryWeapons[slotIdx] ?? null;
             const isSelectedWeapon = Boolean(weapon && activeWeapon && weapon.id === activeWeapon.id);
             const cardStyle: React.CSSProperties = {
-              height: `${px(138, 66)}px`,
-              borderWidth: `${scaledBorder}px`,
-              padding: `${px(10, 4)}px ${px(12, 4)}px`,
+              height: px(138),
+              borderWidth: scaledBorder,
+              padding: `${px(10)} ${px(12)}`,
             };
 
             if (!weapon) {
@@ -589,7 +589,7 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                 >
                   <span
                     className="font-mc-ten leading-none tracking-wider text-[#4f5660] uppercase"
-                    style={{ fontSize: `${px(10, 7.5)}px` }}
+                    style={{ fontSize: px(10) }}
                   >
                     EMPTY
                   </span>
@@ -610,11 +610,11 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                     ? 'border-[#63c241] bg-[#262b26]'
                     : 'border-[#1e1e1f] bg-[#252628] hover:bg-[#2f3033]'
                 }`}
-                style={{ ...cardStyle, gap: `${px(4, 2)}px` }}
+                style={{ ...cardStyle, gap: px(4) }}
               >
                 <span
                   className="font-mc-ten shrink-0 whitespace-nowrap leading-none tracking-wide text-white uppercase [text-shadow:0_1px_0_#141516]"
-                  style={{ fontSize: `${px(14, 8.5)}px` }}
+                  style={{ fontSize: px(14) }}
                 >
                   {weapon.name}
                 </span>
@@ -623,7 +623,7 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                   weaponId={weapon.id}
                   alt={weapon.name}
                   className="min-h-0 flex-1 w-full object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.65)]"
-                  style={{ maxHeight: `${px(92, 42)}px` }}
+                  style={{ maxHeight: px(92) }}
                 />
               </button>
             );
