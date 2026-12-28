@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { BlockForceIntro } from './components/BlockForceIntro';
-import { BlockForceLogin } from './components/BlockForceLogin';
-import { BlockForceMenu } from './components/BlockForceMenu';
-import { BlockForceGame } from './components/BlockForceGame';
+import { BlockForceIntro } from './components/menu/BlockForceIntro';
+import { BlockForceLogin } from './components/menu/BlockForceLogin';
+import { BlockForceMenu } from './components/menu/BlockForceMenu';
+import { BlockForceGame } from './components/game/BlockForceGame';
 import type {
   GameModeId,
   GameResult,
@@ -18,16 +18,16 @@ import {
   clearAccount,
   loadAccount,
   saveAccount,
-} from './lib/blockForceStore';
+} from './lib/core/blockForceStore';
 import {
   fetchActiveSession,
   loginGameAccount,
   logoutGameAccount,
   registerGameAccount,
   syncGameAccount,
-} from './lib/gameAuth';
-import { preloadWeaponAssets } from './lib/bedrockModel';
-import { soundEngine } from './lib/soundEngine';
+} from './lib/core/gameAuth';
+import { preloadWeaponAssets } from './lib/models/bedrockModel';
+import { soundEngine } from './lib/core/soundEngine';
 
 type Screen = 'intro' | 'login' | 'menu' | 'skirmish' | 'target_range';
 
