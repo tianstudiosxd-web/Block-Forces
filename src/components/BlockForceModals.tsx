@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -36,7 +36,7 @@ import {
   xpRequiredForLevel,
 } from '../lib/blockForceStore';
 import { soundEngine } from '../lib/soundEngine';
-import { useIsTouchHudDevice } from '../lib/touchHud';
+import { useIsTouchHudDevice, useViewportSize } from '../lib/touchHud';
 import { getCachedSkinThumbnail, renderSkinThumbnail } from '../lib/characterThumbnail';
 import {
   preloadSkinImages,
@@ -63,23 +63,47 @@ const MAP_PREVIEW_IMAGES: Record<ArenaMapId, string> = {
 function OreModalShell({
   title,
   onClose,
-  maxWidth = 'max-w-[780px]',
+  designWidth = 780,
+  designHeight,
+  maxDesignHeight = 640,
   bodyScrollable = true,
-  compact = false,
   children,
 }: {
   title: string;
   onClose: () => void;
-  maxWidth?: string;
+  designWidth?: number;
+  designHeight?: number;
+  maxDesignHeight?: number;
   bodyScrollable?: boolean;
-  compact?: boolean;
   children: React.ReactNode;
 }) {
+  const viewport = useViewportSize();
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [measuredHeight, setMeasuredHeight] = useState<number>(designHeight ?? maxDesignHeight);
+
+  useLayoutEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const h = el.offsetHeight;
+      if (h > 0) setMeasuredHeight(h);
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [designWidth, designHeight, maxDesignHeight, title]);
+
+  const safePadX = viewport.width < 640 ? 12 : 24;
+  const safePadY = viewport.height < 520 ? 12 : 24;
+  const availW = Math.max(120, viewport.width - safePadX);
+  const availH = Math.max(120, viewport.height - safePadY);
+  const refH = designHeight ?? Math.min(measuredHeight || maxDesignHeight, maxDesignHeight);
+  const fitScale = Math.min(1, availW / designWidth, availH / Math.max(1, refH));
+
   return (
     <div
-      className={`ore-modal-backdrop fixed inset-0 z-40 flex items-center justify-center bg-black/72 select-none ${
-        compact ? 'p-1.5 sm:p-2.5' : 'p-2 sm:p-3.5'
-      }`}
+      className="ore-modal-backdrop fixed inset-0 z-40 flex items-center justify-center overflow-hidden bg-black/72 p-0 select-none"
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
@@ -90,42 +114,47 @@ function OreModalShell({
       }}
     >
       <div
-        className={`ore-panel ore-modal-panel flex ${compact ? 'max-h-[90dvh]' : 'max-h-[92dvh]'} w-full ${maxWidth} flex-col overflow-hidden text-white`}
+        className="flex shrink-0 items-center justify-center"
+        style={{
+          width: `${designWidth}px`,
+          transform: fitScale < 0.999 ? `scale(${fitScale})` : undefined,
+          transformOrigin: 'center center',
+        }}
       >
         <div
-          className={`ore-header flex shrink-0 items-center justify-between gap-2 ${
-            compact ? 'px-2.5 py-1.5' : 'px-3 py-2 sm:px-4 sm:py-2.5'
-          }`}
-        >
-          <h2
-            className={`font-mc-ten truncate tracking-wider text-white [text-shadow:0_2px_0_#1e1e1f] ${
-              compact ? 'text-sm sm:text-base' : 'text-lg sm:text-2xl'
-            }`}
-          >
-            {title}
-          </h2>
-          <button
-            type="button"
-            aria-label="Close modal"
-            onClick={() => {
-              soundEngine.playClick();
-              onClose();
-            }}
-            className={`ore-btn-stone flex shrink-0 cursor-pointer items-center justify-center ${
-              compact ? 'h-7 w-7' : 'h-8 w-8 sm:h-9 sm:w-9'
-            }`}
-          >
-            <X className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-          </button>
-        </div>
-        <div
-          className={
-            bodyScrollable
-              ? `ore-scroll min-h-0 flex-1 overflow-y-auto ${compact ? 'p-2' : 'p-2.5 sm:p-3.5'}`
-              : `flex min-h-0 flex-1 flex-col overflow-hidden ${compact ? 'p-2' : 'p-2.5 sm:p-3.5'}`
+          ref={panelRef}
+          className="ore-panel ore-modal-panel flex w-full flex-col overflow-hidden text-white"
+          style={
+            designHeight
+              ? { height: `${designHeight}px` }
+              : { maxHeight: `${maxDesignHeight}px` }
           }
         >
-          {children}
+          <div className="ore-header flex shrink-0 items-center justify-between gap-2 px-4 py-2.5">
+            <h2 className="font-mc-ten truncate text-2xl leading-tight tracking-wider text-white [text-shadow:0_2px_0_#1e1e1f]">
+              {title}
+            </h2>
+            <button
+              type="button"
+              aria-label="Close modal"
+              onClick={() => {
+                soundEngine.playClick();
+                onClose();
+              }}
+              className="ore-btn-stone flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div
+            className={
+              bodyScrollable
+                ? 'ore-scroll min-h-0 flex-1 overflow-y-auto p-3.5'
+                : 'flex min-h-0 flex-1 flex-col overflow-hidden p-3.5'
+            }
+          >
+            {children}
+          </div>
         </div>
       </div>
     </div>
@@ -168,7 +197,7 @@ export function ModeSelectModal({
       subtitle: 'Locked',
       detail: 'Bot combat mode is currently locked while the arena is being rebuilt.',
       color: 'bg-[#464a50]',
-      icon: <Lock className="h-5 w-5 sm:h-6 sm:w-6" />,
+      icon: <Lock className="h-6 w-6" />,
       preview: modeSkirmishPreview,
       locked: true,
     },
@@ -178,7 +207,7 @@ export function ModeSelectModal({
       subtitle: 'Training',
       detail: 'Practice shooting against smooth moving redstone targets on Flat World.',
       color: 'bg-[#2d5d9f]',
-      icon: <Crosshair className="h-5 w-5 sm:h-6 sm:w-6" />,
+      icon: <Crosshair className="h-6 w-6" />,
       preview: modeRangePreview,
       primary: true,
     },
@@ -186,13 +215,13 @@ export function ModeSelectModal({
 
   const activeModeObj = modes.find((m) => m.id === chosenMode) ?? null;
 
-  const cardHeightClass = 'h-[clamp(240px,64dvh,410px)]';
-
   return (
     <OreModalShell
       title={step === 'mode' ? 'Select Mode' : 'Select Map'}
       onClose={onClose}
-      maxWidth="max-w-[580px]"
+      designWidth={580}
+      maxDesignHeight={580}
+      bodyScrollable={false}
     >
       <div className="flex flex-col gap-2">
         <div className="flex h-8 shrink-0 items-center justify-between gap-2">
@@ -203,23 +232,23 @@ export function ModeSelectModal({
                 soundEngine.playClick();
                 setStep('mode');
               }}
-              className="ore-btn-stone font-mc-ten inline-flex h-7 cursor-pointer items-center gap-1.5 px-2.5 text-[11px] uppercase sm:text-xs"
+              className="ore-btn-stone font-mc-ten inline-flex h-7 cursor-pointer items-center gap-1.5 px-2.5 text-xs uppercase"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Back
             </button>
           ) : (
-            <span className="font-mc-ten text-[11px] tracking-wide text-[#9ea4ab] uppercase sm:text-xs">
+            <span className="font-mc-ten text-xs tracking-wide text-[#9ea4ab] uppercase">
               Step 1 / 2
             </span>
           )}
-          <span className="font-mc-ten truncate text-[11px] tracking-wide text-[#8fe06a] uppercase sm:text-xs">
+          <span className="font-mc-ten truncate text-xs tracking-wide text-[#8fe06a] uppercase">
             {step === 'map' && activeModeObj ? activeModeObj.title : 'Choose Mode'}
           </span>
         </div>
 
         {step === 'mode' ? (
-          <div className="grid grid-cols-2 gap-3 sm:gap-4">
+          <div className="grid grid-cols-2 items-stretch gap-4">
             {modes.map((m) => {
               const isLocked = Boolean(m.locked);
               const isSelected = !isLocked && selectedMode === m.id;
@@ -240,7 +269,7 @@ export function ModeSelectModal({
                       onClose();
                     }
                   }}
-                  className={`group flex ${cardHeightClass} w-full flex-col gap-2 overflow-hidden p-3 text-left transition-colors focus:outline-none sm:gap-2.5 sm:p-4 ${
+                  className={`group flex h-full w-full flex-col gap-2.5 overflow-hidden p-4 text-left transition-colors focus:outline-none ${
                     isLocked
                       ? 'ore-inset cursor-not-allowed opacity-75'
                       : isSelected
@@ -248,18 +277,18 @@ export function ModeSelectModal({
                         : 'ore-inset cursor-pointer hover:bg-[#323438] focus-visible:ring-2 focus-visible:ring-[#63c241]'
                   }`}
                 >
-                  <div className="flex shrink-0 flex-col items-start gap-1.5 sm:gap-2">
+                  <div className="flex shrink-0 flex-col items-start gap-2">
                     <div
-                      className={`ore-frame flex h-8 w-8 shrink-0 items-center justify-center text-white sm:h-10 sm:w-10 ${m.color}`}
+                      className={`ore-frame flex h-10 w-10 shrink-0 items-center justify-center text-white ${m.color}`}
                     >
                       {m.icon}
                     </div>
-                    <div className="flex flex-col gap-0.5 sm:gap-1">
-                      <h3 className="font-mc-ten text-sm leading-tight tracking-wide text-white uppercase [text-shadow:0_2px_0_#141516] sm:text-lg">
+                    <div className="flex flex-col gap-1">
+                      <h3 className="font-mc-ten text-lg leading-tight tracking-wide text-white uppercase [text-shadow:0_2px_0_#141516]">
                         {m.title}
                       </h3>
                       <p
-                        className={`font-mc-ten text-[10px] leading-none tracking-wide sm:text-xs ${
+                        className={`font-mc-ten text-xs leading-none tracking-wide ${
                           isLocked ? 'text-[#9ea4ab]' : 'text-[#8fe06a]'
                         }`}
                       >
@@ -268,7 +297,7 @@ export function ModeSelectModal({
                     </div>
                   </div>
 
-                  <div className="relative min-h-0 w-full flex-1 overflow-hidden border-2 border-[#1e1e1f] bg-[#141517]">
+                  <div className="relative aspect-[1200/896] w-full shrink-0 overflow-hidden border-2 border-[#1e1e1f] bg-[#141517]">
                     <img
                       src={m.preview}
                       alt={`${m.title} preview`}
@@ -282,20 +311,20 @@ export function ModeSelectModal({
                     />
                     {isLocked && (
                       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/35">
-                        <div className="ore-frame flex h-9 w-9 items-center justify-center bg-[#23252a]/90 text-[#d0d5dd] sm:h-10 sm:w-10">
-                          <Lock className="h-4 w-4 sm:h-5 sm:w-5" />
+                        <div className="ore-frame flex h-10 w-10 items-center justify-center bg-[#23252a]/90 text-[#d0d5dd]">
+                          <Lock className="h-5 w-5" />
                         </div>
                       </div>
                     )}
                     <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_12px_rgba(0,0,0,0.45)]" />
                   </div>
 
-                  <div className="flex w-full shrink-0 flex-col gap-1.5 sm:gap-2">
-                    <p className="font-sans text-[10.5px] leading-snug text-[#cfd4dc] sm:text-[11.5px]">
+                  <div className="mt-auto flex w-full shrink-0 flex-col gap-2">
+                    <p className="font-sans text-[11.5px] leading-snug text-[#cfd4dc]">
                       {m.detail}
                     </p>
                     <div
-                      className={`flex min-h-[34px] w-full items-center justify-center gap-1.5 px-3 py-1 font-mc-ten text-xs tracking-wider uppercase sm:min-h-[38px] sm:text-sm ${
+                      className={`flex min-h-[38px] w-full items-center justify-center gap-1.5 px-3 py-1 font-mc-ten text-sm tracking-wider uppercase ${
                         isLocked
                           ? 'ore-btn-stone opacity-70'
                           : isSelected || m.primary
@@ -330,28 +359,28 @@ export function ModeSelectModal({
                     onSelectMap?.(mapSpec.id);
                     onClose();
                   }}
-                  className={`group flex ${cardHeightClass} w-[calc(50%-6px)] cursor-pointer flex-col gap-2 overflow-hidden p-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] sm:w-[calc(50%-8px)] sm:gap-2.5 sm:p-4 ${
+                  className={`group flex w-[calc(50%-8px)] cursor-pointer flex-col gap-2.5 overflow-hidden p-4 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63c241] ${
                     active
                       ? 'border-[3px] border-[#63c241] bg-[#262d26]'
                       : 'ore-inset hover:bg-[#323438]'
                   }`}
                 >
-                  <div className="flex shrink-0 flex-col items-start gap-1.5 sm:gap-2">
+                  <div className="flex shrink-0 flex-col items-start gap-2">
                     <span
-                      className="ore-frame h-8 w-8 shrink-0 sm:h-10 sm:w-10"
+                      className="ore-frame h-10 w-10 shrink-0"
                       style={{ backgroundColor: mapSpec.accent }}
                     />
-                    <div className="flex flex-col gap-0.5 sm:gap-1">
-                      <h3 className="font-mc-ten text-sm leading-tight tracking-wide text-white uppercase [text-shadow:0_2px_0_#141516] sm:text-lg">
+                    <div className="flex flex-col gap-1">
+                      <h3 className="font-mc-ten text-lg leading-tight tracking-wide text-white uppercase [text-shadow:0_2px_0_#141516]">
                         {mapSpec.name}
                       </h3>
-                      <p className="font-mc-ten text-[10px] leading-none tracking-wide text-[#8fe06a] uppercase sm:text-xs">
+                      <p className="font-mc-ten text-xs leading-none tracking-wide text-[#8fe06a] uppercase">
                         {mapSpec.subtitle}
                       </p>
                     </div>
                   </div>
 
-                  <div className="relative min-h-0 w-full flex-1 overflow-hidden border-2 border-[#1e1e1f] bg-[#141517]">
+                  <div className="relative aspect-[1200/896] w-full shrink-0 overflow-hidden border-2 border-[#1e1e1f] bg-[#141517]">
                     <img
                       src={MAP_PREVIEW_IMAGES[mapSpec.id]}
                       alt={`${mapSpec.name} preview`}
@@ -362,12 +391,12 @@ export function ModeSelectModal({
                     <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_12px_rgba(0,0,0,0.45)]" />
                   </div>
 
-                  <div className="flex w-full shrink-0 flex-col gap-1.5 sm:gap-2">
-                    <p className="font-sans text-[10.5px] leading-snug text-[#cfd4dc] sm:text-[11.5px]">
+                  <div className="mt-auto flex w-full shrink-0 flex-col gap-2">
+                    <p className="font-sans text-[11.5px] leading-snug text-[#cfd4dc]">
                       {mapSpec.detail}
                     </p>
                     <div
-                      className={`flex min-h-[34px] w-full items-center justify-center px-3 py-1 font-mc-ten text-xs tracking-wider uppercase sm:min-h-[38px] sm:text-sm ${
+                      className={`flex min-h-[38px] w-full items-center justify-center px-3 py-1 font-mc-ten text-sm tracking-wider uppercase ${
                         active ? 'ore-btn-green' : 'ore-btn-stone'
                       }`}
                     >
@@ -394,7 +423,6 @@ export function LoadoutModal({
   onChange: (next: LoadoutConfig) => void;
   onClose: () => void;
 }) {
-  const isTouch = useIsTouchHudDevice();
   const [tab, setTab] = useState<'primary' | 'armor' | 'helmet' | 'tactical'>('primary');
   const activePrimary = PRIMARY_WEAPONS.find((w) => w.id === loadout.primary) || PRIMARY_WEAPONS[0];
   const activeTactical = TACTICAL_KITS.find((t) => t.id === loadout.tactical) || TACTICAL_KITS[0];
@@ -410,17 +438,15 @@ export function LoadoutModal({
   ) => {
     const pct = Math.max(8, Math.min(100, Math.round((val / max) * 100)));
     return (
-      <div className={`flex items-center ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
+      <div className="flex items-center gap-2.5">
         <span
-          className={`shrink-0 font-sans font-medium leading-none ${
-            isTouch ? 'w-[46px] text-[9px]' : 'w-[62px] text-[11px]'
-          } ${equipped ? 'text-[#e5f5e0]' : 'text-[#c5cbd4]'}`}
+          className={`w-[62px] shrink-0 font-sans text-[11px] font-medium leading-none ${
+            equipped ? 'text-[#e5f5e0]' : 'text-[#c5cbd4]'
+          }`}
         >
           {label}
         </span>
-        <div
-          className={`${isTouch ? 'h-1' : 'h-1.5'} min-w-0 flex-1 overflow-hidden border border-[#141516] bg-[#17181a]`}
-        >
+        <div className="h-1.5 min-w-0 flex-1 overflow-hidden border border-[#141516] bg-[#17181a]">
           <div
             className={`h-full transition-[width] duration-200 ${
               equipped ? 'bg-[#d1d5db]' : 'bg-[#9ca3af]'
@@ -428,11 +454,7 @@ export function LoadoutModal({
             style={{ width: `${pct}%` }}
           />
         </div>
-        <span
-          className={`shrink-0 text-right font-mono font-semibold leading-none text-white tabular-nums ${
-            isTouch ? 'w-[30px] text-[9px]' : 'w-[40px] text-[11px]'
-          }`}
-        >
+        <span className="w-[40px] shrink-0 text-right font-mono text-[11px] font-semibold leading-none text-white tabular-nums">
           {displayValue}
         </span>
       </div>
@@ -443,12 +465,12 @@ export function LoadoutModal({
     <OreModalShell
       title="Loadout"
       onClose={onClose}
-      maxWidth={isTouch ? 'max-w-[600px]' : 'max-w-[960px]'}
+      designWidth={960}
+      designHeight={580}
       bodyScrollable={false}
-      compact={isTouch}
     >
-      {/* Slot tabs (same 4-column layout on Windows, Android phone & tablet) */}
-      <div className={`grid shrink-0 grid-cols-4 ${isTouch ? 'mb-1.5 gap-1.5' : 'mb-2.5 gap-2'}`}>
+      {/* Slot tabs (canonical Windows 4-column layout, scaled proportionally on tablet & Android) */}
+      <div className="mb-2.5 grid shrink-0 grid-cols-4 gap-2">
         {(
           [
             { id: 'primary', label: 'Primary' },
@@ -464,23 +486,19 @@ export function LoadoutModal({
               soundEngine.playClick();
               setTab(t.id);
             }}
-            className={`font-mc-ten shrink-0 cursor-pointer whitespace-nowrap tracking-wider uppercase ${
-              isTouch ? 'min-h-[26px] px-1.5 py-0.5 text-[9.5px]' : 'min-h-[38px] px-2.5 py-1.5 text-sm'
-            } ${tab === t.id ? 'ore-btn-green' : 'ore-btn-stone'}`}
+            className={`font-mc-ten min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap px-2.5 py-1.5 text-sm tracking-wider uppercase ${
+              tab === t.id ? 'ore-btn-green' : 'ore-btn-stone'
+            }`}
           >
             {t.label}
           </button>
         ))}
       </div>
 
-      {/* Currently equipped summary bar (same 4-column layout on Windows, Android phone & tablet) */}
-      <div
-        className={`ore-inset grid shrink-0 grid-cols-4 items-center ${
-          isTouch ? 'mb-1.5 gap-1 px-2 py-1' : 'mb-3 gap-2 px-3 py-1.5'
-        }`}
-      >
-        <div className={`flex min-w-0 items-center ${isTouch ? 'gap-1' : 'gap-2'}`}>
-          <div className={`flex shrink-0 items-center justify-center ${isTouch ? 'h-5 w-7' : 'h-8 w-12'}`}>
+      {/* Currently equipped summary bar */}
+      <div className="ore-inset mb-3 grid shrink-0 grid-cols-4 items-center gap-2 px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-8 w-12 shrink-0 items-center justify-center">
             <WeaponIcon3D
               weaponId={activePrimary.id}
               alt={activePrimary.name}
@@ -488,16 +506,16 @@ export function LoadoutModal({
             />
           </div>
           <div className="min-w-0">
-            <div className={`font-sans font-medium leading-tight text-[#9ea4ab] ${isTouch ? 'text-[7.5px]' : 'text-[10px]'}`}>
+            <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
               Primary
             </div>
-            <div className={`font-mc-ten truncate leading-tight text-white ${isTouch ? 'text-[9px]' : 'text-xs'}`}>
+            <div className="font-mc-ten truncate text-xs leading-tight text-white">
               {activePrimary.name}
             </div>
           </div>
         </div>
-        <div className={`flex min-w-0 items-center border-l-2 border-[#1e1e1f] ${isTouch ? 'gap-1 pl-1.5' : 'gap-2 pl-2.5'}`}>
-          <div className={`flex shrink-0 items-center justify-center ${isTouch ? 'h-5 w-5' : 'h-8 w-8'}`}>
+        <div className="flex min-w-0 items-center gap-2 border-l-2 border-[#1e1e1f] pl-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center">
             <ArmorIcon3D
               slot="armor"
               itemId={activeArmor.id}
@@ -506,16 +524,16 @@ export function LoadoutModal({
             />
           </div>
           <div className="min-w-0">
-            <div className={`truncate font-sans font-medium leading-tight text-[#9ea4ab] ${isTouch ? 'text-[7.5px]' : 'text-[10px]'}`}>
-              {isTouch ? 'Armor' : `Armor · ${activeArmor.stats.defense > 0 ? `${activeArmor.stats.defense} DEF` : 'None'}`}
+            <div className="truncate font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
+              {`Armor · ${activeArmor.stats.defense > 0 ? `${activeArmor.stats.defense} DEF` : 'None'}`}
             </div>
-            <div className={`font-mc-ten truncate leading-tight text-white ${isTouch ? 'text-[9px]' : 'text-xs'}`}>
+            <div className="font-mc-ten truncate text-xs leading-tight text-white">
               {activeArmor.name}
             </div>
           </div>
         </div>
-        <div className={`flex min-w-0 items-center border-l-2 border-[#1e1e1f] ${isTouch ? 'gap-1 pl-1.5' : 'gap-2 pl-2.5'}`}>
-          <div className={`flex shrink-0 items-center justify-center ${isTouch ? 'h-5 w-5' : 'h-8 w-8'}`}>
+        <div className="flex min-w-0 items-center gap-2 border-l-2 border-[#1e1e1f] pl-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center">
             <ArmorIcon3D
               slot="helmet"
               itemId={activeHelmet.id}
@@ -524,16 +542,16 @@ export function LoadoutModal({
             />
           </div>
           <div className="min-w-0">
-            <div className={`truncate font-sans font-medium leading-tight text-[#9ea4ab] ${isTouch ? 'text-[7.5px]' : 'text-[10px]'}`}>
-              {isTouch ? 'Helmet' : `Helmet · ${activeHelmet.stats.headProtection > 0 ? `${activeHelmet.stats.headProtection} HEAD` : 'None'}`}
+            <div className="truncate font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
+              {`Helmet · ${activeHelmet.stats.headProtection > 0 ? `${activeHelmet.stats.headProtection} HEAD` : 'None'}`}
             </div>
-            <div className={`font-mc-ten truncate leading-tight text-white ${isTouch ? 'text-[9px]' : 'text-xs'}`}>
+            <div className="font-mc-ten truncate text-xs leading-tight text-white">
               {activeHelmet.name}
             </div>
           </div>
         </div>
-        <div className={`flex min-w-0 items-center border-l-2 border-[#1e1e1f] ${isTouch ? 'gap-1 pl-1.5' : 'gap-2 pl-2.5'}`}>
-          <div className={`flex shrink-0 items-center justify-center ${isTouch ? 'h-5 w-5' : 'h-8 w-8'}`}>
+        <div className="flex min-w-0 items-center gap-2 border-l-2 border-[#1e1e1f] pl-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center">
             <BlockKitIcon3D
               kitId={activeTactical.id}
               alt={activeTactical.name}
@@ -541,10 +559,10 @@ export function LoadoutModal({
             />
           </div>
           <div className="min-w-0">
-            <div className={`font-sans font-medium leading-tight text-[#9ea4ab] ${isTouch ? 'text-[7.5px]' : 'text-[10px]'}`}>
+            <div className="font-sans text-[10px] font-medium leading-tight text-[#9ea4ab]">
               Kit
             </div>
-            <div className={`font-mc-ten truncate leading-tight text-white ${isTouch ? 'text-[9px]' : 'text-xs'}`}>
+            <div className="font-mc-ten truncate text-xs leading-tight text-white">
               {activeTactical.name}
             </div>
           </div>
@@ -570,10 +588,9 @@ export function LoadoutModal({
           ),
         );
         return (
-          <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
-            {/* Independently scrollable 4-column landscape weapon grid (identical on Windows & Android/tablet) */}
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
             <div className="ore-scroll min-h-0 flex-1 overflow-y-auto pr-1 pb-0.5">
-              <div className={`grid grid-cols-4 ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
+              <div className="grid grid-cols-4 gap-2.5">
                 {PRIMARY_WEAPONS.map((w) => {
                   const equipped = loadout.primary === w.id;
                   return (
@@ -584,26 +601,18 @@ export function LoadoutModal({
                         soundEngine.playClick();
                         onChange({ ...loadout, primary: w.id as LoadoutConfig['primary'] });
                       }}
-                      className={`group flex aspect-[16/10] w-full cursor-pointer flex-col overflow-hidden text-left ${
-                        isTouch ? 'p-1.5' : 'p-2.5'
-                      } ${equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'}`}
+                      className={`group flex aspect-[16/10] w-full cursor-pointer flex-col overflow-hidden p-2.5 text-left ${
+                        equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                      }`}
                     >
                       <div className="flex shrink-0 items-center justify-between gap-1">
-                        <h3
-                          className={`font-mc-ten truncate leading-none text-white ${
-                            isTouch ? 'text-[10px]' : 'text-[15px]'
-                          }`}
-                        >
+                        <h3 className="font-mc-ten truncate text-[15px] leading-none text-white">
                           {w.name}
                         </h3>
                         {equipped ? (
-                          <Check className={`${isTouch ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5'} shrink-0 text-white`} />
+                          <Check className="h-3.5 w-3.5 shrink-0 text-white" />
                         ) : (
-                          <span
-                            className={`shrink-0 font-mono leading-none text-[#aeb5bf] ${
-                              isTouch ? 'text-[8px]' : 'text-[10px]'
-                            }`}
-                          >
+                          <span className="shrink-0 font-mono text-[10px] leading-none text-[#aeb5bf]">
                             {w.range}m
                           </span>
                         )}
@@ -623,13 +632,13 @@ export function LoadoutModal({
 
                       <div className="flex shrink-0 items-center justify-between gap-1">
                         <p
-                          className={`truncate font-sans font-medium leading-none ${
-                            isTouch ? 'text-[7.5px]' : 'text-[10px]'
-                          } ${equipped ? 'text-[#ddf2d6]' : 'text-[#aeb5bf]'}`}
+                          className={`truncate font-sans text-[10px] font-medium leading-none ${
+                            equipped ? 'text-[#ddf2d6]' : 'text-[#aeb5bf]'
+                          }`}
                         >
                           {w.role}
                         </p>
-                        {equipped && !isTouch && (
+                        {equipped && (
                           <span className="font-mc-ten shrink-0 text-[9px] leading-none tracking-wide text-white uppercase">
                             Equipped
                           </span>
@@ -641,26 +650,21 @@ export function LoadoutModal({
               </div>
             </div>
 
-            {/* Pinned selected weapon stats panel (2-column layout on both Windows & Android/tablet) */}
-            <div className={`ore-inset shrink-0 ${isTouch ? 'p-1.5 px-2' : 'p-2.5 sm:p-3'}`}>
-              <div className={`flex items-baseline justify-between gap-2 ${isTouch ? 'mb-1' : 'mb-2'}`}>
+            <div className="ore-inset shrink-0 p-3">
+              <div className="mb-2 flex items-baseline justify-between gap-2">
                 <div className="flex min-w-0 items-baseline gap-1.5">
-                  <h3 className={`font-mc-ten truncate leading-none text-white ${isTouch ? 'text-xs' : 'text-base'}`}>
+                  <h3 className="font-mc-ten truncate text-base leading-none text-white">
                     {activePrimary.name}
                   </h3>
-                  <span className={`truncate font-sans font-medium text-[#b6bdc6] ${isTouch ? 'text-[9px]' : 'text-[11px]'}`}>
+                  <span className="truncate font-sans text-[11px] font-medium text-[#b6bdc6]">
                     {activePrimary.role} · {activePrimary.effectiveRange}m eff. / {activePrimary.range}m max
                   </span>
                 </div>
-                <span
-                  className={`font-mc-ten shrink-0 tracking-wide text-[#76dc50] uppercase ${
-                    isTouch ? 'text-[8px]' : 'text-[10px]'
-                  }`}
-                >
+                <span className="font-mc-ten shrink-0 text-[10px] tracking-wide text-[#76dc50] uppercase">
                   Equipped
                 </span>
               </div>
-              <div className={`grid grid-cols-2 ${isTouch ? 'gap-x-3 gap-y-1' : 'gap-x-5 gap-y-1.5'}`}>
+              <div className="grid grid-cols-2 gap-x-5 gap-y-1.5">
                 {renderStatBar(
                   'Damage',
                   activePrimary.damage * activePrimary.pellets,
@@ -686,10 +690,9 @@ export function LoadoutModal({
       })()}
 
       {tab === 'armor' && (
-        <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
-          {/* Independently scrollable 4-column landscape armor grid (identical on Windows & Android/tablet) */}
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
           <div className="ore-scroll min-h-0 flex-1 overflow-y-auto pr-1 pb-0.5">
-            <div className={`grid grid-cols-4 ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
+            <div className="grid grid-cols-4 gap-2.5">
               {ARMOR_VESTS.map((v) => {
                 const equipped = loadout.armor === v.id;
                 return (
@@ -700,26 +703,18 @@ export function LoadoutModal({
                       soundEngine.playClick();
                       onChange({ ...loadout, armor: v.id });
                     }}
-                    className={`group flex aspect-[16/10] w-full cursor-pointer flex-col overflow-hidden text-left ${
-                      isTouch ? 'p-1.5' : 'p-2.5'
-                    } ${equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'}`}
+                    className={`group flex aspect-[16/10] w-full cursor-pointer flex-col overflow-hidden p-2.5 text-left ${
+                      equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                    }`}
                   >
                     <div className="flex shrink-0 items-center justify-between gap-1">
-                      <h3
-                        className={`font-mc-ten truncate leading-none text-white ${
-                          isTouch ? 'text-[10px]' : 'text-[15px]'
-                        }`}
-                      >
+                      <h3 className="font-mc-ten truncate text-[15px] leading-none text-white">
                         {v.name}
                       </h3>
                       {equipped ? (
-                        <Check className={`${isTouch ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5'} shrink-0 text-white`} />
+                        <Check className="h-3.5 w-3.5 shrink-0 text-white" />
                       ) : (
-                        <span
-                          className={`shrink-0 font-mono leading-none text-[#aeb5bf] ${
-                            isTouch ? 'text-[8px]' : 'text-[10px]'
-                          }`}
-                        >
+                        <span className="shrink-0 font-mono text-[10px] leading-none text-[#aeb5bf]">
                           {v.stats.defense}
                         </span>
                       )}
@@ -740,13 +735,13 @@ export function LoadoutModal({
 
                     <div className="flex shrink-0 items-center justify-between gap-1">
                       <p
-                        className={`truncate font-sans font-medium leading-none ${
-                          isTouch ? 'text-[7.5px]' : 'text-[10px]'
-                        } ${equipped ? 'text-[#ddf2d6]' : 'text-[#aeb5bf]'}`}
+                        className={`truncate font-sans text-[10px] font-medium leading-none ${
+                          equipped ? 'text-[#ddf2d6]' : 'text-[#aeb5bf]'
+                        }`}
                       >
                         {v.role}
                       </p>
-                      {equipped && !isTouch && (
+                      {equipped && (
                         <span className="font-mc-ten shrink-0 text-[9px] leading-none tracking-wide text-white uppercase">
                           Equipped
                         </span>
@@ -758,26 +753,21 @@ export function LoadoutModal({
             </div>
           </div>
 
-          {/* Pinned selected armor stats panel (2-column layout on both Windows & Android/tablet) */}
-          <div className={`ore-inset shrink-0 ${isTouch ? 'p-1.5 px-2' : 'p-2.5 sm:p-3'}`}>
-            <div className={`flex items-baseline justify-between gap-2 ${isTouch ? 'mb-1' : 'mb-2'}`}>
+          <div className="ore-inset shrink-0 p-3">
+            <div className="mb-2 flex items-baseline justify-between gap-2">
               <div className="flex min-w-0 items-baseline gap-1.5">
-                <h3 className={`font-mc-ten truncate leading-none text-white ${isTouch ? 'text-xs' : 'text-base'}`}>
+                <h3 className="font-mc-ten truncate text-base leading-none text-white">
                   {activeArmor.name}
                 </h3>
-                <span className={`truncate font-sans font-medium text-[#b6bdc6] ${isTouch ? 'text-[9px]' : 'text-[11px]'}`}>
+                <span className="truncate font-sans text-[11px] font-medium text-[#b6bdc6]">
                   {activeArmor.role}
                 </span>
               </div>
-              <span
-                className={`font-mc-ten shrink-0 tracking-wide text-[#76dc50] uppercase ${
-                  isTouch ? 'text-[8px]' : 'text-[10px]'
-                }`}
-              >
+              <span className="font-mc-ten shrink-0 text-[10px] tracking-wide text-[#76dc50] uppercase">
                 Equipped
               </span>
             </div>
-            <div className={`grid grid-cols-2 ${isTouch ? 'gap-x-3 gap-y-1' : 'gap-x-5 gap-y-1.5'}`}>
+            <div className="grid grid-cols-2 gap-x-5 gap-y-1.5">
               {renderStatBar('Defense', activeArmor.stats.defense, 100, `${activeArmor.stats.defense}`, true)}
               {renderStatBar('Mobility', activeArmor.stats.mobility, 100, `${activeArmor.stats.mobility}%`, true)}
               {renderStatBar(
@@ -797,12 +787,8 @@ export function LoadoutModal({
                 true,
               )}
             </div>
-            <div
-              className={`border-t border-[#1e1e1f] font-medium leading-tight text-[#cfd4dc] ${
-                isTouch ? 'mt-1 pt-1 text-[8.5px]' : 'mt-2 pt-1.5 text-[10.5px]'
-              }`}
-            >
-              <span className={`font-mc-ten mr-1.5 text-[#ffd24d] uppercase ${isTouch ? 'text-[8px]' : 'text-[10px]'}`}>
+            <div className="mt-2 border-t border-[#1e1e1f] pt-1.5 text-[10.5px] font-medium leading-tight text-[#cfd4dc]">
+              <span className="font-mc-ten mr-1.5 text-[10px] text-[#ffd24d] uppercase">
                 Trait:
               </span>
               {activeArmor.stats.special}
@@ -812,10 +798,9 @@ export function LoadoutModal({
       )}
 
       {tab === 'helmet' && (
-        <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
-          {/* Independently scrollable 4-column landscape helmet grid (identical on Windows & Android/tablet) */}
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
           <div className="ore-scroll min-h-0 flex-1 overflow-y-auto pr-1 pb-0.5">
-            <div className={`grid grid-cols-4 ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
+            <div className="grid grid-cols-4 gap-2.5">
               {ARMOR_HELMETS.map((h) => {
                 const equipped = loadout.helmet === h.id;
                 return (
@@ -826,26 +811,18 @@ export function LoadoutModal({
                       soundEngine.playClick();
                       onChange({ ...loadout, helmet: h.id });
                     }}
-                    className={`group flex aspect-[16/10] w-full cursor-pointer flex-col overflow-hidden text-left ${
-                      isTouch ? 'p-1.5' : 'p-2.5'
-                    } ${equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'}`}
+                    className={`group flex aspect-[16/10] w-full cursor-pointer flex-col overflow-hidden p-2.5 text-left ${
+                      equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                    }`}
                   >
                     <div className="flex shrink-0 items-center justify-between gap-1">
-                      <h3
-                        className={`font-mc-ten truncate leading-none text-white ${
-                          isTouch ? 'text-[10px]' : 'text-[15px]'
-                        }`}
-                      >
+                      <h3 className="font-mc-ten truncate text-[15px] leading-none text-white">
                         {h.name}
                       </h3>
                       {equipped ? (
-                        <Check className={`${isTouch ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5'} shrink-0 text-white`} />
+                        <Check className="h-3.5 w-3.5 shrink-0 text-white" />
                       ) : (
-                        <span
-                          className={`shrink-0 font-mono leading-none text-[#aeb5bf] ${
-                            isTouch ? 'text-[8px]' : 'text-[10px]'
-                          }`}
-                        >
+                        <span className="shrink-0 font-mono text-[10px] leading-none text-[#aeb5bf]">
                           {h.stats.headProtection}
                         </span>
                       )}
@@ -866,13 +843,13 @@ export function LoadoutModal({
 
                     <div className="flex shrink-0 items-center justify-between gap-1">
                       <p
-                        className={`truncate font-sans font-medium leading-none ${
-                          isTouch ? 'text-[7.5px]' : 'text-[10px]'
-                        } ${equipped ? 'text-[#ddf2d6]' : 'text-[#aeb5bf]'}`}
+                        className={`truncate font-sans text-[10px] font-medium leading-none ${
+                          equipped ? 'text-[#ddf2d6]' : 'text-[#aeb5bf]'
+                        }`}
                       >
                         {h.role}
                       </p>
-                      {equipped && !isTouch && (
+                      {equipped && (
                         <span className="font-mc-ten shrink-0 text-[9px] leading-none tracking-wide text-white uppercase">
                           Equipped
                         </span>
@@ -884,26 +861,21 @@ export function LoadoutModal({
             </div>
           </div>
 
-          {/* Pinned selected helmet stats panel (2-column layout on both Windows & Android/tablet) */}
-          <div className={`ore-inset shrink-0 ${isTouch ? 'p-1.5 px-2' : 'p-2.5 sm:p-3'}`}>
-            <div className={`flex items-baseline justify-between gap-2 ${isTouch ? 'mb-1' : 'mb-2'}`}>
+          <div className="ore-inset shrink-0 p-3">
+            <div className="mb-2 flex items-baseline justify-between gap-2">
               <div className="flex min-w-0 items-baseline gap-1.5">
-                <h3 className={`font-mc-ten truncate leading-none text-white ${isTouch ? 'text-xs' : 'text-base'}`}>
+                <h3 className="font-mc-ten truncate text-base leading-none text-white">
                   {activeHelmet.name}
                 </h3>
-                <span className={`truncate font-sans font-medium text-[#b6bdc6] ${isTouch ? 'text-[9px]' : 'text-[11px]'}`}>
+                <span className="truncate font-sans text-[11px] font-medium text-[#b6bdc6]">
                   {activeHelmet.role}
                 </span>
               </div>
-              <span
-                className={`font-mc-ten shrink-0 tracking-wide text-[#76dc50] uppercase ${
-                  isTouch ? 'text-[8px]' : 'text-[10px]'
-                }`}
-              >
+              <span className="font-mc-ten shrink-0 text-[10px] tracking-wide text-[#76dc50] uppercase">
                 Equipped
               </span>
             </div>
-            <div className={`grid grid-cols-2 ${isTouch ? 'gap-x-3 gap-y-1' : 'gap-x-5 gap-y-1.5'}`}>
+            <div className="grid grid-cols-2 gap-x-5 gap-y-1.5">
               {renderStatBar(
                 'Head Armor',
                 activeHelmet.stats.headProtection,
@@ -923,12 +895,8 @@ export function LoadoutModal({
               )}
               {renderStatBar('Mobility', activeHelmet.stats.mobility, 100, `${activeHelmet.stats.mobility}%`, true)}
             </div>
-            <div
-              className={`border-t border-[#1e1e1f] font-medium leading-tight text-[#cfd4dc] ${
-                isTouch ? 'mt-1 pt-1 text-[8.5px]' : 'mt-2 pt-1.5 text-[10.5px]'
-              }`}
-            >
-              <span className={`font-mc-ten mr-1.5 text-[#ffd24d] uppercase ${isTouch ? 'text-[8px]' : 'text-[10px]'}`}>
+            <div className="mt-2 border-t border-[#1e1e1f] pt-1.5 text-[10.5px] font-medium leading-tight text-[#cfd4dc]">
+              <span className="font-mc-ten mr-1.5 text-[10px] text-[#ffd24d] uppercase">
                 Trait:
               </span>
               {activeHelmet.stats.special}
@@ -939,56 +907,56 @@ export function LoadoutModal({
 
       {tab === 'tactical' && (
         <div className="ore-scroll min-h-0 flex-1 overflow-y-auto pr-1 pb-1">
-          <div className={`grid grid-cols-2 ${isTouch ? 'gap-1.5' : 'gap-2.5'}`}>
-          {TACTICAL_KITS.map((kit) => {
-            const equipped = loadout.tactical === kit.id;
-            return (
-              <button
-                key={kit.id}
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onChange({ ...loadout, tactical: kit.id });
-                }}
-                className={`flex cursor-pointer items-center text-left ${
-                  isTouch ? 'gap-2 p-1.5' : 'gap-3 p-2.5 sm:p-3'
-                } ${equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'}`}
-              >
-                <div className={`flex shrink-0 items-center justify-center ${isTouch ? 'h-8 w-8' : 'h-12 w-12'}`}>
-                  <BlockKitIcon3D
-                    kitId={kit.id}
-                    alt={kit.name}
-                    className={`${isTouch ? 'h-8 w-8' : 'h-12 w-12'} object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]`}
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className={`font-mc-ten truncate leading-tight text-white ${isTouch ? 'text-xs' : 'text-sm sm:text-base'}`}>
-                    {kit.name}
-                  </h3>
-                  <p
-                    className={`mt-0.5 font-sans text-[11px] font-medium leading-tight tabular-nums ${
-                      equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
-                    }`}
-                  >
-                    {kit.role} · {kit.charges} charges
-                  </p>
-                  <p
-                    className={`mt-1 font-sans text-[11px] leading-tight tabular-nums ${
-                      equipped ? 'text-white/90' : 'text-[#cfd4dc]'
-                    }`}
-                  >
-                    {kit.description ??
-                      (kit.explosive
-                        ? 'Throws an explosive TNT charge'
-                        : `Block Durability: ${kit.hp} HP`)}
-                  </p>
-                </div>
-                <div className="font-mc-ten shrink-0 text-xs uppercase text-white">
-                  {equipped ? <Check className="h-5 w-5" /> : <Shield className="h-4 w-4 text-[#9ea4ab]" />}
-                </div>
-              </button>
-            );
-          })}
+          <div className="grid grid-cols-2 gap-2.5">
+            {TACTICAL_KITS.map((kit) => {
+              const equipped = loadout.tactical === kit.id;
+              return (
+                <button
+                  key={kit.id}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onChange({ ...loadout, tactical: kit.id });
+                  }}
+                  className={`flex cursor-pointer items-center gap-3 p-3 text-left ${
+                    equipped ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
+                  }`}
+                >
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center">
+                    <BlockKitIcon3D
+                      kitId={kit.id}
+                      alt={kit.name}
+                      className="h-12 w-12 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-mc-ten truncate text-base leading-tight text-white">
+                      {kit.name}
+                    </h3>
+                    <p
+                      className={`mt-0.5 font-sans text-[11px] font-medium leading-tight tabular-nums ${
+                        equipped ? 'text-[#ddf2d6]' : 'text-[#b6bdc6]'
+                      }`}
+                    >
+                      {kit.role} · {kit.charges} charges
+                    </p>
+                    <p
+                      className={`mt-1 font-sans text-[11px] leading-tight tabular-nums ${
+                        equipped ? 'text-white/90' : 'text-[#cfd4dc]'
+                      }`}
+                    >
+                      {kit.description ??
+                        (kit.explosive
+                          ? 'Throws an explosive TNT charge'
+                          : `Block Durability: ${kit.hp} HP`)}
+                    </p>
+                  </div>
+                  <div className="font-mc-ten shrink-0 text-xs uppercase text-white">
+                    {equipped ? <Check className="h-5 w-5" /> : <Shield className="h-4 w-4 text-[#9ea4ab]" />}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1054,8 +1022,8 @@ export function WardrobeModal({
   }, [skinTick]);
 
   return (
-    <OreModalShell title="Wardrobe" onClose={onClose} maxWidth="max-w-[780px]">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+    <OreModalShell title="Wardrobe" onClose={onClose} designWidth={780} maxDesignHeight={620}>
+      <div className="grid grid-cols-3 gap-2">
         {SKINS.map((s) => {
           const active = wardrobe.skin === s.id;
           const thumb = thumbs[s.id] ?? null;
@@ -1071,7 +1039,7 @@ export function WardrobeModal({
                 active ? 'ore-tile-active' : 'ore-inset hover:bg-[#313336]'
               }`}
             >
-              <div className="flex h-24 w-20 items-center justify-center sm:h-28 sm:w-24">
+              <div className="flex h-28 w-24 items-center justify-center">
                 {thumb ? (
                   <img
                     src={thumb}
@@ -1085,7 +1053,7 @@ export function WardrobeModal({
                   </span>
                 )}
               </div>
-              <span className="font-mc-ten text-xs leading-tight text-white sm:text-sm">{s.name}</span>
+              <span className="font-mc-ten text-sm leading-tight text-white">{s.name}</span>
             </button>
           );
         })}
@@ -1121,7 +1089,7 @@ export function MailModal({
   };
 
   return (
-    <OreModalShell title="System Mail Box" onClose={onClose} maxWidth="max-w-[820px]">
+    <OreModalShell title="System Mail Box" onClose={onClose} designWidth={820} maxDesignHeight={600}>
       <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
         <button
           type="button"
@@ -1155,8 +1123,8 @@ export function MailModal({
           <p className="font-mc-ten text-base text-[#cfd4dc]">Mail box is empty</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-          <div className="space-y-1.5 sm:col-span-5">
+        <div className="grid grid-cols-12 gap-2">
+          <div className="col-span-5 space-y-1.5">
             {mails.map((mail) => {
               const active = selected?.id === mail.id;
               return (
@@ -1174,7 +1142,7 @@ export function MailModal({
                     <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#ffd24d]" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="font-mc-ten truncate text-xs text-white sm:text-sm">
+                    <div className="font-mc-ten truncate text-sm text-white">
                       {mail.subject}
                     </div>
                     <div className="font-mc-ten mt-0.5 flex items-center justify-between gap-2 text-[10px] text-[#cfd4dc]">
@@ -1187,17 +1155,17 @@ export function MailModal({
             })}
           </div>
 
-          <div className="ore-inset flex flex-col gap-2.5 p-3 sm:col-span-7">
+          <div className="ore-inset col-span-7 flex flex-col gap-2.5 p-3">
             {selected && (
               <>
                 <div>
                   <div className="border-b-2 border-[#1e1e1f] pb-2">
-                    <h3 className="font-mc-ten text-base text-white sm:text-lg">{selected.subject}</h3>
+                    <h3 className="font-mc-ten text-lg text-white">{selected.subject}</h3>
                     <p className="font-mc-ten mt-0.5 text-xs text-[#8fe06a]">
                       From: {selected.sender} · {selected.date}
                     </p>
                   </div>
-                  <p className="font-mc-ten mt-2 text-xs leading-snug text-[#e4e6eb] sm:text-sm">
+                  <p className="font-mc-ten mt-2 text-sm leading-snug text-[#e4e6eb]">
                     {selected.body}
                   </p>
                 </div>
@@ -1284,7 +1252,8 @@ export function SettingsModal({
   };
 
   return (
-    <OreModalShell title="Settings" onClose={onClose} maxWidth="max-w-[680px]">
+    <>
+      <OreModalShell title="Settings" onClose={onClose} designWidth={680} maxDesignHeight={620}>
       <div className="space-y-2.5">
         {/* Audio */}
         <section className="ore-inset space-y-2 p-2.5">
@@ -1499,7 +1468,7 @@ export function SettingsModal({
         </section>
 
         {/* System actions */}
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => {
@@ -1536,6 +1505,7 @@ export function SettingsModal({
           )}
         </div>
       </div>
+      </OreModalShell>
       {editingHud && (
         <TouchHudEditor
           initialLayout={settings.touchHud}
@@ -1546,7 +1516,7 @@ export function SettingsModal({
           onClose={() => setEditingHud(false)}
         />
       )}
-    </OreModalShell>
+    </>
   );
 }
 
@@ -1582,7 +1552,7 @@ export function ProfileModal({
   };
 
   return (
-    <OreModalShell title="Player Profile" onClose={onClose} maxWidth="max-w-[560px]">
+    <OreModalShell title="Player Profile" onClose={onClose} designWidth={560} maxDesignHeight={580}>
       <div className="space-y-2.5">
         <div className="ore-inset flex flex-wrap items-center justify-between gap-2 p-2.5">
           <div>
@@ -1621,7 +1591,7 @@ export function ProfileModal({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-4 gap-2">
           {[
             { label: 'Matches', value: account.matches },
             { label: 'Wins', value: account.wins },

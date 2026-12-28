@@ -1,0 +1,2636 @@
+{
+	"format_version": "1.8.0",
+	"animations": {
+		"animation.seal_cleaver.draw.fpp": {
+			"loop": "hold_on_last_frame",
+			"animation_length": 1,
+			"bones": {
+				"root": {
+					"rotation": ["variable.is_first_person*0", "variable.is_first_person*180", "variable.is_first_person*0"]
+				},
+				"leftArm": {
+					"rotation": {
+"0.125": ["variable.is_first_person*-83.29", "variable.is_first_person*22.38", "variable.is_first_person*-74.38"],
+						"0.1667": ["variable.is_first_person*-85.03", "variable.is_first_person*20.82", "variable.is_first_person*-69.69"],
+						"0.2083": ["variable.is_first_person*-87.56", "variable.is_first_person*18.58", "variable.is_first_person*-62.88"],
+						"0.25": ["variable.is_first_person*-90.42", "variable.is_first_person*16.02", "variable.is_first_person*-55.2"],
+						"0.2917": ["variable.is_first_person*-93.15", "variable.is_first_person*13.5", "variable.is_first_person*-47.95"],
+						"0.3333": ["variable.is_first_person*-95.29", "variable.is_first_person*11.38", "variable.is_first_person*-42.38"],
+						"0.375": ["variable.is_first_person*-97.22", "variable.is_first_person*9.14", "variable.is_first_person*-37.77"],
+						"0.4167": ["variable.is_first_person*-98.73", "variable.is_first_person*7.07", "variable.is_first_person*-34.54"],
+						"0.4583": ["variable.is_first_person*-99.77", "variable.is_first_person*5.4", "variable.is_first_person*-32.48"],
+						"0.5": ["variable.is_first_person*-100.29", "variable.is_first_person*4.38", "variable.is_first_person*-31.38"],
+						"0.5417": ["variable.is_first_person*-100.09", "variable.is_first_person*4.26", "variable.is_first_person*-31.64"],
+						"0.5833": ["variable.is_first_person*-99.26", "variable.is_first_person*4.86", "variable.is_first_person*-33.22"],
+						"0.625": ["variable.is_first_person*-98.19", "variable.is_first_person*5.72", "variable.is_first_person*-35.23"],
+						"0.6667": ["variable.is_first_person*-97.29", "variable.is_first_person*6.38", "variable.is_first_person*-36.78"],
+						"0.7083": ["variable.is_first_person*-94.78", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"],
+						"0.75": ["variable.is_first_person*-93.75", "variable.is_first_person*8.33", "variable.is_first_person*-40.79"],
+						"0.8333": ["variable.is_first_person*-93.41", "variable.is_first_person*8.54", "variable.is_first_person*-41.23"],
+						"0.9167": ["variable.is_first_person*-94.21", "variable.is_first_person*8.05", "variable.is_first_person*-40.21"],
+						"1.0": ["variable.is_first_person*-94.78", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"]
+					},
+					"position": {
+"0.125": ["variable.is_first_person*6.24", "variable.is_first_person*-5.56", "variable.is_first_person*-5"],
+						"0.1667": ["variable.is_first_person*5.81", "variable.is_first_person*-5.13", "variable.is_first_person*-5"],
+						"0.2083": ["variable.is_first_person*5.19", "variable.is_first_person*-4.51", "variable.is_first_person*-5"],
+						"0.25": ["variable.is_first_person*4.48", "variable.is_first_person*-3.81", "variable.is_first_person*-5"],
+						"0.2917": ["variable.is_first_person*3.8", "variable.is_first_person*-3.13", "variable.is_first_person*-5"],
+						"0.3333": ["variable.is_first_person*3.24", "variable.is_first_person*-2.56", "variable.is_first_person*-5"],
+						"0.375": ["variable.is_first_person*2.72", "variable.is_first_person*-1.99", "variable.is_first_person*-5"],
+						"0.4167": ["variable.is_first_person*2.29", "variable.is_first_person*-1.49", "variable.is_first_person*-5"],
+						"0.4583": ["variable.is_first_person*1.94", "variable.is_first_person*-1.1", "variable.is_first_person*-5"],
+						"0.5": ["variable.is_first_person*1.64", "variable.is_first_person*-0.86", "variable.is_first_person*-5"],
+						"0.5417": ["variable.is_first_person*1.41", "variable.is_first_person*-0.83", "variable.is_first_person*-5"],
+						"0.5833": ["variable.is_first_person*1.24", "variable.is_first_person*-0.98", "variable.is_first_person*-5"],
+						"0.625": ["variable.is_first_person*1.13", "variable.is_first_person*-1.2", "variable.is_first_person*-5"],
+						"0.6667": ["variable.is_first_person*1.04", "variable.is_first_person*-1.36", "variable.is_first_person*-5"],
+						"0.75": ["variable.is_first_person*1.02", "variable.is_first_person*-1.66", "variable.is_first_person*-5"],
+						"0.8333": ["variable.is_first_person*1.02", "variable.is_first_person*-1.23", "variable.is_first_person*-5"],
+						"0.9167": ["variable.is_first_person*1.01", "variable.is_first_person*-0.84", "variable.is_first_person*-5"],
+						"1.0": ["variable.is_first_person*1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"]
+					},
+					"scale": ["variable.is_first_person ? 0.8 : 1", 1, "variable.is_first_person ? 0.8 : 1"]
+				},
+				"rightArm": {
+					"rotation": {
+"0.0": ["variable.is_first_person*0", "variable.is_first_person*0", "variable.is_first_person*0"],
+						"0.0417": ["variable.is_first_person*-10.96", "variable.is_first_person*-2.91", "variable.is_first_person*-1.6"],
+						"0.0833": ["variable.is_first_person*-26.83", "variable.is_first_person*-7.15", "variable.is_first_person*-3.87"],
+						"0.125": ["variable.is_first_person*-44.78", "variable.is_first_person*-11.91", "variable.is_first_person*-6.5"],
+						"0.1667": ["variable.is_first_person*-61.99", "variable.is_first_person*-16.42", "variable.is_first_person*-9.14"],
+						"0.2083": ["variable.is_first_person*-75.63", "variable.is_first_person*-19.89", "variable.is_first_person*-11.47"],
+						"0.25": ["variable.is_first_person*-87.89", "variable.is_first_person*-23.02", "variable.is_first_person*-14.42"],
+						"0.2917": ["variable.is_first_person*-97.49", "variable.is_first_person*-25.47", "variable.is_first_person*-17.52"],
+						"0.3333": ["variable.is_first_person*-104.53", "variable.is_first_person*-26.85", "variable.is_first_person*-19.89"],
+						"0.375": ["variable.is_first_person*-109.14", "variable.is_first_person*-26.81", "variable.is_first_person*-20.64"],
+						"0.4167": ["variable.is_first_person*-110.68", "variable.is_first_person*-23.63", "variable.is_first_person*-18.41"],
+						"0.4583": ["variable.is_first_person*-107.82", "variable.is_first_person*-18.14", "variable.is_first_person*-13.83"],
+						"0.5": ["variable.is_first_person*-103.14", "variable.is_first_person*-12.81", "variable.is_first_person*-8.64"],
+						"0.5417": ["variable.is_first_person*-97.97", "variable.is_first_person*-8.9", "variable.is_first_person*-4.16"],
+						"0.5833": ["variable.is_first_person*-91.03", "variable.is_first_person*-4.67", "variable.is_first_person*1.08"],
+						"0.625": ["variable.is_first_person*-84.53", "variable.is_first_person*-1.38", "variable.is_first_person*5.84"],
+						"0.6667": ["variable.is_first_person*-80.64", "variable.is_first_person*-0.31", "variable.is_first_person*8.86"],
+						"0.7083": ["variable.is_first_person*-82.56", "variable.is_first_person*-4.33", "variable.is_first_person*7.96"],
+						"0.75": ["variable.is_first_person*-84.48", "variable.is_first_person*-8.35", "variable.is_first_person*7.07"],
+						"0.7917": ["variable.is_first_person*-86.41", "variable.is_first_person*-12.38", "variable.is_first_person*6.17"],
+						"0.8333": ["variable.is_first_person*-88.33", "variable.is_first_person*-16.4", "variable.is_first_person*5.28"],
+						"0.875": ["variable.is_first_person*-89.18", "variable.is_first_person*-18.19", "variable.is_first_person*4.88"],
+						"0.9167": ["variable.is_first_person*-89.04", "variable.is_first_person*-18.19", "variable.is_first_person*4.88"],
+						"1.0": ["variable.is_first_person*-88.35", "variable.is_first_person*-18.19", "variable.is_first_person*4.88"]
+					},
+					"position": {
+"0.0": ["variable.is_first_person*0", "variable.is_first_person*0", "variable.is_first_person*0"],
+						"0.0417": ["variable.is_first_person*0.18", "variable.is_first_person*-0.18", "variable.is_first_person*-0.76"],
+						"0.0833": ["variable.is_first_person*0.44", "variable.is_first_person*-0.47", "variable.is_first_person*-1.88"],
+						"0.125": ["variable.is_first_person*0.72", "variable.is_first_person*-0.76", "variable.is_first_person*-3.12"],
+						"0.1667": ["variable.is_first_person*0.96", "variable.is_first_person*-0.98", "variable.is_first_person*-4.24"],
+						"0.2083": ["variable.is_first_person*1.1", "variable.is_first_person*-1.01", "variable.is_first_person*-5"],
+						"0.25": ["variable.is_first_person*1.09", "variable.is_first_person*-0.71", "variable.is_first_person*-5.35"],
+						"0.2917": ["variable.is_first_person*0.96", "variable.is_first_person*-0.16", "variable.is_first_person*-5.31"],
+						"0.3333": ["variable.is_first_person*0.78", "variable.is_first_person*0.42", "variable.is_first_person*-5.12"],
+						"0.375": ["variable.is_first_person*0.6", "variable.is_first_person*0.82", "variable.is_first_person*-5"],
+						"0.4167": ["variable.is_first_person*0.36", "variable.is_first_person*1.06", "variable.is_first_person*-5"],
+						"0.4583": ["variable.is_first_person*0.09", "variable.is_first_person*1.09", "variable.is_first_person*-5"],
+						"0.5": ["variable.is_first_person*-0.1", "variable.is_first_person*0.82", "variable.is_first_person*-5"],
+						"0.5417": ["variable.is_first_person*-0.11", "variable.is_first_person*0.23", "variable.is_first_person*-5"],
+						"0.5833": ["variable.is_first_person*-0.04", "variable.is_first_person*-0.65", "variable.is_first_person*-5"],
+						"0.625": ["variable.is_first_person*0", "variable.is_first_person*-1.47", "variable.is_first_person*-5"],
+						"0.6667": ["variable.is_first_person*-0.1", "variable.is_first_person*-1.88", "variable.is_first_person*-5"],
+						"0.7083": ["variable.is_first_person*-0.53", "variable.is_first_person*-1.39", "variable.is_first_person*-5"],
+						"0.75": ["variable.is_first_person*-0.95", "variable.is_first_person*-0.9", "variable.is_first_person*-5"],
+						"0.7917": ["variable.is_first_person*-1.38", "variable.is_first_person*-0.41", "variable.is_first_person*-5"],
+						"0.8333": ["variable.is_first_person*-1.81", "variable.is_first_person*0.08", "variable.is_first_person*-5"],
+						"0.875": ["variable.is_first_person*-2", "variable.is_first_person*0.3", "variable.is_first_person*-5"],
+						"0.9167": ["variable.is_first_person*-2", "variable.is_first_person*0.25", "variable.is_first_person*-5"],
+						"1.0": ["variable.is_first_person*-2", "variable.is_first_person*0", "variable.is_first_person*-5"]
+					},
+					"scale": "variable.is_first_person ? 0.8 : 1"
+				},
+				"rightItem": {
+					"rotation": {
+"0.2083": ["variable.is_first_person*156.93", "variable.is_first_person*52.26", "variable.is_first_person*16.37"],
+						"0.25": ["variable.is_first_person*140.81", "variable.is_first_person*52.53", "variable.is_first_person*15.92"],
+						"0.2917": ["variable.is_first_person*115.35", "variable.is_first_person*51.96", "variable.is_first_person*8.54"],
+						"0.3333": ["variable.is_first_person*77.06", "variable.is_first_person*49.01", "variable.is_first_person*-19.33"],
+						"0.375": ["variable.is_first_person*40.73", "variable.is_first_person*45.28", "variable.is_first_person*-46.86"],
+						"0.4167": ["variable.is_first_person*27.94", "variable.is_first_person*43.91", "variable.is_first_person*-52.76"],
+						"0.4583": ["variable.is_first_person*20.55", "variable.is_first_person*42.57", "variable.is_first_person*-53.07"],
+						"0.5": ["variable.is_first_person*14.8", "variable.is_first_person*38.8", "variable.is_first_person*-52.04"],
+						"0.5417": ["variable.is_first_person*10.71", "variable.is_first_person*32.61", "variable.is_first_person*-51"],
+						"0.5833": ["variable.is_first_person*7.6", "variable.is_first_person*24.28", "variable.is_first_person*-48.89"],
+						"0.625": ["variable.is_first_person*5.3", "variable.is_first_person*16.15", "variable.is_first_person*-46.63"],
+						"0.6667": ["variable.is_first_person*3.64", "variable.is_first_person*10.57", "variable.is_first_person*-45.1"],
+						"0.875": ["variable.is_first_person*3.64", "variable.is_first_person*10.57", "variable.is_first_person*-45.1"],
+						"1.0": ["variable.is_first_person*3.64", "variable.is_first_person*10.57", "variable.is_first_person*-45.1"]
+					},
+					"position": {
+"0.2083": ["variable.is_first_person*2.68", "variable.is_first_person*1.58", "variable.is_first_person*-3.31"],
+						"0.25": ["variable.is_first_person*2.68", "variable.is_first_person*1.58", "variable.is_first_person*-2.84"],
+						"0.2917": ["variable.is_first_person*2.68", "variable.is_first_person*1.59", "variable.is_first_person*-2.16"],
+						"0.3333": ["variable.is_first_person*2.68", "variable.is_first_person*1.59", "variable.is_first_person*-1.47"],
+						"0.375": ["variable.is_first_person*2.68", "variable.is_first_person*1.58", "variable.is_first_person*-1"],
+						"0.4167": ["variable.is_first_person*2.7", "variable.is_first_person*1.63", "variable.is_first_person*-0.83"],
+						"0.4583": ["variable.is_first_person*2.72", "variable.is_first_person*1.68", "variable.is_first_person*-0.91"],
+						"0.5": ["variable.is_first_person*2.57", "variable.is_first_person*1.5", "variable.is_first_person*-1"],
+						"0.5417": ["variable.is_first_person*2.24", "variable.is_first_person*1.08", "variable.is_first_person*-1"],
+						"0.5833": ["variable.is_first_person*1.77", "variable.is_first_person*0.48", "variable.is_first_person*-1"],
+						"0.625": ["variable.is_first_person*1.3", "variable.is_first_person*-0.12", "variable.is_first_person*-1"],
+						"0.6667": ["variable.is_first_person*0.98", "variable.is_first_person*-0.53", "variable.is_first_person*-1"],
+						"0.875": ["variable.is_first_person*0.98", "variable.is_first_person*-0.53", "variable.is_first_person*-1"],
+						"1.0": ["variable.is_first_person*0.98", "variable.is_first_person*-0.53", "variable.is_first_person*-1"]
+					},
+					"scale": "variable.is_first_person ? 0.25 : 0.20"
+				},
+				"nata": {
+					"rotation": ["variable.is_first_person*89.08", "variable.is_first_person*-15.51", "variable.is_first_person*-52.95"]
+				}
+			}
+		},
+		"animation.seal.draw.fpp": {
+			"loop": "hold_on_last_frame",
+			"animation_length": 1,
+			"bones": {
+				"root": {
+					"rotation": ["variable.is_first_person*0", "variable.is_first_person*180", "variable.is_first_person*0"]
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-47.97", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"],
+						"0.0833": ["variable.is_first_person*-43.06", "variable.is_first_person*8.59", "variable.is_first_person*-41.33"],
+						"0.125": ["variable.is_first_person*-47.97", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"],
+						"0.1667": ["variable.is_first_person*-54.71", "variable.is_first_person*6.38", "variable.is_first_person*-36.78"],
+						"0.25": ["variable.is_first_person*-76.25", "variable.is_first_person*2.05", "variable.is_first_person*-27.89"],
+						"0.3333": ["variable.is_first_person*-99.65", "variable.is_first_person*-2.42", "variable.is_first_person*-18.71"],
+						"0.4167": ["variable.is_first_person*-114.27", "variable.is_first_person*-4.48", "variable.is_first_person*-14.48"],
+						"0.5": ["variable.is_first_person*-114.39", "variable.is_first_person*-2.42", "variable.is_first_person*-18.71"],
+						"0.5833": ["variable.is_first_person*-106.27", "variable.is_first_person*2.05", "variable.is_first_person*-27.89"],
+						"0.6667": ["variable.is_first_person*-97.29", "variable.is_first_person*6.38", "variable.is_first_person*-36.78"],
+						"0.7083": ["variable.is_first_person*-94.78", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"],
+						"0.75": ["variable.is_first_person*-93.75", "variable.is_first_person*8.33", "variable.is_first_person*-40.79"],
+						"0.8333": ["variable.is_first_person*-93.41", "variable.is_first_person*8.54", "variable.is_first_person*-41.23"],
+						"0.9167": ["variable.is_first_person*-94.21", "variable.is_first_person*8.05", "variable.is_first_person*-40.21"],
+						"1.0": ["variable.is_first_person*-94.78", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*2.67", "variable.is_first_person*-3.9", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*2.74", "variable.is_first_person*-3.99", "variable.is_first_person*-5"],
+						"0.1667": ["variable.is_first_person*2.76", "variable.is_first_person*-4.02", "variable.is_first_person*-5"],
+						"0.2083": ["variable.is_first_person*2.67", "variable.is_first_person*-3.9", "variable.is_first_person*-5"],
+						"0.25": ["variable.is_first_person*2.46", "variable.is_first_person*-3.63", "variable.is_first_person*-5"],
+						"0.3333": ["variable.is_first_person*1.79", "variable.is_first_person*-2.82", "variable.is_first_person*-5"],
+						"0.4167": ["variable.is_first_person*1.24", "variable.is_first_person*-2.02", "variable.is_first_person*-5"],
+						"0.5": ["variable.is_first_person*1.14", "variable.is_first_person*-1.79", "variable.is_first_person*-5"],
+						"0.5833": ["variable.is_first_person*1.08", "variable.is_first_person*-1.57", "variable.is_first_person*-5"],
+						"0.6667": ["variable.is_first_person*1.04", "variable.is_first_person*-1.36", "variable.is_first_person*-5"],
+						"0.75": ["variable.is_first_person*1.02", "variable.is_first_person*-1.16", "variable.is_first_person*-5"],
+						"0.8333": ["variable.is_first_person*1.02", "variable.is_first_person*-0.98", "variable.is_first_person*-5"],
+						"0.9167": ["variable.is_first_person*1.01", "variable.is_first_person*-0.84", "variable.is_first_person*-5"],
+						"1.0": ["variable.is_first_person*1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"]
+					},
+					"scale": ["variable.is_first_person ? 0.8 : 1", 1, "variable.is_first_person ? 0.8 : 1"]
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-65.35", "variable.is_first_person*-18.19", "variable.is_first_person*4.88"],
+						"0.0833": ["variable.is_first_person*-109.1", "variable.is_first_person*-14.61", "variable.is_first_person*-5.91"],
+						"0.125": ["variable.is_first_person*-127.73", "variable.is_first_person*-13.07", "variable.is_first_person*-10.82"],
+						"0.1667": ["variable.is_first_person*-133.81", "variable.is_first_person*-12.24", "variable.is_first_person*-13.33"],
+						"0.25": ["variable.is_first_person*-134.66", "variable.is_first_person*-11.47", "variable.is_first_person*-16.06"],
+						"0.2917": ["variable.is_first_person*-129.77", "variable.is_first_person*-12.75", "variable.is_first_person*-14.31"],
+						"0.3333": ["variable.is_first_person*-121.36", "variable.is_first_person*-15.57", "variable.is_first_person*-9.8"],
+						"0.4167": ["variable.is_first_person*-94.73", "variable.is_first_person*-24.48", "variable.is_first_person*5.02"],
+						"0.5": ["variable.is_first_person*-75.1", "variable.is_first_person*-30.19", "variable.is_first_person*15.38"],
+						"0.5833": ["variable.is_first_person*-76.57", "variable.is_first_person*-26.93", "variable.is_first_person*12.3"],
+						"0.6667": ["variable.is_first_person*-86.38", "variable.is_first_person*-20.3", "variable.is_first_person*4.22"],
+						"0.7083": ["variable.is_first_person*-89.35", "variable.is_first_person*-18.19", "variable.is_first_person*1.88"],
+						"0.75": ["variable.is_first_person*-90", "variable.is_first_person*-17.56", "variable.is_first_person*1.47"],
+						"0.8333": ["variable.is_first_person*-89.94", "variable.is_first_person*-17.35", "variable.is_first_person*2.17"],
+						"0.9167": ["variable.is_first_person*-89.01", "variable.is_first_person*-17.84", "variable.is_first_person*3.76"],
+						"1.0": ["variable.is_first_person*-88.35", "variable.is_first_person*-18.19", "variable.is_first_person*4.88"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*-2", "variable.is_first_person*-4.5", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*-0.93", "variable.is_first_person*-2.35", "variable.is_first_person*-3.45"],
+						"0.125": ["variable.is_first_person*-0.4", "variable.is_first_person*-1.4", "variable.is_first_person*-2.6"],
+						"0.1667": ["variable.is_first_person*-0.15", "variable.is_first_person*-1.11", "variable.is_first_person*-1.94"],
+						"0.25": ["variable.is_first_person*0.19", "variable.is_first_person*-1.03", "variable.is_first_person*-0.7"],
+						"0.2917": ["variable.is_first_person*0.33", "variable.is_first_person*-1.02", "variable.is_first_person*-0.67"],
+						"0.3333": ["variable.is_first_person*0.48", "variable.is_first_person*-0.99", "variable.is_first_person*-1.2"],
+						"0.4167": ["variable.is_first_person*0.79", "variable.is_first_person*-0.99", "variable.is_first_person*-3.28"],
+						"0.5": ["variable.is_first_person*0.7", "variable.is_first_person*-0.9", "variable.is_first_person*-5"],
+						"0.5833": ["variable.is_first_person*-0.29", "variable.is_first_person*-0.55", "variable.is_first_person*-5.31"],
+						"0.6667": ["variable.is_first_person*-1.58", "variable.is_first_person*-0.13", "variable.is_first_person*-5.07"],
+						"0.7083": ["variable.is_first_person*-2", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.75": ["variable.is_first_person*-2.14", "variable.is_first_person*0.05", "variable.is_first_person*-5"],
+						"0.8333": ["variable.is_first_person*-2.19", "variable.is_first_person*0.06", "variable.is_first_person*-5"],
+						"0.9167": ["variable.is_first_person*-2.08", "variable.is_first_person*0.03", "variable.is_first_person*-5"],
+						"1.0": ["variable.is_first_person*-2", "variable.is_first_person*0", "variable.is_first_person*-5"]
+					},
+					"scale": "variable.is_first_person ? 0.8 : 1"
+				},
+				"rightItem": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*198.64", "variable.is_first_person*8.07", "variable.is_first_person*22.4"],
+						"0.0833": ["variable.is_first_person*205.78", "variable.is_first_person*6.71", "variable.is_first_person*24.62"],
+						"0.125": ["variable.is_first_person*198.64", "variable.is_first_person*8.07", "variable.is_first_person*22.4"],
+						"0.1667": ["variable.is_first_person*181.17", "variable.is_first_person*12.18", "variable.is_first_person*16.83"],
+						"0.25": ["variable.is_first_person*128.17", "variable.is_first_person*23.84", "variable.is_first_person*0.05"],
+						"0.2917": ["variable.is_first_person*102.3", "variable.is_first_person*26.46", "variable.is_first_person*-7.63"],
+						"0.3333": ["variable.is_first_person*77.52", "variable.is_first_person*24.53", "variable.is_first_person*-13.95"],
+						"0.4167": ["variable.is_first_person*29.23", "variable.is_first_person*14.23", "variable.is_first_person*-25.19"],
+						"0.4583": ["variable.is_first_person*12.64", "variable.is_first_person*10.57", "variable.is_first_person*-30.1"],
+						"0.5": ["variable.is_first_person*4.51", "variable.is_first_person*9.45", "variable.is_first_person*-34.73"],
+						"0.5833": ["variable.is_first_person*3.37", "variable.is_first_person*10.19", "variable.is_first_person*-42.58"],
+						"0.625": ["variable.is_first_person*3.64", "variable.is_first_person*10.57", "variable.is_first_person*-45.1"],
+						"0.6667": ["variable.is_first_person*3.25", "variable.is_first_person*10.57", "variable.is_first_person*-45.76"],
+						"0.75": ["variable.is_first_person*2.97", "variable.is_first_person*10.57", "variable.is_first_person*-46.21"],
+						"0.8333": ["variable.is_first_person*3.15", "variable.is_first_person*10.57", "variable.is_first_person*-45.92"],
+						"0.9167": ["variable.is_first_person*3.47", "variable.is_first_person*10.57", "variable.is_first_person*-45.39"],
+						"1.0": ["variable.is_first_person*3.64", "variable.is_first_person*10.57", "variable.is_first_person*-45.1"]
+					},
+					"position": ["variable.is_first_person*0.98", "variable.is_first_person*-0.53", "variable.is_first_person*-1"],
+					"scale": "variable.is_first_person ? 0.25 : 0.20"
+				},
+				"leftItem": {
+					"scale": 0
+				},
+				"nata": {
+					"rotation": ["variable.is_first_person*89.08", "variable.is_first_person*-15.51", "variable.is_first_person*-52.95"]
+				}
+			}
+		},
+		"animation.seal.drawleft.fpp": {
+			"loop": "hold_on_last_frame",
+			"animation_length": 1,
+			"bones": {
+				"root": {
+					"rotation": ["variable.is_first_person*0", "variable.is_first_person*180", "variable.is_first_person*0"]
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-65.35", "variable.is_first_person*18.19", "variable.is_first_person*-4.88"],
+						"0.0833": ["variable.is_first_person*-109.1", "variable.is_first_person*14.61", "variable.is_first_person*5.91"],
+						"0.125": ["variable.is_first_person*-127.73", "variable.is_first_person*13.07", "variable.is_first_person*10.82"],
+						"0.1667": ["variable.is_first_person*-133.81", "variable.is_first_person*12.24", "variable.is_first_person*13.33"],
+						"0.25": ["variable.is_first_person*-134.66", "variable.is_first_person*11.47", "variable.is_first_person*16.06"],
+						"0.2917": ["variable.is_first_person*-129.77", "variable.is_first_person*12.75", "variable.is_first_person*14.31"],
+						"0.3333": ["variable.is_first_person*-121.36", "variable.is_first_person*15.57", "variable.is_first_person*9.8"],
+						"0.4167": ["variable.is_first_person*-94.73", "variable.is_first_person*24.48", "variable.is_first_person*-5.02"],
+						"0.5": ["variable.is_first_person*-75.1", "variable.is_first_person*30.19", "variable.is_first_person*-15.38"],
+						"0.5833": ["variable.is_first_person*-76.57", "variable.is_first_person*26.93", "variable.is_first_person*-12.3"],
+						"0.6667": ["variable.is_first_person*-86.38", "variable.is_first_person*20.3", "variable.is_first_person*-4.22"],
+						"0.7083": ["variable.is_first_person*-89.35", "variable.is_first_person*18.19", "variable.is_first_person*-1.88"],
+						"0.75": ["variable.is_first_person*-90", "variable.is_first_person*17.56", "variable.is_first_person*-1.47"],
+						"0.8333": ["variable.is_first_person*-89.94", "variable.is_first_person*17.35", "variable.is_first_person*-2.17"],
+						"0.9167": ["variable.is_first_person*-89.01", "variable.is_first_person*17.84", "variable.is_first_person*-3.76"],
+						"1.0": ["variable.is_first_person*-88.35", "variable.is_first_person*18.19", "variable.is_first_person*-4.88"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*2", "variable.is_first_person*-4.5", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*0.93", "variable.is_first_person*-2.35", "variable.is_first_person*-3.45"],
+						"0.125": ["variable.is_first_person*0.4", "variable.is_first_person*-1.4", "variable.is_first_person*-2.6"],
+						"0.1667": ["variable.is_first_person*0.15", "variable.is_first_person*-1.11", "variable.is_first_person*-1.94"],
+						"0.25": ["variable.is_first_person*-0.19", "variable.is_first_person*-1.03", "variable.is_first_person*-0.7"],
+						"0.2917": ["variable.is_first_person*-0.33", "variable.is_first_person*-1.02", "variable.is_first_person*-0.67"],
+						"0.3333": ["variable.is_first_person*-0.48", "variable.is_first_person*-0.99", "variable.is_first_person*-1.2"],
+						"0.4167": ["variable.is_first_person*-0.79", "variable.is_first_person*-0.99", "variable.is_first_person*-3.28"],
+						"0.5": ["variable.is_first_person*-0.7", "variable.is_first_person*-0.9", "variable.is_first_person*-5"],
+						"0.5833": ["variable.is_first_person*0.29", "variable.is_first_person*-0.55", "variable.is_first_person*-5.31"],
+						"0.6667": ["variable.is_first_person*1.58", "variable.is_first_person*-0.13", "variable.is_first_person*-5.07"],
+						"0.7083": ["variable.is_first_person*2", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.75": ["variable.is_first_person*2.14", "variable.is_first_person*0.05", "variable.is_first_person*-5"],
+						"0.8333": ["variable.is_first_person*2.19", "variable.is_first_person*0.06", "variable.is_first_person*-5"],
+						"0.9167": ["variable.is_first_person*2.08", "variable.is_first_person*0.03", "variable.is_first_person*-5"],
+						"1.0": ["variable.is_first_person*2", "variable.is_first_person*0", "variable.is_first_person*-5"]
+					},
+					"scale": "variable.is_first_person ? 0.8 : 1"
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-47.97", "variable.is_first_person*-7.69", "variable.is_first_person*39.48"],
+						"0.0833": ["variable.is_first_person*-43.06", "variable.is_first_person*-8.59", "variable.is_first_person*41.33"],
+						"0.125": ["variable.is_first_person*-47.97", "variable.is_first_person*-7.69", "variable.is_first_person*39.48"],
+						"0.1667": ["variable.is_first_person*-54.71", "variable.is_first_person*-6.38", "variable.is_first_person*36.78"],
+						"0.25": ["variable.is_first_person*-76.25", "variable.is_first_person*-2.05", "variable.is_first_person*27.89"],
+						"0.3333": ["variable.is_first_person*-99.65", "variable.is_first_person*2.42", "variable.is_first_person*18.71"],
+						"0.4167": ["variable.is_first_person*-114.27", "variable.is_first_person*4.48", "variable.is_first_person*14.48"],
+						"0.5": ["variable.is_first_person*-114.39", "variable.is_first_person*2.42", "variable.is_first_person*18.71"],
+						"0.5833": ["variable.is_first_person*-106.27", "variable.is_first_person*-2.05", "variable.is_first_person*27.89"],
+						"0.6667": ["variable.is_first_person*-97.29", "variable.is_first_person*-6.38", "variable.is_first_person*36.78"],
+						"0.7083": ["variable.is_first_person*-94.78", "variable.is_first_person*-7.69", "variable.is_first_person*39.48"],
+						"0.75": ["variable.is_first_person*-93.75", "variable.is_first_person*-8.33", "variable.is_first_person*40.79"],
+						"0.8333": ["variable.is_first_person*-93.41", "variable.is_first_person*-8.54", "variable.is_first_person*41.23"],
+						"0.9167": ["variable.is_first_person*-94.21", "variable.is_first_person*-8.05", "variable.is_first_person*40.21"],
+						"1.0": ["variable.is_first_person*-94.78", "variable.is_first_person*-7.69", "variable.is_first_person*39.48"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*-2.67", "variable.is_first_person*-3.9", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*-2.74", "variable.is_first_person*-3.99", "variable.is_first_person*-5"],
+						"0.1667": ["variable.is_first_person*-2.76", "variable.is_first_person*-4.02", "variable.is_first_person*-5"],
+						"0.2083": ["variable.is_first_person*-2.67", "variable.is_first_person*-3.9", "variable.is_first_person*-5"],
+						"0.25": ["variable.is_first_person*-2.46", "variable.is_first_person*-3.63", "variable.is_first_person*-5"],
+						"0.3333": ["variable.is_first_person*-1.79", "variable.is_first_person*-2.82", "variable.is_first_person*-5"],
+						"0.4167": ["variable.is_first_person*-1.24", "variable.is_first_person*-2.02", "variable.is_first_person*-5"],
+						"0.5": ["variable.is_first_person*-1.14", "variable.is_first_person*-1.79", "variable.is_first_person*-5"],
+						"0.5833": ["variable.is_first_person*-1.08", "variable.is_first_person*-1.57", "variable.is_first_person*-5"],
+						"0.6667": ["variable.is_first_person*-1.04", "variable.is_first_person*-1.36", "variable.is_first_person*-5"],
+						"0.75": ["variable.is_first_person*-1.02", "variable.is_first_person*-1.16", "variable.is_first_person*-5"],
+						"0.8333": ["variable.is_first_person*-1.02", "variable.is_first_person*-0.98", "variable.is_first_person*-5"],
+						"0.9167": ["variable.is_first_person*-1.01", "variable.is_first_person*-0.84", "variable.is_first_person*-5"],
+						"1.0": ["variable.is_first_person*-1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"]
+					},
+					"scale": ["variable.is_first_person ? 0.8 : 1", 1, "variable.is_first_person ? 0.8 : 1"]
+				},
+				"rightItem": {
+					"scale": 0
+				},
+				"leftItem": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*198.64", "variable.is_first_person*-8.07", "variable.is_first_person*-22.4"],
+						"0.0833": ["variable.is_first_person*205.78", "variable.is_first_person*-6.71", "variable.is_first_person*-24.62"],
+						"0.125": ["variable.is_first_person*198.64", "variable.is_first_person*-8.07", "variable.is_first_person*-22.4"],
+						"0.1667": ["variable.is_first_person*181.17", "variable.is_first_person*-12.18", "variable.is_first_person*-16.83"],
+						"0.25": ["variable.is_first_person*128.17", "variable.is_first_person*-23.84", "variable.is_first_person*-0.05"],
+						"0.2917": ["variable.is_first_person*102.3", "variable.is_first_person*-26.46", "variable.is_first_person*7.63"],
+						"0.3333": ["variable.is_first_person*77.52", "variable.is_first_person*-24.53", "variable.is_first_person*13.95"],
+						"0.4167": ["variable.is_first_person*29.23", "variable.is_first_person*-14.23", "variable.is_first_person*25.19"],
+						"0.4583": ["variable.is_first_person*12.64", "variable.is_first_person*-10.57", "variable.is_first_person*30.1"],
+						"0.5": ["variable.is_first_person*4.51", "variable.is_first_person*-9.45", "variable.is_first_person*34.73"],
+						"0.5833": ["variable.is_first_person*3.37", "variable.is_first_person*-10.19", "variable.is_first_person*42.58"],
+						"0.625": ["variable.is_first_person*3.64", "variable.is_first_person*-10.57", "variable.is_first_person*45.1"],
+						"0.6667": ["variable.is_first_person*3.25", "variable.is_first_person*-10.57", "variable.is_first_person*45.76"],
+						"0.75": ["variable.is_first_person*2.97", "variable.is_first_person*-10.57", "variable.is_first_person*46.21"],
+						"0.8333": ["variable.is_first_person*3.15", "variable.is_first_person*-10.57", "variable.is_first_person*45.92"],
+						"0.9167": ["variable.is_first_person*3.47", "variable.is_first_person*-10.57", "variable.is_first_person*45.39"],
+						"1.0": ["variable.is_first_person*3.64", "variable.is_first_person*-10.57", "variable.is_first_person*45.1"]
+					},
+					"position": ["variable.is_first_person*-0.98", "variable.is_first_person*-0.53", "variable.is_first_person*-1"],
+					"scale": "variable.is_first_person ? 0.25 : 0.20"
+				},
+				"nata2": {
+					"rotation": ["variable.is_first_person*89.08", "variable.is_first_person*15.51", "variable.is_first_person*52.95"]
+				}
+			}
+		},
+		"animation.seal.idle.fpp": {
+			"loop": true,
+			"animation_length": 12.375,
+			"bones": {
+				"root": {
+					"rotation": [0, 180, 0]
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": [-94.78, 7.69, -39.48],
+						"0.125": [-94.55, 7.24, -40.84],
+						"0.25": [-94.21, 6.56, -42.88],
+						"0.375": [-93.8, 5.74, -45.33],
+						"0.5": [-93.37, 4.88, -47.92],
+						"0.625": [-92.96, 4.06, -50.39],
+						"0.75": [-92.61, 3.36, -52.49],
+						"0.875": [-92.37, 2.87, -53.94],
+						"1.0": [-92.28, 2.69, -54.48],
+						"1.125": [-92.49, 3.02, -54.34],
+						"1.25": [-93.02, 3.84, -53.74],
+						"1.375": [-93.69, 4.94, -52.41],
+						"1.5": [-94.34, 6.08, -50.11],
+						"1.625": [-94.79, 7.06, -46.58],
+						"1.75": [-94.86, 7.63, -41.54],
+						"1.7917": [-94.78, 7.69, -39.48],
+						"1.875": [-94.29, 7.64, -33.14],
+						"2.0": [-92.96, 7.17, -20.13],
+						"2.125": [-91.25, 6.38, -5.04],
+						"2.25": [-89.55, 5.39, 9.78],
+						"2.375": [-88.24, 4.35, 22],
+						"2.4583": [-87.78, 3.69, 27.52],
+						"2.5": [-87.69, 3.3, 29.67],
+						"2.625": [-87.94, 1.84, 33.42],
+						"2.75": [-88.72, 0.22, 33.9],
+						"2.875": [-89.7, -1.23, 32.02],
+						"3.0": [-90.57, -2.17, 28.76],
+						"3.0417": [-90.78, -2.31, 27.52],
+						"3.125": [-91.04, -2.38, 24.87],
+						"3.25": [-91.32, -2.22, 19.1],
+						"3.375": [-91.55, -1.76, 12.04],
+						"3.5": [-91.82, -1.02, 4.62],
+						"3.625": [-92.2, -0.03, -2.2],
+						"3.75": [-92.78, 1.19, -7.48],
+						"3.875": [-93.79, 3.16, -11.62],
+						"4.0": [-95.08, 5.77, -14.7],
+						"4.125": [-96.48, 8.53, -16.96],
+						"4.25": [-97.77, 11, -18.64],
+						"4.375": [-98.78, 12.69, -19.98],
+						"4.5": [-99.37, 13.4, -20.75],
+						"4.625": [-99.74, 13.53, -20.9],
+						"4.75": [-99.98, 13.31, -20.65],
+						"4.875": [-100.23, 12.96, -20.27],
+						"5.0": [-100.61, 12.71, -20],
+						"5.0417": [-100.78, 12.69, -19.98],
+						"5.125": [-101, 12.7, -20.01],
+						"5.25": [-101.41, 12.72, -20.14],
+						"5.375": [-101.89, 12.76, -20.34],
+						"5.5": [-102.4, 12.8, -20.57],
+						"5.625": [-102.92, 12.84, -20.78],
+						"5.75": [-103.43, 12.87, -20.94],
+						"5.875": [-103.89, 12.88, -21],
+						"6.0": [-104.28, 12.87, -20.92],
+						"6.125": [-104.58, 12.82, -20.67],
+						"6.25": [-104.75, 12.73, -20.19],
+						"6.2917": [-104.78, 12.69, -19.98],
+						"6.375": [-103.9, 12.03, -16.43],
+						"6.5": [-101.8, 10.11, -6.23],
+						"6.625": [-102.02, 8.35, 3.11],
+						"6.75": [-102.72, 6.12, 14.99],
+						"6.875": [-103.09, 4.27, 24.66],
+						"6.9583": [-102.78, 3.69, 27.52],
+						"7.0": [-102.53, 3.66, 27.65],
+						"7.125": [-101.35, 4, 26.51],
+						"7.25": [-99.73, 4.8, 23.35],
+						"7.375": [-97.95, 5.81, 18.54],
+						"7.5": [-96.3, 6.81, 12.46],
+						"7.625": [-95.05, 7.54, 5.48],
+						"7.6667": [-94.78, 7.69, 3.02],
+						"7.75": [-94.39, 7.88, -3.31],
+						"7.875": [-94.19, 7.99, -15.71],
+						"8.0": [-94.28, 7.94, -29.61],
+						"8.125": [-94.51, 7.83, -42.76],
+						"8.25": [-94.72, 7.72, -52.95],
+						"8.3333": [-94.78, 7.69, -56.98],
+						"8.375": [-94.77, 7.69, -57.72],
+						"8.5": [-94.74, 7.72, -58.35],
+						"8.625": [-94.69, 7.75, -57.02],
+						"8.75": [-94.64, 7.79, -54.3],
+						"8.875": [-94.59, 7.83, -50.73],
+						"9.0": [-94.57, 7.84, -46.89],
+						"9.125": [-94.6, 7.82, -43.32],
+						"9.25": [-94.68, 7.76, -40.57],
+						"9.3333": [-94.78, 7.69, -39.48],
+						"9.375": [-94.84, 7.65, -39.16],
+						"9.5": [-95.15, 7.48, -38.56],
+						"9.625": [-95.57, 7.26, -38.38],
+						"9.75": [-96.06, 7.01, -38.51],
+						"9.875": [-96.56, 6.74, -38.82],
+						"10.0": [-97.01, 6.46, -39.2],
+						"10.125": [-97.36, 6.18, -39.51],
+						"10.25": [-97.55, 5.92, -39.65],
+						"10.375": [-97.53, 5.69, -39.48],
+						"10.5": [-97.29, 5.5, -39.07],
+						"10.625": [-96.87, 5.28, -38.47],
+						"10.75": [-96.3, 5.05, -37.74],
+						"10.875": [-95.63, 4.81, -36.94],
+						"11.0": [-94.92, 4.6, -36.1],
+						"11.125": [-94.21, 4.41, -35.3],
+						"11.25": [-93.54, 4.26, -34.59],
+						"11.375": [-92.96, 4.16, -34.01],
+						"11.5": [-92.53, 4.14, -33.62],
+						"11.625": [-92.28, 4.19, -33.48],
+						"11.75": [-92.28, 4.52, -33.86],
+						"11.875": [-92.63, 5.12, -34.81],
+						"12.0": [-93.2, 5.85, -36.11],
+						"12.125": [-93.84, 6.6, -37.48],
+						"12.25": [-94.42, 7.25, -38.69],
+						"12.375": [-94.78, 7.69, -39.48]
+					},
+					"position": {
+						"0.0": [1, -0.73, -5],
+						"0.125": [1, -0.73, -4.97],
+						"0.25": [1, -0.73, -4.95],
+						"0.375": [1, -0.73, -4.91],
+						"0.5": [1, -0.73, -4.88],
+						"0.625": [1, -0.73, -4.84],
+						"0.75": [1, -0.73, -4.8],
+						"0.875": [1, -0.73, -4.75],
+						"1.0": [1, -0.73, -4.71],
+						"1.125": [1, -0.73, -4.66],
+						"1.25": [1, -0.73, -4.61],
+						"1.375": [1, -0.73, -4.55],
+						"1.5": [1, -0.73, -4.5],
+						"1.625": [1, -0.73, -4.45],
+						"1.75": [1, -0.73, -4.39],
+						"1.875": [1, -0.73, -4.33],
+						"2.0": [1, -0.73, -4.27],
+						"2.125": [1, -0.73, -4.22],
+						"2.25": [1, -0.73, -4.16],
+						"2.375": [1, -0.73, -4.1],
+						"2.5": [1, -0.73, -4.04],
+						"2.625": [1, -0.73, -3.99],
+						"2.75": [1, -0.73, -3.93],
+						"2.875": [1, -0.73, -3.87],
+						"3.0": [1, -0.73, -3.82],
+						"3.125": [1, -0.73, -3.77],
+						"3.25": [1, -0.73, -3.72],
+						"3.375": [1, -0.73, -3.67],
+						"3.5": [1, -0.73, -3.62],
+						"3.625": [1, -0.73, -3.58],
+						"3.75": [1, -0.73, -3.54],
+						"3.875": [1, -0.73, -3.5],
+						"4.0": [1, -0.73, -3.46],
+						"4.125": [1, -0.73, -3.43],
+						"4.25": [1, -0.73, -3.4],
+						"4.375": [1, -0.73, -3.37],
+						"4.5": [1, -0.73, -3.33],
+						"4.625": [1, -0.73, -3.29],
+						"4.75": [1, -0.73, -3.27],
+						"4.875": [1, -0.73, -3.26],
+						"5.0": [1, -0.73, -3.25],
+						"5.125": [1, -0.73, -3.26],
+						"5.25": [1, -0.73, -3.26],
+						"5.375": [1, -0.73, -3.28],
+						"5.5": [1, -0.73, -3.29],
+						"5.625": [1, -0.73, -3.31],
+						"5.75": [1, -0.73, -3.32],
+						"5.875": [1, -0.73, -3.34],
+						"6.0": [1, -0.73, -3.35],
+						"6.125": [1, -0.73, -3.36],
+						"6.25": [1, -0.73, -3.37],
+						"6.2917": [1, -0.73, -3.37],
+						"6.375": [1, -0.73, -3.36],
+						"6.5": [1, -0.73, -3.32],
+						"6.625": [1, -0.73, -3.27],
+						"6.75": [1, -0.73, -3.25],
+						"6.875": [1, -0.73, -3.3],
+						"6.9583": [1, -0.73, -3.37],
+						"7.0": [1, -0.73, -3.43],
+						"7.125": [1, -0.73, -3.68],
+						"7.25": [1, -0.73, -4.01],
+						"7.375": [1, -0.73, -4.37],
+						"7.5": [1, -0.73, -4.7],
+						"7.625": [1, -0.73, -4.94],
+						"7.6667": [1, -0.73, -5],
+						"7.75": [1, -0.72, -5.09],
+						"7.875": [1, -0.72, -5.12],
+						"8.0": [1, -0.72, -5.06],
+						"8.125": [1, -0.72, -5.01],
+						"8.1667": [1, -0.73, -5],
+						"8.25": [1, -0.72, -5],
+						"8.375": [1, -0.72, -5],
+						"8.5": [1, -0.72, -5],
+						"8.625": [1, -0.72, -5],
+						"8.75": [1, -0.72, -5],
+						"8.875": [1, -0.72, -5],
+						"9.0": [1, -0.72, -5],
+						"9.0417": [1, -0.73, -5],
+						"9.125": [1, -0.73, -5],
+						"9.25": [1, -0.73, -5],
+						"9.375": [1, -0.73, -5],
+						"9.5": [1, -0.73, -5],
+						"9.625": [1, -0.73, -5],
+						"9.75": [1, -0.73, -5],
+						"9.875": [1, -0.73, -5],
+						"10.0": [1, -0.73, -5],
+						"10.125": [1, -0.73, -5],
+						"10.25": [1, -0.73, -5],
+						"10.375": [1, -0.73, -5],
+						"10.5": [1, -0.73, -5],
+						"10.625": [1, -0.73, -5],
+						"10.75": [1, -0.73, -5],
+						"10.875": [1, -0.73, -5],
+						"11.0": [1, -0.73, -5],
+						"11.125": [1, -0.73, -5],
+						"11.25": [1, -0.73, -5],
+						"11.375": [1, -0.73, -5],
+						"11.5": [1, -0.73, -5],
+						"11.625": [1, -0.73, -5],
+						"11.75": [1, -0.73, -5],
+						"11.875": [1, -0.73, -5],
+						"12.0": [1, -0.73, -5],
+						"12.125": [1, -0.73, -5],
+						"12.25": [1, -0.73, -5],
+						"12.375": [1, -0.73, -5]
+					},
+					"scale": ["variable.is_first_person ? 0.8 : 1", 1, "variable.is_first_person ? 0.8 : 1"]
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": [-88.35, -18.19, 4.88],
+						"0.125": [-88.25, -18.19, 5.03],
+						"0.25": [-88.08, -18.19, 5.3],
+						"0.375": [-87.88, -18.19, 5.63],
+						"0.5": [-87.66, -18.19, 6],
+						"0.625": [-87.43, -18.19, 6.37],
+						"0.75": [-87.21, -18.19, 6.71],
+						"0.875": [-87.02, -18.19, 6.96],
+						"1.0": [-86.87, -18.19, 7.1],
+						"1.125": [-86.79, -18.19, 7.09],
+						"1.25": [-86.8, -18.19, 6.89],
+						"1.3333": [-86.85, -18.19, 6.63],
+						"1.375": [-86.92, -18.21, 6.28],
+						"1.5": [-87.3, -18.46, 4.03],
+						"1.625": [-87.87, -18.88, 0.62],
+						"1.75": [-88.55, -19.32, -3.14],
+						"1.875": [-89.26, -19.62, -6.41],
+						"2.0": [-89.93, -19.63, -8.38],
+						"2.125": [-90.49, -19.21, -8.23],
+						"2.25": [-90.85, -18.19, -5.12],
+						"2.375": [-90.99, -16.73, 0.4],
+						"2.5": [-91.02, -14.69, 8.55],
+						"2.625": [-90.97, -12.24, 18.61],
+						"2.75": [-90.87, -9.53, 29.84],
+						"2.875": [-90.73, -6.75, 41.5],
+						"3.0": [-90.59, -4.06, 52.87],
+						"3.125": [-90.46, -1.62, 63.21],
+						"3.25": [-90.38, 0.39, 71.79],
+						"3.375": [-90.35, 1.81, 77.88],
+						"3.5": [-90.39, 2.69, 81.84],
+						"3.625": [-90.45, 3.03, 83.68],
+						"3.75": [-90.55, 2.95, 83.91],
+						"3.875": [-90.66, 2.6, 82.99],
+						"4.0": [-90.78, 2.09, 81.42],
+						"4.125": [-90.9, 1.58, 79.68],
+						"4.25": [-91.01, 1.19, 78.26],
+						"4.375": [-91.1, 1.06, 77.63],
+						"4.5": [-91.22, 1.22, 77.55],
+						"4.625": [-91.33, 1.53, 77.49],
+						"4.75": [-91.43, 1.89, 77.39],
+						"4.875": [-91.52, 2.22, 77.23],
+						"5.0": [-91.61, 2.44, 76.95],
+						"5.0417": [-91.63, 2.48, 76.83],
+						"5.125": [-91.66, 2.48, 76.67],
+						"5.25": [-91.74, 2.42, 76.36],
+						"5.375": [-91.84, 2.3, 75.99],
+						"5.5": [-91.95, 2.15, 75.59],
+						"5.625": [-92.05, 1.98, 75.16],
+						"5.75": [-92.13, 1.82, 74.74],
+						"5.875": [-92.17, 1.69, 74.33],
+						"6.0": [-92.15, 1.62, 73.96],
+						"6.125": [-92.08, 1.63, 73.66],
+						"6.25": [-91.92, 1.75, 73.43],
+						"6.2917": [-91.85, 1.81, 73.38],
+						"6.375": [-90.88, 2.9, 73.18],
+						"6.5": [-88.65, 5.4, 73.51],
+						"6.5833": [-86.98, 6.81, 73.96],
+						"6.625": [-86.28, 7.4, 74.54],
+						"6.75": [-83.76, 10.15, 78.66],
+						"6.875": [-81.38, 11.32, 80.55],
+						"6.9583": [-80.35, 9.31, 76.88],
+						"7.0": [-80.2, 8.18, 74.83],
+						"7.125": [-80.09, 3.02, 65.54],
+						"7.25": [-80.31, -3.93, 53.1],
+						"7.375": [-80.66, -11.55, 39.53],
+						"7.5": [-80.94, -18.73, 26.87],
+						"7.625": [-80.95, -24.35, 17.13],
+						"7.6667": [-80.85, -25.69, 14.88],
+						"7.75": [-80.13, -28.48, 10.86],
+						"7.875": [-78.22, -30.87, 9.13],
+						"8.0": [-76.38, -31.54, 10.08],
+						"8.125": [-75.81, -31.04, 10.88],
+						"8.1667": [-76.1, -30.69, 10.63],
+						"8.25": [-76.86, -30.04, 10.06],
+						"8.375": [-78.77, -28.37, 9.01],
+						"8.5": [-81.32, -26.12, 7.84],
+						"8.625": [-84.17, -23.57, 6.66],
+						"8.75": [-86.99, -21.02, 5.59],
+						"8.875": [-89.45, -18.76, 4.73],
+						"9.0": [-91.22, -17.08, 4.21],
+						"9.0417": [-91.6, -16.69, 4.13],
+						"9.125": [-92.09, -16.14, 4.14],
+						"9.25": [-92.34, -15.7, 4.51],
+						"9.375": [-92.13, -15.61, 5.18],
+						"9.5": [-91.6, -15.77, 6.03],
+						"9.625": [-90.91, -16.08, 6.92],
+						"9.75": [-90.21, -16.41, 7.71],
+						"9.875": [-89.62, -16.66, 8.25],
+						"9.9167": [-89.48, -16.71, 8.36],
+						"10.0": [-89.26, -16.78, 8.47],
+						"10.125": [-88.86, -16.93, 8.56],
+						"10.25": [-88.42, -17.11, 8.57],
+						"10.375": [-87.96, -17.31, 8.51],
+						"10.5": [-87.51, -17.52, 8.39],
+						"10.625": [-87.09, -17.73, 8.23],
+						"10.75": [-86.74, -17.92, 8.04],
+						"10.875": [-86.49, -18.08, 7.84],
+						"11.0": [-86.35, -18.19, 7.63],
+						"11.125": [-86.35, -18.25, 7.45],
+						"11.25": [-86.43, -18.28, 7.22],
+						"11.375": [-86.58, -18.3, 6.95],
+						"11.5": [-86.79, -18.3, 6.67],
+						"11.625": [-87.03, -18.29, 6.36],
+						"11.75": [-87.29, -18.28, 6.06],
+						"11.875": [-87.56, -18.26, 5.77],
+						"12.0": [-87.81, -18.23, 5.49],
+						"12.125": [-88.04, -18.21, 5.24],
+						"12.25": [-88.23, -18.2, 5.04],
+						"12.375": [-88.35, -18.19, 4.88]
+					},
+					"position": [-2, 0, -5],
+					"scale": "variable.is_first_person ? 0.8 : 1"
+				},
+				"rightItem": {
+					"rotation": {
+						"0.0": [3.64, 10.57, -45.1],
+						"0.125": [3.64, 10.57, -45.1],
+						"0.25": [3.64, 10.57, -45.1],
+						"0.375": [3.64, 10.57, -45.1],
+						"0.5": [3.64, 10.57, -45.1],
+						"0.625": [3.64, 10.57, -45.1],
+						"0.75": [3.64, 10.57, -45.1],
+						"0.875": [3.64, 10.57, -45.1],
+						"1.0": [3.64, 10.57, -45.1],
+						"1.125": [3.64, 10.57, -45.1],
+						"1.25": [3.64, 10.57, -45.1],
+						"1.375": [3.64, 10.57, -45.1],
+						"1.5": [3.64, 10.57, -45.1],
+						"1.625": [3.64, 10.57, -45.1],
+						"1.75": [3.64, 10.57, -45.1],
+						"1.7917": [3.64, 10.57, -45.1],
+						"1.875": [3.5, 10.53, -45.35],
+						"2.0": [3.07, 10.43, -46.13],
+						"2.125": [2.91, 10.39, -46.41],
+						"2.25": [3.64, 10.57, -45.1],
+						"2.375": [4.37, 10.78, -43.76],
+						"2.5": [5.37, 11.13, -41.89],
+						"2.625": [6.57, 11.55, -39.62],
+						"2.75": [7.89, 12.01, -37.14],
+						"2.875": [9.27, 12.45, -34.58],
+						"3.0": [10.62, 12.81, -32.12],
+						"3.125": [11.87, 13.05, -29.91],
+						"3.25": [12.95, 13.12, -28.12],
+						"3.375": [13.79, 12.97, -26.89],
+						"3.5": [14.45, 12.46, -26.2],
+						"3.625": [14.94, 11.64, -26.05],
+						"3.75": [15.27, 10.59, -26.3],
+						"3.875": [15.49, 9.43, -26.83],
+						"4.0": [15.64, 8.24, -27.5],
+						"4.125": [15.74, 7.13, -28.19],
+						"4.25": [15.82, 6.19, -28.75],
+						"4.375": [15.93, 5.52, -29.06],
+						"4.5": [16, 5.3, -29.13],
+						"4.625": [16.04, 5.14, -29.18],
+						"4.75": [16.07, 5.04, -29.2],
+						"4.875": [16.09, 4.99, -29.22],
+						"5.0": [16.09, 4.98, -29.22],
+						"5.125": [16.09, 5, -29.22],
+						"5.25": [16.08, 5.04, -29.21],
+						"5.375": [16.06, 5.09, -29.19],
+						"5.5": [16.04, 5.15, -29.17],
+						"5.625": [16.02, 5.2, -29.16],
+						"5.75": [15.99, 5.24, -29.15],
+						"5.875": [15.97, 5.26, -29.14],
+						"6.0": [15.95, 5.25, -29.14],
+						"6.125": [15.94, 5.19, -29.16],
+						"6.25": [15.93, 5.09, -29.19],
+						"6.2917": [15.93, 5.05, -29.2],
+						"6.375": [16, 4.61, -29.2],
+						"6.5": [16.32, 3.57, -29.03],
+						"6.625": [16.66, 2.37, -28.87],
+						"6.75": [16.78, 1.34, -28.97],
+						"6.875": [16.45, 0.84, -29.57],
+						"6.9583": [15.86, 0.96, -30.37],
+						"7.0": [15.44, 1.18, -30.9],
+						"7.125": [13.56, 2.48, -33.21],
+						"7.25": [11.09, 4.42, -36.2],
+						"7.375": [8.41, 6.61, -39.41],
+						"7.5": [5.93, 8.68, -42.36],
+						"7.625": [4.06, 10.23, -44.6],
+						"7.6667": [3.64, 10.57, -45.1],
+						"7.75": [2.93, 11.12, -45.95],
+						"7.875": [2.77, 11.25, -46.15],
+						"8.0": [3.19, 10.92, -45.65],
+						"8.125": [3.6, 10.6, -45.15],
+						"8.1667": [3.64, 10.57, -45.1],
+						"8.25": [3.64, 10.57, -45.1],
+						"8.375": [3.64, 10.57, -45.1],
+						"8.5": [3.64, 10.57, -45.1],
+						"8.625": [3.64, 10.57, -45.1],
+						"8.75": [3.64, 10.57, -45.1],
+						"8.875": [3.64, 10.57, -45.1],
+						"9.0": [3.64, 10.57, -45.1],
+						"9.0417": [3.64, 10.57, -45.1],
+						"9.125": [3.64, 10.57, -45.1],
+						"9.25": [3.64, 10.57, -45.1],
+						"9.375": [3.64, 10.57, -45.1],
+						"9.5": [3.64, 10.57, -45.1],
+						"9.625": [3.64, 10.57, -45.1],
+						"9.75": [3.64, 10.57, -45.1],
+						"9.875": [3.64, 10.57, -45.1],
+						"10.0": [3.64, 10.57, -45.1],
+						"10.125": [3.64, 10.57, -45.1],
+						"10.25": [3.64, 10.57, -45.1],
+						"10.375": [3.64, 10.57, -45.1],
+						"10.5": [3.64, 10.57, -45.1],
+						"10.625": [3.64, 10.57, -45.1],
+						"10.75": [3.64, 10.57, -45.1],
+						"10.875": [3.64, 10.57, -45.1],
+						"11.0": [3.64, 10.57, -45.1],
+						"11.125": [3.64, 10.57, -45.1],
+						"11.25": [3.64, 10.57, -45.1],
+						"11.375": [3.64, 10.57, -45.1],
+						"11.5": [3.64, 10.57, -45.1],
+						"11.625": [3.64, 10.57, -45.1],
+						"11.75": [3.64, 10.57, -45.1],
+						"11.875": [3.64, 10.57, -45.1],
+						"12.0": [3.64, 10.57, -45.1],
+						"12.125": [3.64, 10.57, -45.1],
+						"12.25": [3.64, 10.57, -45.1],
+						"12.375": [3.64, 10.57, -45.1]
+					},
+					"position": [0.98, -0.53, -1],
+					"scale": "variable.is_first_person ? 0.25 : 0.2"
+				},
+				"nata": {
+					"rotation": [89.08, -15.51, -52.95]
+				},
+				"leftItem": {
+					"scale": 0
+				}
+			}
+		},
+		"animation.seal.idleleft.fpp": {
+			"loop": true,
+			"animation_length": 12.375,
+			"bones": {
+				"root": {
+					"rotation": [0, 180, 0]
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": [-88.35, 18.19, -4.88],
+						"0.125": [-88.25, 18.19, -5.03],
+						"0.25": [-88.08, 18.19, -5.3],
+						"0.375": [-87.88, 18.19, -5.63],
+						"0.5": [-87.66, 18.19, -6],
+						"0.625": [-87.43, 18.19, -6.37],
+						"0.75": [-87.21, 18.19, -6.71],
+						"0.875": [-87.02, 18.19, -6.96],
+						"1.0": [-86.87, 18.19, -7.1],
+						"1.125": [-86.79, 18.19, -7.09],
+						"1.25": [-86.8, 18.19, -6.89],
+						"1.3333": [-86.85, 18.19, -6.63],
+						"1.375": [-86.92, 18.21, -6.28],
+						"1.5": [-87.3, 18.46, -4.03],
+						"1.625": [-87.87, 18.88, -0.62],
+						"1.75": [-88.55, 19.32, 3.14],
+						"1.875": [-89.26, 19.62, 6.41],
+						"2.0": [-89.93, 19.63, 8.38],
+						"2.125": [-90.49, 19.21, 8.23],
+						"2.25": [-90.85, 18.19, 5.12],
+						"2.375": [-90.99, 16.73, -0.4],
+						"2.5": [-91.02, 14.69, -8.55],
+						"2.625": [-90.97, 12.24, -18.61],
+						"2.75": [-90.87, 9.53, -29.84],
+						"2.875": [-90.73, 6.75, -41.5],
+						"3.0": [-90.59, 4.06, -52.87],
+						"3.125": [-90.46, 1.62, -63.21],
+						"3.25": [-90.38, -0.39, -71.79],
+						"3.375": [-90.35, -1.81, -77.88],
+						"3.5": [-90.39, -2.69, -81.84],
+						"3.625": [-90.45, -3.03, -83.68],
+						"3.75": [-90.55, -2.95, -83.91],
+						"3.875": [-90.66, -2.6, -82.99],
+						"4.0": [-90.78, -2.09, -81.42],
+						"4.125": [-90.9, -1.58, -79.68],
+						"4.25": [-91.01, -1.19, -78.26],
+						"4.375": [-91.1, -1.06, -77.63],
+						"4.5": [-91.22, -1.22, -77.55],
+						"4.625": [-91.33, -1.53, -77.49],
+						"4.75": [-91.43, -1.89, -77.39],
+						"4.875": [-91.52, -2.22, -77.23],
+						"5.0": [-91.61, -2.44, -76.95],
+						"5.0417": [-91.63, -2.48, -76.83],
+						"5.125": [-91.66, -2.48, -76.67],
+						"5.25": [-91.74, -2.42, -76.36],
+						"5.375": [-91.84, -2.3, -75.99],
+						"5.5": [-91.95, -2.15, -75.59],
+						"5.625": [-92.05, -1.98, -75.16],
+						"5.75": [-92.13, -1.82, -74.74],
+						"5.875": [-92.17, -1.69, -74.33],
+						"6.0": [-92.15, -1.62, -73.96],
+						"6.125": [-92.08, -1.63, -73.66],
+						"6.25": [-91.92, -1.75, -73.43],
+						"6.2917": [-91.85, -1.81, -73.38],
+						"6.375": [-90.88, -2.9, -73.18],
+						"6.5": [-88.65, -5.4, -73.51],
+						"6.5833": [-86.98, -6.81, -73.96],
+						"6.625": [-86.28, -7.4, -74.54],
+						"6.75": [-83.76, -10.15, -78.66],
+						"6.875": [-81.38, -11.32, -80.55],
+						"6.9583": [-80.35, -9.31, -76.88],
+						"7.0": [-80.2, -8.18, -74.83],
+						"7.125": [-80.09, -3.02, -65.54],
+						"7.25": [-80.31, 3.93, -53.1],
+						"7.375": [-80.66, 11.55, -39.53],
+						"7.5": [-80.94, 18.73, -26.87],
+						"7.625": [-80.95, 24.35, -17.13],
+						"7.6667": [-80.85, 25.69, -14.88],
+						"7.75": [-80.13, 28.48, -10.86],
+						"7.875": [-78.22, 30.87, -9.13],
+						"8.0": [-76.38, 31.54, -10.08],
+						"8.125": [-75.81, 31.04, -10.88],
+						"8.1667": [-76.1, 30.69, -10.63],
+						"8.25": [-76.86, 30.04, -10.06],
+						"8.375": [-78.77, 28.37, -9.01],
+						"8.5": [-81.32, 26.12, -7.84],
+						"8.625": [-84.17, 23.57, -6.66],
+						"8.75": [-86.99, 21.02, -5.59],
+						"8.875": [-89.45, 18.76, -4.73],
+						"9.0": [-91.22, 17.08, -4.21],
+						"9.0417": [-91.6, 16.69, -4.13],
+						"9.125": [-92.09, 16.14, -4.14],
+						"9.25": [-92.34, 15.7, -4.51],
+						"9.375": [-92.13, 15.61, -5.18],
+						"9.5": [-91.6, 15.77, -6.03],
+						"9.625": [-90.91, 16.08, -6.92],
+						"9.75": [-90.21, 16.41, -7.71],
+						"9.875": [-89.62, 16.66, -8.25],
+						"9.9167": [-89.48, 16.71, -8.36],
+						"10.0": [-89.26, 16.78, -8.47],
+						"10.125": [-88.86, 16.93, -8.56],
+						"10.25": [-88.42, 17.11, -8.57],
+						"10.375": [-87.96, 17.31, -8.51],
+						"10.5": [-87.51, 17.52, -8.39],
+						"10.625": [-87.09, 17.73, -8.23],
+						"10.75": [-86.74, 17.92, -8.04],
+						"10.875": [-86.49, 18.08, -7.84],
+						"11.0": [-86.35, 18.19, -7.63],
+						"11.125": [-86.35, 18.25, -7.45],
+						"11.25": [-86.43, 18.28, -7.22],
+						"11.375": [-86.58, 18.3, -6.95],
+						"11.5": [-86.79, 18.3, -6.67],
+						"11.625": [-87.03, 18.29, -6.36],
+						"11.75": [-87.29, 18.28, -6.06],
+						"11.875": [-87.56, 18.26, -5.77],
+						"12.0": [-87.81, 18.23, -5.49],
+						"12.125": [-88.04, 18.21, -5.24],
+						"12.25": [-88.23, 18.2, -5.04],
+						"12.375": [-88.35, 18.19, -4.88]
+					},
+					"position": [2, 0, -5],
+					"scale": "variable.is_first_person ? 0.8 : 1"
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": [-94.78, -7.69, 39.48],
+						"0.125": [-94.55, -7.24, 40.84],
+						"0.25": [-94.21, -6.56, 42.88],
+						"0.375": [-93.8, -5.74, 45.33],
+						"0.5": [-93.37, -4.88, 47.92],
+						"0.625": [-92.96, -4.06, 50.39],
+						"0.75": [-92.61, -3.36, 52.49],
+						"0.875": [-92.37, -2.87, 53.94],
+						"1.0": [-92.28, -2.69, 54.48],
+						"1.125": [-92.49, -3.02, 54.34],
+						"1.25": [-93.02, -3.84, 53.74],
+						"1.375": [-93.69, -4.94, 52.41],
+						"1.5": [-94.34, -6.08, 50.11],
+						"1.625": [-94.79, -7.06, 46.58],
+						"1.75": [-94.86, -7.63, 41.54],
+						"1.7917": [-94.78, -7.69, 39.48],
+						"1.875": [-94.29, -7.64, 33.14],
+						"2.0": [-92.96, -7.17, 20.13],
+						"2.125": [-91.25, -6.38, 5.04],
+						"2.25": [-89.55, -5.39, -9.78],
+						"2.375": [-88.24, -4.35, -22],
+						"2.4583": [-87.78, -3.69, -27.52],
+						"2.5": [-87.69, -3.3, -29.67],
+						"2.625": [-87.94, -1.84, -33.42],
+						"2.75": [-88.72, -0.22, -33.9],
+						"2.875": [-89.7, 1.23, -32.02],
+						"3.0": [-90.57, 2.17, -28.76],
+						"3.0417": [-90.78, 2.31, -27.52],
+						"3.125": [-91.04, 2.38, -24.87],
+						"3.25": [-91.32, 2.22, -19.1],
+						"3.375": [-91.55, 1.76, -12.04],
+						"3.5": [-91.82, 1.02, -4.62],
+						"3.625": [-92.2, 0.03, 2.2],
+						"3.75": [-92.78, -1.19, 7.48],
+						"3.875": [-93.79, -3.16, 11.62],
+						"4.0": [-95.08, -5.77, 14.7],
+						"4.125": [-96.48, -8.53, 16.96],
+						"4.25": [-97.77, -11, 18.64],
+						"4.375": [-98.78, -12.69, 19.98],
+						"4.5": [-99.37, -13.4, 20.75],
+						"4.625": [-99.74, -13.53, 20.9],
+						"4.75": [-99.98, -13.31, 20.65],
+						"4.875": [-100.23, -12.96, 20.27],
+						"5.0": [-100.61, -12.71, 20],
+						"5.0417": [-100.78, -12.69, 19.98],
+						"5.125": [-101, -12.7, 20.01],
+						"5.25": [-101.41, -12.72, 20.14],
+						"5.375": [-101.89, -12.76, 20.34],
+						"5.5": [-102.4, -12.8, 20.57],
+						"5.625": [-102.92, -12.84, 20.78],
+						"5.75": [-103.43, -12.87, 20.94],
+						"5.875": [-103.89, -12.88, 21],
+						"6.0": [-104.28, -12.87, 20.92],
+						"6.125": [-104.58, -12.82, 20.67],
+						"6.25": [-104.75, -12.73, 20.19],
+						"6.2917": [-104.78, -12.69, 19.98],
+						"6.375": [-103.9, -12.03, 16.43],
+						"6.5": [-101.8, -10.11, 6.23],
+						"6.625": [-102.02, -8.35, -3.11],
+						"6.75": [-102.72, -6.12, -14.99],
+						"6.875": [-103.09, -4.27, -24.66],
+						"6.9583": [-102.78, -3.69, -27.52],
+						"7.0": [-102.53, -3.66, -27.65],
+						"7.125": [-101.35, -4, -26.51],
+						"7.25": [-99.73, -4.8, -23.35],
+						"7.375": [-97.95, -5.81, -18.54],
+						"7.5": [-96.3, -6.81, -12.46],
+						"7.625": [-95.05, -7.54, -5.48],
+						"7.6667": [-94.78, -7.69, -3.02],
+						"7.75": [-94.39, -7.88, 3.31],
+						"7.875": [-94.19, -7.99, 15.71],
+						"8.0": [-94.28, -7.94, 29.61],
+						"8.125": [-94.51, -7.83, 42.76],
+						"8.25": [-94.72, -7.72, 52.95],
+						"8.3333": [-94.78, -7.69, 56.98],
+						"8.375": [-94.77, -7.69, 57.72],
+						"8.5": [-94.74, -7.72, 58.35],
+						"8.625": [-94.69, -7.75, 57.02],
+						"8.75": [-94.64, -7.79, 54.3],
+						"8.875": [-94.59, -7.83, 50.73],
+						"9.0": [-94.57, -7.84, 46.89],
+						"9.125": [-94.6, -7.82, 43.32],
+						"9.25": [-94.68, -7.76, 40.57],
+						"9.3333": [-94.78, -7.69, 39.48],
+						"9.375": [-94.84, -7.65, 39.16],
+						"9.5": [-95.15, -7.48, 38.56],
+						"9.625": [-95.57, -7.26, 38.38],
+						"9.75": [-96.06, -7.01, 38.51],
+						"9.875": [-96.56, -6.74, 38.82],
+						"10.0": [-97.01, -6.46, 39.2],
+						"10.125": [-97.36, -6.18, 39.51],
+						"10.25": [-97.55, -5.92, 39.65],
+						"10.375": [-97.53, -5.69, 39.48],
+						"10.5": [-97.29, -5.5, 39.07],
+						"10.625": [-96.87, -5.28, 38.47],
+						"10.75": [-96.3, -5.05, 37.74],
+						"10.875": [-95.63, -4.81, 36.94],
+						"11.0": [-94.92, -4.6, 36.1],
+						"11.125": [-94.21, -4.41, 35.3],
+						"11.25": [-93.54, -4.26, 34.59],
+						"11.375": [-92.96, -4.16, 34.01],
+						"11.5": [-92.53, -4.14, 33.62],
+						"11.625": [-92.28, -4.19, 33.48],
+						"11.75": [-92.28, -4.52, 33.86],
+						"11.875": [-92.63, -5.12, 34.81],
+						"12.0": [-93.2, -5.85, 36.11],
+						"12.125": [-93.84, -6.6, 37.48],
+						"12.25": [-94.42, -7.25, 38.69],
+						"12.375": [-94.78, -7.69, 39.48]
+					},
+					"position": {
+						"0.0": [-1, -0.73, -5],
+						"0.125": [-1, -0.73, -4.97],
+						"0.25": [-1, -0.73, -4.95],
+						"0.375": [-1, -0.73, -4.91],
+						"0.5": [-1, -0.73, -4.88],
+						"0.625": [-1, -0.73, -4.84],
+						"0.75": [-1, -0.73, -4.8],
+						"0.875": [-1, -0.73, -4.75],
+						"1.0": [-1, -0.73, -4.71],
+						"1.125": [-1, -0.73, -4.66],
+						"1.25": [-1, -0.73, -4.61],
+						"1.375": [-1, -0.73, -4.55],
+						"1.5": [-1, -0.73, -4.5],
+						"1.625": [-1, -0.73, -4.45],
+						"1.75": [-1, -0.73, -4.39],
+						"1.875": [-1, -0.73, -4.33],
+						"2.0": [-1, -0.73, -4.27],
+						"2.125": [-1, -0.73, -4.22],
+						"2.25": [-1, -0.73, -4.16],
+						"2.375": [-1, -0.73, -4.1],
+						"2.5": [-1, -0.73, -4.04],
+						"2.625": [-1, -0.73, -3.99],
+						"2.75": [-1, -0.73, -3.93],
+						"2.875": [-1, -0.73, -3.87],
+						"3.0": [-1, -0.73, -3.82],
+						"3.125": [-1, -0.73, -3.77],
+						"3.25": [-1, -0.73, -3.72],
+						"3.375": [-1, -0.73, -3.67],
+						"3.5": [-1, -0.73, -3.62],
+						"3.625": [-1, -0.73, -3.58],
+						"3.75": [-1, -0.73, -3.54],
+						"3.875": [-1, -0.73, -3.5],
+						"4.0": [-1, -0.73, -3.46],
+						"4.125": [-1, -0.73, -3.43],
+						"4.25": [-1, -0.73, -3.4],
+						"4.375": [-1, -0.73, -3.37],
+						"4.5": [-1, -0.73, -3.33],
+						"4.625": [-1, -0.73, -3.29],
+						"4.75": [-1, -0.73, -3.27],
+						"4.875": [-1, -0.73, -3.26],
+						"5.0": [-1, -0.73, -3.25],
+						"5.125": [-1, -0.73, -3.26],
+						"5.25": [-1, -0.73, -3.26],
+						"5.375": [-1, -0.73, -3.28],
+						"5.5": [-1, -0.73, -3.29],
+						"5.625": [-1, -0.73, -3.31],
+						"5.75": [-1, -0.73, -3.32],
+						"5.875": [-1, -0.73, -3.34],
+						"6.0": [-1, -0.73, -3.35],
+						"6.125": [-1, -0.73, -3.36],
+						"6.25": [-1, -0.73, -3.37],
+						"6.2917": [-1, -0.73, -3.37],
+						"6.375": [-1, -0.73, -3.36],
+						"6.5": [-1, -0.73, -3.32],
+						"6.625": [-1, -0.73, -3.27],
+						"6.75": [-1, -0.73, -3.25],
+						"6.875": [-1, -0.73, -3.3],
+						"6.9583": [-1, -0.73, -3.37],
+						"7.0": [-1, -0.73, -3.43],
+						"7.125": [-1, -0.73, -3.68],
+						"7.25": [-1, -0.73, -4.01],
+						"7.375": [-1, -0.73, -4.37],
+						"7.5": [-1, -0.73, -4.7],
+						"7.625": [-1, -0.73, -4.94],
+						"7.6667": [-1, -0.73, -5],
+						"7.75": [-1, -0.72, -5.09],
+						"7.875": [-1, -0.72, -5.12],
+						"8.0": [-1, -0.72, -5.06],
+						"8.125": [-1, -0.72, -5.01],
+						"8.1667": [-1, -0.73, -5],
+						"8.25": [-1, -0.72, -5],
+						"8.375": [-1, -0.72, -5],
+						"8.5": [-1, -0.72, -5],
+						"8.625": [-1, -0.72, -5],
+						"8.75": [-1, -0.72, -5],
+						"8.875": [-1, -0.72, -5],
+						"9.0": [-1, -0.72, -5],
+						"9.0417": [-1, -0.73, -5],
+						"9.125": [-1, -0.73, -5],
+						"9.25": [-1, -0.73, -5],
+						"9.375": [-1, -0.73, -5],
+						"9.5": [-1, -0.73, -5],
+						"9.625": [-1, -0.73, -5],
+						"9.75": [-1, -0.73, -5],
+						"9.875": [-1, -0.73, -5],
+						"10.0": [-1, -0.73, -5],
+						"10.125": [-1, -0.73, -5],
+						"10.25": [-1, -0.73, -5],
+						"10.375": [-1, -0.73, -5],
+						"10.5": [-1, -0.73, -5],
+						"10.625": [-1, -0.73, -5],
+						"10.75": [-1, -0.73, -5],
+						"10.875": [-1, -0.73, -5],
+						"11.0": [-1, -0.73, -5],
+						"11.125": [-1, -0.73, -5],
+						"11.25": [-1, -0.73, -5],
+						"11.375": [-1, -0.73, -5],
+						"11.5": [-1, -0.73, -5],
+						"11.625": [-1, -0.73, -5],
+						"11.75": [-1, -0.73, -5],
+						"11.875": [-1, -0.73, -5],
+						"12.0": [-1, -0.73, -5],
+						"12.125": [-1, -0.73, -5],
+						"12.25": [-1, -0.73, -5],
+						"12.375": [-1, -0.73, -5]
+					},
+					"scale": ["variable.is_first_person ? 0.8 : 1", 1, "variable.is_first_person ? 0.8 : 1"]
+				},
+				"rightItem": {
+					"scale": 0
+				},
+				"leftItem": {
+					"rotation": {
+						"0.0": [3.64, -10.57, 45.1],
+						"0.125": [3.64, -10.57, 45.1],
+						"0.25": [3.64, -10.57, 45.1],
+						"0.375": [3.64, -10.57, 45.1],
+						"0.5": [3.64, -10.57, 45.1],
+						"0.625": [3.64, -10.57, 45.1],
+						"0.75": [3.64, -10.57, 45.1],
+						"0.875": [3.64, -10.57, 45.1],
+						"1.0": [3.64, -10.57, 45.1],
+						"1.125": [3.64, -10.57, 45.1],
+						"1.25": [3.64, -10.57, 45.1],
+						"1.375": [3.64, -10.57, 45.1],
+						"1.5": [3.64, -10.57, 45.1],
+						"1.625": [3.64, -10.57, 45.1],
+						"1.75": [3.64, -10.57, 45.1],
+						"1.7917": [3.64, -10.57, 45.1],
+						"1.875": [3.5, -10.53, 45.35],
+						"2.0": [3.07, -10.43, 46.13],
+						"2.125": [2.91, -10.39, 46.41],
+						"2.25": [3.64, -10.57, 45.1],
+						"2.375": [4.37, -10.78, 43.76],
+						"2.5": [5.37, -11.13, 41.89],
+						"2.625": [6.57, -11.55, 39.62],
+						"2.75": [7.89, -12.01, 37.14],
+						"2.875": [9.27, -12.45, 34.58],
+						"3.0": [10.62, -12.81, 32.12],
+						"3.125": [11.87, -13.05, 29.91],
+						"3.25": [12.95, -13.12, 28.12],
+						"3.375": [13.79, -12.97, 26.89],
+						"3.5": [14.45, -12.46, 26.2],
+						"3.625": [14.94, -11.64, 26.05],
+						"3.75": [15.27, -10.59, 26.3],
+						"3.875": [15.49, -9.43, 26.83],
+						"4.0": [15.64, -8.24, 27.5],
+						"4.125": [15.74, -7.13, 28.19],
+						"4.25": [15.82, -6.19, 28.75],
+						"4.375": [15.93, -5.52, 29.06],
+						"4.5": [16, -5.3, 29.13],
+						"4.625": [16.04, -5.14, 29.18],
+						"4.75": [16.07, -5.04, 29.2],
+						"4.875": [16.09, -4.99, 29.22],
+						"5.0": [16.09, -4.98, 29.22],
+						"5.125": [16.09, -5, 29.22],
+						"5.25": [16.08, -5.04, 29.21],
+						"5.375": [16.06, -5.09, 29.19],
+						"5.5": [16.04, -5.15, 29.17],
+						"5.625": [16.02, -5.2, 29.16],
+						"5.75": [15.99, -5.24, 29.15],
+						"5.875": [15.97, -5.26, 29.14],
+						"6.0": [15.95, -5.25, 29.14],
+						"6.125": [15.94, -5.19, 29.16],
+						"6.25": [15.93, -5.09, 29.19],
+						"6.2917": [15.93, -5.05, 29.2],
+						"6.375": [16, -4.61, 29.2],
+						"6.5": [16.32, -3.57, 29.03],
+						"6.625": [16.66, -2.37, 28.87],
+						"6.75": [16.78, -1.34, 28.97],
+						"6.875": [16.45, -0.84, 29.57],
+						"6.9583": [15.86, -0.96, 30.37],
+						"7.0": [15.44, -1.18, 30.9],
+						"7.125": [13.56, -2.48, 33.21],
+						"7.25": [11.09, -4.42, 36.2],
+						"7.375": [8.41, -6.61, 39.41],
+						"7.5": [5.93, -8.68, 42.36],
+						"7.625": [4.06, -10.23, 44.6],
+						"7.6667": [3.64, -10.57, 45.1],
+						"7.75": [2.93, -11.12, 45.95],
+						"7.875": [2.77, -11.25, 46.15],
+						"8.0": [3.19, -10.92, 45.65],
+						"8.125": [3.6, -10.6, 45.15],
+						"8.1667": [3.64, -10.57, 45.1],
+						"8.25": [3.64, -10.57, 45.1],
+						"8.375": [3.64, -10.57, 45.1],
+						"8.5": [3.64, -10.57, 45.1],
+						"8.625": [3.64, -10.57, 45.1],
+						"8.75": [3.64, -10.57, 45.1],
+						"8.875": [3.64, -10.57, 45.1],
+						"9.0": [3.64, -10.57, 45.1],
+						"9.0417": [3.64, -10.57, 45.1],
+						"9.125": [3.64, -10.57, 45.1],
+						"9.25": [3.64, -10.57, 45.1],
+						"9.375": [3.64, -10.57, 45.1],
+						"9.5": [3.64, -10.57, 45.1],
+						"9.625": [3.64, -10.57, 45.1],
+						"9.75": [3.64, -10.57, 45.1],
+						"9.875": [3.64, -10.57, 45.1],
+						"10.0": [3.64, -10.57, 45.1],
+						"10.125": [3.64, -10.57, 45.1],
+						"10.25": [3.64, -10.57, 45.1],
+						"10.375": [3.64, -10.57, 45.1],
+						"10.5": [3.64, -10.57, 45.1],
+						"10.625": [3.64, -10.57, 45.1],
+						"10.75": [3.64, -10.57, 45.1],
+						"10.875": [3.64, -10.57, 45.1],
+						"11.0": [3.64, -10.57, 45.1],
+						"11.125": [3.64, -10.57, 45.1],
+						"11.25": [3.64, -10.57, 45.1],
+						"11.375": [3.64, -10.57, 45.1],
+						"11.5": [3.64, -10.57, 45.1],
+						"11.625": [3.64, -10.57, 45.1],
+						"11.75": [3.64, -10.57, 45.1],
+						"11.875": [3.64, -10.57, 45.1],
+						"12.0": [3.64, -10.57, 45.1],
+						"12.125": [3.64, -10.57, 45.1],
+						"12.25": [3.64, -10.57, 45.1],
+						"12.375": [3.64, -10.57, 45.1]
+					},
+					"position": [-0.98, -0.53, -1],
+					"scale": "variable.is_first_person ? 0.25 : 0.2"
+				},
+				"nata2": {
+					"rotation": [89.08, 15.51, 52.95]
+				}
+			}
+		},
+		"animation.seal.slash1.fpp": {
+			"animation_length": 999,
+			"bones": {
+				"root": {
+					"rotation": ["variable.is_first_person*0", "variable.is_first_person*180", "variable.is_first_person*0"]
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-94.78", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"],
+						"0.0833": ["variable.is_first_person*-84.9", "variable.is_first_person*7.69", "variable.is_first_person*-14.2"],
+						"0.125": ["variable.is_first_person*-77.62", "variable.is_first_person*7.69", "variable.is_first_person*-6.98"],
+						"0.1667": ["variable.is_first_person*-67.56", "variable.is_first_person*7.69", "variable.is_first_person*-14.2"],
+						"0.25": ["variable.is_first_person*-47.97", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"],
+						"0.3333": ["variable.is_first_person*-43.07", "variable.is_first_person*8.04", "variable.is_first_person*-40.5"],
+						"0.375": ["variable.is_first_person*-47.97", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"],
+						"0.4167": ["variable.is_first_person*-54.2", "variable.is_first_person*7.07", "variable.is_first_person*-39.81"],
+						"0.5": ["variable.is_first_person*-73.9", "variable.is_first_person*5.06", "variable.is_first_person*-40.89"],
+						"0.5833": ["variable.is_first_person*-93.36", "variable.is_first_person*3.31", "variable.is_first_person*-41.82"],
+						"0.625": ["variable.is_first_person*-99.27", "variable.is_first_person*3.02", "variable.is_first_person*-41.98"],
+						"0.6667": ["variable.is_first_person*-100.94", "variable.is_first_person*3.11", "variable.is_first_person*-41.93"],
+						"0.75": ["variable.is_first_person*-101.95", "variable.is_first_person*3.75", "variable.is_first_person*-41.59"],
+						"0.8333": ["variable.is_first_person*-100.75", "variable.is_first_person*4.78", "variable.is_first_person*-41.04"],
+						"0.9167": ["variable.is_first_person*-98.43", "variable.is_first_person*5.94", "variable.is_first_person*-40.42"],
+						"1.0": ["variable.is_first_person*-96.07", "variable.is_first_person*7", "variable.is_first_person*-39.85"],
+						"1.0833": ["variable.is_first_person*-94.78", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*1.49", "variable.is_first_person*-1.67", "variable.is_first_person*-5"],
+						"0.1667": ["variable.is_first_person*2.18", "variable.is_first_person*-2.96", "variable.is_first_person*-5"],
+						"0.25": ["variable.is_first_person*2.67", "variable.is_first_person*-3.9", "variable.is_first_person*-5"],
+						"0.3333": ["variable.is_first_person*2.84", "variable.is_first_person*-4.16", "variable.is_first_person*-5"],
+						"0.375": ["variable.is_first_person*2.67", "variable.is_first_person*-3.9", "variable.is_first_person*-5"],
+						"0.4167": ["variable.is_first_person*2.5", "variable.is_first_person*-3.69", "variable.is_first_person*-5"],
+						"0.5": ["variable.is_first_person*1.97", "variable.is_first_person*-3.04", "variable.is_first_person*-5"],
+						"0.5833": ["variable.is_first_person*1.43", "variable.is_first_person*-2.32", "variable.is_first_person*-5"],
+						"0.625": ["variable.is_first_person*1.24", "variable.is_first_person*-2.02", "variable.is_first_person*-5"],
+						"0.6667": ["variable.is_first_person*1.17", "variable.is_first_person*-1.88", "variable.is_first_person*-5"],
+						"0.75": ["variable.is_first_person*1.08", "variable.is_first_person*-1.59", "variable.is_first_person*-5"],
+						"0.8333": ["variable.is_first_person*1.04", "variable.is_first_person*-1.32", "variable.is_first_person*-5"],
+						"0.9167": ["variable.is_first_person*1.02", "variable.is_first_person*-1.08", "variable.is_first_person*-5"],
+						"1.0": ["variable.is_first_person*1.01", "variable.is_first_person*-0.87", "variable.is_first_person*-5"],
+						"1.0833": ["variable.is_first_person*1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"]
+					},
+					"scale": ["variable.is_first_person ? 0.8 : 1", 1, "variable.is_first_person ? 0.8 : 1"]
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-88.35", "variable.is_first_person*-18.19", "variable.is_first_person*4.88"],
+						"0.0417": ["variable.is_first_person*-108.12", "variable.is_first_person*-2.34", "variable.is_first_person*50.52"],
+						"0.0833": ["variable.is_first_person*-136.48", "variable.is_first_person*4.58", "variable.is_first_person*66.03"],
+						"0.125": ["variable.is_first_person*-149.12", "variable.is_first_person*7.66", "variable.is_first_person*75.52"],
+						"0.1667": ["variable.is_first_person*-100.18", "variable.is_first_person*-0.42", "variable.is_first_person*77.96"],
+						"0.2083": ["variable.is_first_person*-43.12", "variable.is_first_person*-7.34", "variable.is_first_person*73.02"],
+						"0.25": ["variable.is_first_person*-22.84", "variable.is_first_person*1.2", "variable.is_first_person*56.39"],
+						"0.2917": ["variable.is_first_person*-19.12", "variable.is_first_person*11.96", "variable.is_first_person*39.02"],
+						"0.3333": ["variable.is_first_person*-23.4", "variable.is_first_person*15.38", "variable.is_first_person*35.01"],
+						"0.4167": ["variable.is_first_person*-45.62", "variable.is_first_person*14.66", "variable.is_first_person*30.52"],
+						"0.5": ["variable.is_first_person*-65.6", "variable.is_first_person*2.85", "variable.is_first_person*19.76"],
+						"0.5833": ["variable.is_first_person*-86.95", "variable.is_first_person*-12.4", "variable.is_first_person*7.27"],
+						"0.625": ["variable.is_first_person*-94.1", "variable.is_first_person*-17.36", "variable.is_first_person*2.89"],
+						"0.6667": ["variable.is_first_person*-97.84", "variable.is_first_person*-19.54", "variable.is_first_person*0.25"],
+						"0.75": ["variable.is_first_person*-99.1", "variable.is_first_person*-19.42", "variable.is_first_person*-2.06"],
+						"0.8333": ["variable.is_first_person*-97.35", "variable.is_first_person*-18.19", "variable.is_first_person*-2.12"],
+						"0.9167": ["variable.is_first_person*-94.93", "variable.is_first_person*-18.25", "variable.is_first_person*-0.41"],
+						"1.0": ["variable.is_first_person*-91.14", "variable.is_first_person*-18.22", "variable.is_first_person*2.62"],
+						"1.0833": ["variable.is_first_person*-88.35", "variable.is_first_person*-18.19", "variable.is_first_person*4.88"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*-2", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.0417": ["variable.is_first_person*3", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*4.09", "variable.is_first_person*0.07", "variable.is_first_person*-5.46"],
+						"0.125": ["variable.is_first_person*3.7", "variable.is_first_person*0", "variable.is_first_person*-6"],
+						"0.1667": ["variable.is_first_person*0.3", "variable.is_first_person*-0.55", "variable.is_first_person*-6.3"],
+						"0.2083": ["variable.is_first_person*-3.1", "variable.is_first_person*-1.1", "variable.is_first_person*-6.6"],
+						"0.25": ["variable.is_first_person*-3.7", "variable.is_first_person*-1.2", "variable.is_first_person*-6.32"],
+						"0.2917": ["variable.is_first_person*-4.31", "variable.is_first_person*-1.3", "variable.is_first_person*-6.04"],
+						"0.3333": ["variable.is_first_person*-4.61", "variable.is_first_person*-0.93", "variable.is_first_person*-5.69"],
+						"0.4167": ["variable.is_first_person*-4.5", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.5": ["variable.is_first_person*-3", "variable.is_first_person*0.09", "variable.is_first_person*-4.93"],
+						"0.5833": ["variable.is_first_person*-1.08", "variable.is_first_person*0.02", "variable.is_first_person*-4.98"],
+						"0.625": ["variable.is_first_person*-0.45", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.6667": ["variable.is_first_person*-0.14", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.75": ["variable.is_first_person*-0.04", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.8333": ["variable.is_first_person*-0.3", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.9167": ["variable.is_first_person*-0.79", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"1.0": ["variable.is_first_person*-1.49", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"1.0833": ["variable.is_first_person*-2", "variable.is_first_person*0", "variable.is_first_person*-5"]
+					},
+					"scale": "variable.is_first_person ? 0.8 : 1"
+				},
+				"rightItem": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*3.64122", "variable.is_first_person*10.56587", "variable.is_first_person*-45.10091"],
+						"0.125": ["variable.is_first_person*6.55232", "variable.is_first_person*19.2004", "variable.is_first_person*-28.77903"],
+						"0.1667": ["variable.is_first_person*1.59057", "variable.is_first_person*6.08797", "variable.is_first_person*-27.87452"],
+						"0.375": ["variable.is_first_person*46.09", "variable.is_first_person*29.59", "variable.is_first_person*-27.87"],
+						"0.5": ["variable.is_first_person*1.59", "variable.is_first_person*6.09", "variable.is_first_person*-27.87"],
+						"0.75": ["variable.is_first_person*3.64122", "variable.is_first_person*10.56587", "variable.is_first_person*-45.10091"],
+						"1.0833": ["variable.is_first_person*3.64", "variable.is_first_person*10.57", "variable.is_first_person*-45.1"]
+					},
+					"position": ["variable.is_first_person*0.975", "variable.is_first_person*-0.525", "variable.is_first_person*-1"],
+					"scale": "variable.is_first_person ? 0.25 : 0.2"
+				},
+				"leftItem": {
+					"scale": 0
+				},
+				"nata": {
+					"rotation": ["variable.is_first_person*89.08", "variable.is_first_person*-15.51", "variable.is_first_person*-52.95"]
+				}
+			}
+		},
+		"animation.seal.slash1left.fpp": {
+			"animation_length": 999,
+			"bones": {
+				"root": {
+					"rotation": ["variable.is_first_person*0", "variable.is_first_person*180", "variable.is_first_person*0"]
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-88.35", "variable.is_first_person*18.19", "variable.is_first_person*-4.88"],
+						"0.0417": ["variable.is_first_person*-108.12", "variable.is_first_person*2.34", "variable.is_first_person*-50.52"],
+						"0.0833": ["variable.is_first_person*-136.48", "variable.is_first_person*-4.58", "variable.is_first_person*-66.03"],
+						"0.125": ["variable.is_first_person*-149.12", "variable.is_first_person*-7.66", "variable.is_first_person*-75.52"],
+						"0.1667": ["variable.is_first_person*-100.18", "variable.is_first_person*0.42", "variable.is_first_person*-77.96"],
+						"0.2083": ["variable.is_first_person*-43.12", "variable.is_first_person*7.34", "variable.is_first_person*-73.02"],
+						"0.25": ["variable.is_first_person*-22.84", "variable.is_first_person*-1.2", "variable.is_first_person*-56.39"],
+						"0.2917": ["variable.is_first_person*-19.12", "variable.is_first_person*-11.96", "variable.is_first_person*-39.02"],
+						"0.3333": ["variable.is_first_person*-23.4", "variable.is_first_person*-15.38", "variable.is_first_person*-35.01"],
+						"0.4167": ["variable.is_first_person*-45.62", "variable.is_first_person*-14.66", "variable.is_first_person*-30.52"],
+						"0.5": ["variable.is_first_person*-65.6", "variable.is_first_person*-2.85", "variable.is_first_person*-19.76"],
+						"0.5833": ["variable.is_first_person*-86.95", "variable.is_first_person*12.4", "variable.is_first_person*-7.27"],
+						"0.625": ["variable.is_first_person*-94.1", "variable.is_first_person*17.36", "variable.is_first_person*-2.89"],
+						"0.6667": ["variable.is_first_person*-97.84", "variable.is_first_person*19.54", "variable.is_first_person*-0.25"],
+						"0.75": ["variable.is_first_person*-99.1", "variable.is_first_person*19.42", "variable.is_first_person*2.06"],
+						"0.8333": ["variable.is_first_person*-97.35", "variable.is_first_person*18.19", "variable.is_first_person*2.12"],
+						"0.9167": ["variable.is_first_person*-94.93", "variable.is_first_person*18.25", "variable.is_first_person*0.41"],
+						"1.0": ["variable.is_first_person*-91.14", "variable.is_first_person*18.22", "variable.is_first_person*-2.62"],
+						"1.0833": ["variable.is_first_person*-88.35", "variable.is_first_person*18.19", "variable.is_first_person*-4.88"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*2", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.0417": ["variable.is_first_person*-3", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*-4.09", "variable.is_first_person*0.07", "variable.is_first_person*-5.46"],
+						"0.125": ["variable.is_first_person*-3.7", "variable.is_first_person*0", "variable.is_first_person*-6"],
+						"0.1667": ["variable.is_first_person*-0.3", "variable.is_first_person*-0.55", "variable.is_first_person*-6.3"],
+						"0.2083": ["variable.is_first_person*3.1", "variable.is_first_person*-1.1", "variable.is_first_person*-6.6"],
+						"0.25": ["variable.is_first_person*3.71", "variable.is_first_person*-1.2", "variable.is_first_person*-6.32"],
+						"0.2917": ["variable.is_first_person*4.31", "variable.is_first_person*-1.3", "variable.is_first_person*-6.04"],
+						"0.3333": ["variable.is_first_person*4.61", "variable.is_first_person*-0.93", "variable.is_first_person*-5.69"],
+						"0.4167": ["variable.is_first_person*4.5", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.5": ["variable.is_first_person*3", "variable.is_first_person*0.09", "variable.is_first_person*-4.93"],
+						"0.5833": ["variable.is_first_person*1.08", "variable.is_first_person*0.02", "variable.is_first_person*-4.98"],
+						"0.625": ["variable.is_first_person*0.45", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.6667": ["variable.is_first_person*0.14", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.75": ["variable.is_first_person*0.04", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.8333": ["variable.is_first_person*0.3", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.9167": ["variable.is_first_person*0.79", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"1.0": ["variable.is_first_person*1.49", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"1.0833": ["variable.is_first_person*2", "variable.is_first_person*0", "variable.is_first_person*-5"]
+					},
+					"scale": "variable.is_first_person ? 0.8 : 1"
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-94.78", "variable.is_first_person*-7.69", "variable.is_first_person*39.48"],
+						"0.0833": ["variable.is_first_person*-84.9", "variable.is_first_person*-7.69", "variable.is_first_person*14.2"],
+						"0.125": ["variable.is_first_person*-77.62", "variable.is_first_person*-7.69", "variable.is_first_person*6.98"],
+						"0.1667": ["variable.is_first_person*-67.56", "variable.is_first_person*-7.69", "variable.is_first_person*14.2"],
+						"0.25": ["variable.is_first_person*-47.97", "variable.is_first_person*-7.69", "variable.is_first_person*39.48"],
+						"0.3333": ["variable.is_first_person*-43.07", "variable.is_first_person*-8.04", "variable.is_first_person*40.5"],
+						"0.375": ["variable.is_first_person*-47.97", "variable.is_first_person*-7.69", "variable.is_first_person*39.48"],
+						"0.4167": ["variable.is_first_person*-54.2", "variable.is_first_person*-7.07", "variable.is_first_person*39.81"],
+						"0.5": ["variable.is_first_person*-73.9", "variable.is_first_person*-5.06", "variable.is_first_person*40.89"],
+						"0.5833": ["variable.is_first_person*-93.36", "variable.is_first_person*-3.31", "variable.is_first_person*41.82"],
+						"0.625": ["variable.is_first_person*-99.27", "variable.is_first_person*-3.02", "variable.is_first_person*41.98"],
+						"0.6667": ["variable.is_first_person*-100.94", "variable.is_first_person*-3.11", "variable.is_first_person*41.93"],
+						"0.75": ["variable.is_first_person*-101.95", "variable.is_first_person*-3.75", "variable.is_first_person*41.59"],
+						"0.8333": ["variable.is_first_person*-100.75", "variable.is_first_person*-4.78", "variable.is_first_person*41.04"],
+						"0.9167": ["variable.is_first_person*-98.43", "variable.is_first_person*-5.94", "variable.is_first_person*40.42"],
+						"1.0": ["variable.is_first_person*-96.07", "variable.is_first_person*-7", "variable.is_first_person*39.85"],
+						"1.0833": ["variable.is_first_person*-94.78", "variable.is_first_person*-7.69", "variable.is_first_person*39.48"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*-1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*-1.49", "variable.is_first_person*-1.67", "variable.is_first_person*-5"],
+						"0.1667": ["variable.is_first_person*-2.18", "variable.is_first_person*-2.96", "variable.is_first_person*-5"],
+						"0.25": ["variable.is_first_person*-2.67", "variable.is_first_person*-3.9", "variable.is_first_person*-5"],
+						"0.3333": ["variable.is_first_person*-2.84", "variable.is_first_person*-4.16", "variable.is_first_person*-5"],
+						"0.375": ["variable.is_first_person*-2.67", "variable.is_first_person*-3.9", "variable.is_first_person*-5"],
+						"0.4167": ["variable.is_first_person*-2.5", "variable.is_first_person*-3.69", "variable.is_first_person*-5"],
+						"0.5": ["variable.is_first_person*-1.97", "variable.is_first_person*-3.04", "variable.is_first_person*-5"],
+						"0.5833": ["variable.is_first_person*-1.43", "variable.is_first_person*-2.32", "variable.is_first_person*-5"],
+						"0.625": ["variable.is_first_person*-1.24", "variable.is_first_person*-2.02", "variable.is_first_person*-5"],
+						"0.6667": ["variable.is_first_person*-1.17", "variable.is_first_person*-1.88", "variable.is_first_person*-5"],
+						"0.75": ["variable.is_first_person*-1.08", "variable.is_first_person*-1.59", "variable.is_first_person*-5"],
+						"0.8333": ["variable.is_first_person*-1.04", "variable.is_first_person*-1.32", "variable.is_first_person*-5"],
+						"0.9167": ["variable.is_first_person*-1.02", "variable.is_first_person*-1.08", "variable.is_first_person*-5"],
+						"1.0": ["variable.is_first_person*-1.01", "variable.is_first_person*-0.87", "variable.is_first_person*-5"],
+						"1.0833": ["variable.is_first_person*-1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"]
+					},
+					"scale": ["variable.is_first_person ? 0.8 : 1", 1, "variable.is_first_person ? 0.8 : 1"]
+				},
+				"rightItem": {
+					"scale": 0
+				},
+				"leftItem": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*3.64122", "variable.is_first_person*-10.56587", "variable.is_first_person*45.10091"],
+						"0.125": ["variable.is_first_person*6.55232", "variable.is_first_person*-19.2004", "variable.is_first_person*28.77903"],
+						"0.1667": ["variable.is_first_person*1.59057", "variable.is_first_person*-6.08797", "variable.is_first_person*27.87452"],
+						"0.375": ["variable.is_first_person*46.09", "variable.is_first_person*-29.59", "variable.is_first_person*27.87"],
+						"0.5": ["variable.is_first_person*1.59", "variable.is_first_person*-6.09", "variable.is_first_person*27.87"],
+						"0.75": ["variable.is_first_person*3.64122", "variable.is_first_person*-10.56587", "variable.is_first_person*45.10091"],
+						"1.0833": ["variable.is_first_person*3.64", "variable.is_first_person*-10.57", "variable.is_first_person*45.1"]
+					},
+					"position": ["variable.is_first_person*-0.975", "variable.is_first_person*-0.525", "variable.is_first_person*-1"],
+					"scale": "variable.is_first_person ? 0.25 : 0.2"
+				},
+				"nata2": {
+					"rotation": ["variable.is_first_person*89.08", "variable.is_first_person*15.51", "variable.is_first_person*52.95"]
+				}
+			}
+		},
+		"animation.seal.slash2.fpp": {
+			"animation_length": 999,
+			"bones": {
+				"root": {
+					"rotation": ["variable.is_first_person*0", "variable.is_first_person*180", "variable.is_first_person*0"]
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-94.78", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"],
+						"0.0833": ["variable.is_first_person*-100.33", "variable.is_first_person*8.96", "variable.is_first_person*-17.58"],
+						"0.1667": ["variable.is_first_person*-107.04", "variable.is_first_person*10.43", "variable.is_first_person*9.83"],
+						"0.2083": ["variable.is_first_person*-108.78", "variable.is_first_person*10.69", "variable.is_first_person*18.52"],
+						"0.25": ["variable.is_first_person*-108.85", "variable.is_first_person*10.3", "variable.is_first_person*22.55"],
+						"0.3333": ["variable.is_first_person*-105.24", "variable.is_first_person*8.38", "variable.is_first_person*19.37"],
+						"0.375": ["variable.is_first_person*-102.78", "variable.is_first_person*7.69", "variable.is_first_person*16.52"],
+						"0.4167": ["variable.is_first_person*-100.58", "variable.is_first_person*7.47", "variable.is_first_person*14.43"],
+						"0.5": ["variable.is_first_person*-95.09", "variable.is_first_person*7.42", "variable.is_first_person*8.52"],
+						"0.5833": ["variable.is_first_person*-89.83", "variable.is_first_person*7.49", "variable.is_first_person*1.07"],
+						"0.6667": ["variable.is_first_person*-85.56", "variable.is_first_person*7.48", "variable.is_first_person*-6.6"],
+						"0.75": ["variable.is_first_person*-81.69", "variable.is_first_person*7.51", "variable.is_first_person*-15.24"],
+						"0.8333": ["variable.is_first_person*-80.45", "variable.is_first_person*7.54", "variable.is_first_person*-23.02"],
+						"0.9167": ["variable.is_first_person*-81.81", "variable.is_first_person*7.56", "variable.is_first_person*-26.7"],
+						"1.0": ["variable.is_first_person*-84.52", "variable.is_first_person*7.59", "variable.is_first_person*-30.26"],
+						"1.0833": ["variable.is_first_person*-87.9", "variable.is_first_person*7.63", "variable.is_first_person*-33.54"],
+						"1.1667": ["variable.is_first_person*-91.26", "variable.is_first_person*7.66", "variable.is_first_person*-36.39"],
+						"1.25": ["variable.is_first_person*-93.92", "variable.is_first_person*7.68", "variable.is_first_person*-38.63"],
+						"1.2917": ["variable.is_first_person*-94.78", "variable.is_first_person*7.69", "variable.is_first_person*-39.48"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*1", "variable.is_first_person*-1.1", "variable.is_first_person*-2.43"],
+						"0.1667": ["variable.is_first_person*1", "variable.is_first_person*-1.58", "variable.is_first_person*0.78"],
+						"0.2083": ["variable.is_first_person*1", "variable.is_first_person*-1.73", "variable.is_first_person*1.8"],
+						"0.25": ["variable.is_first_person*1", "variable.is_first_person*-1.79", "variable.is_first_person*2.18"],
+						"0.3333": ["variable.is_first_person*1", "variable.is_first_person*-1.85", "variable.is_first_person*2.47"],
+						"0.4167": ["variable.is_first_person*1", "variable.is_first_person*-1.83", "variable.is_first_person*2.23"],
+						"0.5": ["variable.is_first_person*1", "variable.is_first_person*-1.73", "variable.is_first_person*1.6"],
+						"0.5833": ["variable.is_first_person*1", "variable.is_first_person*-1.53", "variable.is_first_person*0.54"],
+						"0.6667": ["variable.is_first_person*1", "variable.is_first_person*-1.23", "variable.is_first_person*-0.98"],
+						"0.75": ["variable.is_first_person*1", "variable.is_first_person*-0.93", "variable.is_first_person*-2.54"],
+						"0.8333": ["variable.is_first_person*1", "variable.is_first_person*-0.73", "variable.is_first_person*-3.7"],
+						"0.9167": ["variable.is_first_person*1", "variable.is_first_person*-0.66", "variable.is_first_person*-4.2"],
+						"1.0": ["variable.is_first_person*1", "variable.is_first_person*-0.65", "variable.is_first_person*-4.52"],
+						"1.0833": ["variable.is_first_person*1", "variable.is_first_person*-0.67", "variable.is_first_person*-4.72"],
+						"1.1667": ["variable.is_first_person*1", "variable.is_first_person*-0.7", "variable.is_first_person*-4.85"],
+						"1.25": ["variable.is_first_person*1", "variable.is_first_person*-0.72", "variable.is_first_person*-4.95"],
+						"1.2917": ["variable.is_first_person*1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"]
+					},
+					"scale": ["variable.is_first_person ? 0.8 : 1", 1, "variable.is_first_person ? 0.8 : 1"]
+				},
+				"leftItem": {
+					"scale": 0
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-88.35", "variable.is_first_person*-18.19", "variable.is_first_person*4.88"],
+						"0.0833": ["variable.is_first_person*-41.94", "variable.is_first_person*-4.74", "variable.is_first_person*77.59"],
+						"0.1667": ["variable.is_first_person*-35.67", "variable.is_first_person*-4.92", "variable.is_first_person*80.04"],
+						"0.2083": ["variable.is_first_person*-41.94", "variable.is_first_person*-4.74", "variable.is_first_person*77.59"],
+						"0.25": ["variable.is_first_person*-72.46", "variable.is_first_person*-0.22", "variable.is_first_person*79.11"],
+						"0.2917": ["variable.is_first_person*-103.35", "variable.is_first_person*4.31", "variable.is_first_person*80.88"],
+						"0.3333": ["variable.is_first_person*-104.85", "variable.is_first_person*4.31", "variable.is_first_person*81.88"],
+						"0.375": ["variable.is_first_person*-106.35", "variable.is_first_person*4.31", "variable.is_first_person*82.88"],
+						"0.4167": ["variable.is_first_person*-107.1", "variable.is_first_person*4.31", "variable.is_first_person*82.38"],
+						"0.5": ["variable.is_first_person*-108.6", "variable.is_first_person*4.31", "variable.is_first_person*81.38"],
+						"0.5417": ["variable.is_first_person*-109.35", "variable.is_first_person*4.31", "variable.is_first_person*80.88"],
+						"0.5833": ["variable.is_first_person*-87.89", "variable.is_first_person*2.77", "variable.is_first_person*82.86"],
+						"0.6667": ["variable.is_first_person*-38.35", "variable.is_first_person*-0.69", "variable.is_first_person*80.88"],
+						"0.75": ["variable.is_first_person*-37.29", "variable.is_first_person*0.09", "variable.is_first_person*64.27"],
+						"0.8333": ["variable.is_first_person*-46.07", "variable.is_first_person*1.59", "variable.is_first_person*41.27"],
+						"0.9167": ["variable.is_first_person*-55.85", "variable.is_first_person*0.81", "variable.is_first_person*23.38"],
+						"1.0": ["variable.is_first_person*-66.79", "variable.is_first_person*-6.23", "variable.is_first_person*15.25"],
+						"1.0833": ["variable.is_first_person*-78.22", "variable.is_first_person*-15.28", "variable.is_first_person*13.16"],
+						"1.125": ["variable.is_first_person*-82.35", "variable.is_first_person*-18.19", "variable.is_first_person*11.88"],
+						"1.1667": ["variable.is_first_person*-85.43", "variable.is_first_person*-19.53", "variable.is_first_person*9.65"],
+						"1.25": ["variable.is_first_person*-87.75", "variable.is_first_person*-18.64", "variable.is_first_person*6.04"],
+						"1.2917": ["variable.is_first_person*-88.35", "variable.is_first_person*-18.19", "variable.is_first_person*4.88"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*-2", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*-4.31", "variable.is_first_person*-1.3", "variable.is_first_person*4.66"],
+						"0.1667": ["variable.is_first_person*-4.64", "variable.is_first_person*-1.36", "variable.is_first_person*5.9"],
+						"0.2083": ["variable.is_first_person*-4.31", "variable.is_first_person*-1.3", "variable.is_first_person*4.66"],
+						"0.25": ["variable.is_first_person*-2.62", "variable.is_first_person*-1.2", "variable.is_first_person*-1.27"],
+						"0.2917": ["variable.is_first_person*-1", "variable.is_first_person*-1.1", "variable.is_first_person*-7.2"],
+						"0.3333": ["variable.is_first_person*-1.1", "variable.is_first_person*-1.1", "variable.is_first_person*-7.2"],
+						"0.4167": ["variable.is_first_person*-1.3", "variable.is_first_person*-1.1", "variable.is_first_person*-7.2"],
+						"0.5": ["variable.is_first_person*-1.5", "variable.is_first_person*-1.1", "variable.is_first_person*-7.2"],
+						"0.5417": ["variable.is_first_person*-1.6", "variable.is_first_person*-1.1", "variable.is_first_person*-7.2"],
+						"0.5833": ["variable.is_first_person*-2.26", "variable.is_first_person*-1.14", "variable.is_first_person*-4.35"],
+						"0.6667": ["variable.is_first_person*-3.5", "variable.is_first_person*-1.1", "variable.is_first_person*1.6"],
+						"0.75": ["variable.is_first_person*-3.46", "variable.is_first_person*-1", "variable.is_first_person*1.44"],
+						"0.8333": ["variable.is_first_person*-3.3", "variable.is_first_person*-0.86", "variable.is_first_person*0.77"],
+						"0.9167": ["variable.is_first_person*-3.07", "variable.is_first_person*-0.69", "variable.is_first_person*-0.25"],
+						"1.0": ["variable.is_first_person*-2.8", "variable.is_first_person*-0.5", "variable.is_first_person*-1.46"],
+						"1.0833": ["variable.is_first_person*-2.51", "variable.is_first_person*-0.33", "variable.is_first_person*-2.72"],
+						"1.1667": ["variable.is_first_person*-2.26", "variable.is_first_person*-0.17", "variable.is_first_person*-3.86"],
+						"1.25": ["variable.is_first_person*-2.06", "variable.is_first_person*-0.04", "variable.is_first_person*-4.72"],
+						"1.2917": ["variable.is_first_person*-2", "variable.is_first_person*0", "variable.is_first_person*-5"]
+					},
+					"scale": "variable.is_first_person ? 0.8 : 1"
+				},
+				"rightItem": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*3.64122", "variable.is_first_person*10.56587", "variable.is_first_person*-45.10091"],
+						"0.125": ["variable.is_first_person*13.64", "variable.is_first_person*10.57", "variable.is_first_person*-27.6"],
+						"0.2917": ["variable.is_first_person*31.14", "variable.is_first_person*18.07", "variable.is_first_person*-27.6"],
+						"0.6667": ["variable.is_first_person*31.14", "variable.is_first_person*18.07", "variable.is_first_person*-27.6"],
+						"1.2917": ["variable.is_first_person*3.64122", "variable.is_first_person*10.56587", "variable.is_first_person*-45.10091"]
+					},
+					"position": ["variable.is_first_person*0.975", "variable.is_first_person*-0.525", "variable.is_first_person*-1"]
+				},
+				"nata": {
+					"rotation": ["variable.is_first_person*89.08", "variable.is_first_person*-15.51", "variable.is_first_person*-52.95"]
+				}
+			}
+		},
+		"animation.seal.slash2left.fpp": {
+			"animation_length": 999,
+			"bones": {
+				"root": {
+					"rotation": ["variable.is_first_person*0", "variable.is_first_person*180", "variable.is_first_person*0"]
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-88.35", "variable.is_first_person*18.19", "variable.is_first_person*-4.88"],
+						"0.0833": ["variable.is_first_person*-41.94", "variable.is_first_person*4.74", "variable.is_first_person*-77.59"],
+						"0.1667": ["variable.is_first_person*-35.67", "variable.is_first_person*4.92", "variable.is_first_person*-80.04"],
+						"0.2083": ["variable.is_first_person*-41.94", "variable.is_first_person*4.74", "variable.is_first_person*-77.59"],
+						"0.25": ["variable.is_first_person*-72.46", "variable.is_first_person*0.22", "variable.is_first_person*-79.11"],
+						"0.2917": ["variable.is_first_person*-103.35", "variable.is_first_person*-4.31", "variable.is_first_person*-80.88"],
+						"0.3333": ["variable.is_first_person*-104.85", "variable.is_first_person*-4.31", "variable.is_first_person*-81.88"],
+						"0.375": ["variable.is_first_person*-106.35", "variable.is_first_person*-4.31", "variable.is_first_person*-82.88"],
+						"0.4167": ["variable.is_first_person*-107.1", "variable.is_first_person*-4.31", "variable.is_first_person*-82.38"],
+						"0.5": ["variable.is_first_person*-108.6", "variable.is_first_person*-4.31", "variable.is_first_person*-81.38"],
+						"0.5417": ["variable.is_first_person*-109.35", "variable.is_first_person*-4.31", "variable.is_first_person*-80.88"],
+						"0.5833": ["variable.is_first_person*-87.89", "variable.is_first_person*-2.77", "variable.is_first_person*-82.86"],
+						"0.6667": ["variable.is_first_person*-38.35", "variable.is_first_person*0.69", "variable.is_first_person*-80.88"],
+						"0.75": ["variable.is_first_person*-37.29", "variable.is_first_person*-0.09", "variable.is_first_person*-64.27"],
+						"0.8333": ["variable.is_first_person*-46.07", "variable.is_first_person*-1.59", "variable.is_first_person*-41.27"],
+						"0.9167": ["variable.is_first_person*-55.85", "variable.is_first_person*-0.81", "variable.is_first_person*-23.38"],
+						"1.0": ["variable.is_first_person*-66.79", "variable.is_first_person*6.23", "variable.is_first_person*-15.25"],
+						"1.0833": ["variable.is_first_person*-78.22", "variable.is_first_person*15.28", "variable.is_first_person*-13.16"],
+						"1.125": ["variable.is_first_person*-82.35", "variable.is_first_person*18.19", "variable.is_first_person*-11.88"],
+						"1.1667": ["variable.is_first_person*-85.43", "variable.is_first_person*19.53", "variable.is_first_person*-9.65"],
+						"1.25": ["variable.is_first_person*-87.75", "variable.is_first_person*18.64", "variable.is_first_person*-6.04"],
+						"1.2917": ["variable.is_first_person*-88.35", "variable.is_first_person*18.19", "variable.is_first_person*-4.88"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*2", "variable.is_first_person*0", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*4.31", "variable.is_first_person*-1.3", "variable.is_first_person*4.66"],
+						"0.1667": ["variable.is_first_person*4.64", "variable.is_first_person*-1.36", "variable.is_first_person*5.9"],
+						"0.2083": ["variable.is_first_person*4.31", "variable.is_first_person*-1.3", "variable.is_first_person*4.66"],
+						"0.25": ["variable.is_first_person*2.62", "variable.is_first_person*-1.2", "variable.is_first_person*-1.27"],
+						"0.2917": ["variable.is_first_person*1", "variable.is_first_person*-1.1", "variable.is_first_person*-7.2"],
+						"0.3333": ["variable.is_first_person*1.1", "variable.is_first_person*-1.1", "variable.is_first_person*-7.2"],
+						"0.4167": ["variable.is_first_person*1.3", "variable.is_first_person*-1.1", "variable.is_first_person*-7.2"],
+						"0.5": ["variable.is_first_person*1.5", "variable.is_first_person*-1.1", "variable.is_first_person*-7.2"],
+						"0.5417": ["variable.is_first_person*1.6", "variable.is_first_person*-1.1", "variable.is_first_person*-7.2"],
+						"0.5833": ["variable.is_first_person*2.26", "variable.is_first_person*-1.14", "variable.is_first_person*-4.35"],
+						"0.6667": ["variable.is_first_person*3.5", "variable.is_first_person*-1.1", "variable.is_first_person*1.6"],
+						"0.75": ["variable.is_first_person*3.46", "variable.is_first_person*-1", "variable.is_first_person*1.44"],
+						"0.8333": ["variable.is_first_person*3.3", "variable.is_first_person*-0.86", "variable.is_first_person*0.77"],
+						"0.9167": ["variable.is_first_person*3.07", "variable.is_first_person*-0.69", "variable.is_first_person*-0.25"],
+						"1.0": ["variable.is_first_person*2.8", "variable.is_first_person*-0.5", "variable.is_first_person*-1.46"],
+						"1.0833": ["variable.is_first_person*2.51", "variable.is_first_person*-0.33", "variable.is_first_person*-2.72"],
+						"1.1667": ["variable.is_first_person*2.26", "variable.is_first_person*-0.17", "variable.is_first_person*-3.86"],
+						"1.25": ["variable.is_first_person*2.06", "variable.is_first_person*-0.04", "variable.is_first_person*-4.72"],
+						"1.2917": ["variable.is_first_person*2", "variable.is_first_person*0", "variable.is_first_person*-5"]
+					},
+					"scale": "variable.is_first_person ? 0.8 : 1"
+				},
+				"leftItem": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*3.64122", "variable.is_first_person*-10.56587", "variable.is_first_person*45.10091"],
+						"0.125": ["variable.is_first_person*13.64", "variable.is_first_person*-10.57", "variable.is_first_person*27.6"],
+						"0.2917": ["variable.is_first_person*31.14", "variable.is_first_person*-18.07", "variable.is_first_person*27.6"],
+						"0.6667": ["variable.is_first_person*31.14", "variable.is_first_person*-18.07", "variable.is_first_person*27.6"],
+						"1.2917": ["variable.is_first_person*3.64122", "variable.is_first_person*-10.56587", "variable.is_first_person*45.10091"]
+					},
+					"position": ["variable.is_first_person*-0.975", "variable.is_first_person*-0.525", "variable.is_first_person*-1"]
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_first_person*-94.78", "variable.is_first_person*-7.69", "variable.is_first_person*39.48"],
+						"0.0833": ["variable.is_first_person*-100.33", "variable.is_first_person*-8.96", "variable.is_first_person*17.58"],
+						"0.1667": ["variable.is_first_person*-107.04", "variable.is_first_person*-10.43", "variable.is_first_person*-9.83"],
+						"0.2083": ["variable.is_first_person*-108.78", "variable.is_first_person*-10.69", "variable.is_first_person*-18.52"],
+						"0.25": ["variable.is_first_person*-108.85", "variable.is_first_person*-10.3", "variable.is_first_person*-22.55"],
+						"0.3333": ["variable.is_first_person*-105.24", "variable.is_first_person*-8.38", "variable.is_first_person*-19.37"],
+						"0.375": ["variable.is_first_person*-102.78", "variable.is_first_person*-7.69", "variable.is_first_person*-16.52"],
+						"0.4167": ["variable.is_first_person*-100.58", "variable.is_first_person*-7.47", "variable.is_first_person*-14.43"],
+						"0.5": ["variable.is_first_person*-95.09", "variable.is_first_person*-7.42", "variable.is_first_person*-8.52"],
+						"0.5833": ["variable.is_first_person*-89.83", "variable.is_first_person*-7.49", "variable.is_first_person*-1.07"],
+						"0.6667": ["variable.is_first_person*-85.56", "variable.is_first_person*-7.48", "variable.is_first_person*6.6"],
+						"0.75": ["variable.is_first_person*-81.69", "variable.is_first_person*-7.51", "variable.is_first_person*15.24"],
+						"0.8333": ["variable.is_first_person*-80.45", "variable.is_first_person*-7.54", "variable.is_first_person*23.02"],
+						"0.9167": ["variable.is_first_person*-81.81", "variable.is_first_person*-7.56", "variable.is_first_person*26.7"],
+						"1.0": ["variable.is_first_person*-84.52", "variable.is_first_person*-7.59", "variable.is_first_person*30.26"],
+						"1.0833": ["variable.is_first_person*-87.9", "variable.is_first_person*-7.63", "variable.is_first_person*33.54"],
+						"1.1667": ["variable.is_first_person*-91.26", "variable.is_first_person*-7.66", "variable.is_first_person*36.39"],
+						"1.25": ["variable.is_first_person*-93.92", "variable.is_first_person*-7.68", "variable.is_first_person*38.63"],
+						"1.2917": ["variable.is_first_person*-94.78", "variable.is_first_person*-7.69", "variable.is_first_person*39.48"]
+					},
+					"position": {
+						"0.0": ["variable.is_first_person*-1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"],
+						"0.0833": ["variable.is_first_person*-1", "variable.is_first_person*-1.1", "variable.is_first_person*-2.43"],
+						"0.1667": ["variable.is_first_person*-1", "variable.is_first_person*-1.58", "variable.is_first_person*0.78"],
+						"0.2083": ["variable.is_first_person*-1", "variable.is_first_person*-1.73", "variable.is_first_person*1.8"],
+						"0.25": ["variable.is_first_person*-1", "variable.is_first_person*-1.79", "variable.is_first_person*2.18"],
+						"0.3333": ["variable.is_first_person*-1", "variable.is_first_person*-1.85", "variable.is_first_person*2.47"],
+						"0.4167": ["variable.is_first_person*-1", "variable.is_first_person*-1.83", "variable.is_first_person*2.23"],
+						"0.5": ["variable.is_first_person*-1", "variable.is_first_person*-1.73", "variable.is_first_person*1.6"],
+						"0.5833": ["variable.is_first_person*-1", "variable.is_first_person*-1.53", "variable.is_first_person*0.54"],
+						"0.6667": ["variable.is_first_person*-1", "variable.is_first_person*-1.23", "variable.is_first_person*-0.98"],
+						"0.75": ["variable.is_first_person*-1", "variable.is_first_person*-0.93", "variable.is_first_person*-2.54"],
+						"0.8333": ["variable.is_first_person*-1", "variable.is_first_person*-0.73", "variable.is_first_person*-3.7"],
+						"0.9167": ["variable.is_first_person*-1", "variable.is_first_person*-0.66", "variable.is_first_person*-4.2"],
+						"1.0": ["variable.is_first_person*-1", "variable.is_first_person*-0.65", "variable.is_first_person*-4.52"],
+						"1.0833": ["variable.is_first_person*-1", "variable.is_first_person*-0.67", "variable.is_first_person*-4.72"],
+						"1.1667": ["variable.is_first_person*-1", "variable.is_first_person*-0.7", "variable.is_first_person*-4.85"],
+						"1.25": ["variable.is_first_person*-1", "variable.is_first_person*-0.72", "variable.is_first_person*-4.95"],
+						"1.2917": ["variable.is_first_person*-1", "variable.is_first_person*-0.73", "variable.is_first_person*-5"]
+					},
+					"scale": ["variable.is_first_person ? 0.8 : 1", 1, "variable.is_first_person ? 0.8 : 1"]
+				},
+				"rightItem": {
+					"scale": 0
+				},
+				"nata2": {
+					"rotation": ["variable.is_first_person*89.08", "variable.is_first_person*15.51", "variable.is_first_person*52.95"]
+				}
+			}
+		},
+		"animation.seal.idle.tpp": {
+			"loop": true,
+			"animation_length": 2.5,
+			"bones": {
+				"root": {
+					"rotation": [0, 0, 0]
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": [-52.81, 11.07, -18.13],
+						"0.2083": [-54.43, 10.56, -18.74],
+						"0.4167": [-55.5, 10.22, -19.14],
+						"0.5": [-55.39, 10.26, -19.1],
+						"0.625": [-55.07, 10.36, -18.98],
+						"0.8333": [-54.05, 10.68, -18.59],
+						"1.0417": [-52.68, 11.12, -18.08],
+						"1.25": [-51.21, 11.58, -17.52],
+						"1.4583": [-49.93, 11.99, -17.04],
+						"1.6667": [-49.09, 12.25, -16.72],
+						"1.75": [-48.94, 12.3, -16.67],
+						"1.875": [-49, 12.28, -16.69],
+						"2.0833": [-50.02, 11.96, -17.08],
+						"2.2917": [-51.54, 11.47, -17.65],
+						"2.5": [-52.81, 11.07, -18.13]
+					}
+				},
+				"leftItem": {
+					"scale": 0
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": [6, -16.86, 11.32],
+						"0.2083": [6.34, -16.92, 11.47],
+						"0.4167": [7.2, -17.06, 11.83],
+						"0.625": [8.32, -17.23, 12.29],
+						"0.8333": [9.44, -17.41, 12.76],
+						"1.0417": [10.29, -17.55, 13.12],
+						"1.25": [10.64, -17.61, 13.27],
+						"1.4583": [10.29, -17.55, 13.12],
+						"1.6667": [9.44, -17.41, 12.76],
+						"1.875": [8.32, -17.23, 12.29],
+						"2.0833": [7.2, -17.06, 11.83],
+						"2.2917": [6.34, -16.92, 11.47],
+						"2.5": [6, -16.86, 11.32]
+					},
+					"position": [0, 0, 0.725]
+				},
+				"rightItem": {
+					"rotation": [3.64, 10.57, -45.1],
+					"position": [0.98, -0.53, -1],
+					"scale": "variable.is_third_person ? 0.2 : 0.25"
+				},
+				"nata": {
+					"rotation": [89.08, -15.51, -52.95]
+				},
+				"leftLeg2": {
+					"rotation": [-10.75758, -2.09688, -5.82668]
+				},
+				"rightLeg2": {
+					"rotation": [5.99911, 0.24993, 4.50943]
+				},
+				"waist": {
+					"rotation": {
+						"0.0": [0, 0, 0],
+						"0.2083": [0.18, 0, 0.03],
+						"0.4167": [0.64, 0, 0.11],
+						"0.625": [1.23, 0, 0.22],
+						"0.8333": [1.82, -0.01, 0.32],
+						"1.0417": [2.28, -0.01, 0.4],
+						"1.25": [2.46, -0.01, 0.43],
+						"1.4583": [2.28, -0.01, 0.4],
+						"1.6667": [1.82, -0.01, 0.32],
+						"1.875": [1.23, 0, 0.22],
+						"2.0833": [0.64, 0, 0.11],
+						"2.2917": [0.18, 0, 0.03],
+						"2.5": [0, 0, 0]
+					}
+				}
+			}
+		},
+		"animation.seal.idleleft.tpp": {
+			"loop": true,
+			"animation_length": 2.5,
+			"bones": {
+				"root": {
+					"rotation": [0, 0, 0]
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": [6, 16.86, -11.32],
+						"0.2083": [6.34, 16.92, -11.47],
+						"0.4167": [7.2, 17.06, -11.83],
+						"0.625": [8.32, 17.23, -12.29],
+						"0.8333": [9.44, 17.41, -12.76],
+						"1.0417": [10.29, 17.55, -13.12],
+						"1.25": [10.64, 17.61, -13.27],
+						"1.4583": [10.29, 17.55, -13.12],
+						"1.6667": [9.44, 17.41, -12.76],
+						"1.875": [8.32, 17.23, -12.29],
+						"2.0833": [7.2, 17.06, -11.83],
+						"2.2917": [6.34, 16.92, -11.47],
+						"2.5": [6, 16.86, -11.32]
+					},
+					"position": [0, 0, 0.725]
+				},
+				"leftItem": {
+					"rotation": [3.64, -10.57, 45.1],
+					"position": [-0.98, -0.53, -1],
+					"scale": "variable.is_third_person ? 0.2 : 0.25"
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": [-52.81, -11.07, 18.13],
+						"0.2083": [-54.43, -10.56, 18.74],
+						"0.4167": [-55.5, -10.22, 19.14],
+						"0.5": [-55.39, -10.26, 19.1],
+						"0.625": [-55.07, -10.36, 18.98],
+						"0.8333": [-54.05, -10.68, 18.59],
+						"1.0417": [-52.68, -11.12, 18.08],
+						"1.25": [-51.21, -11.58, 17.52],
+						"1.4583": [-49.93, -11.99, 17.04],
+						"1.6667": [-49.09, -12.25, 16.72],
+						"1.75": [-48.94, -12.3, 16.67],
+						"1.875": [-49, -12.28, 16.69],
+						"2.0833": [-50.02, -11.96, 17.08],
+						"2.2917": [-51.54, -11.47, 17.65],
+						"2.5": [-52.81, -11.07, 18.13]
+					}
+				},
+				"rightItem": {
+					"scale": 0
+				},
+				"leftLeg2": {
+					"rotation": [5.99911, -0.24993, -4.50943]
+				},
+				"rightLeg2": {
+					"rotation": [-10.75758, 2.09688, 5.82668]
+				},
+				"nata2": {
+					"rotation": [89.08, 15.51, 52.95]
+				},
+				"waist": {
+					"rotation": {
+						"0.0": [0, 0, 0],
+						"0.2083": [0.18, 0, 0.03],
+						"0.4167": [0.64, 0, 0.11],
+						"0.625": [1.23, 0, 0.22],
+						"0.8333": [1.82, -0.01, 0.32],
+						"1.0417": [2.28, -0.01, 0.4],
+						"1.25": [2.46, -0.01, 0.43],
+						"1.4583": [2.28, -0.01, 0.4],
+						"1.6667": [1.82, -0.01, 0.32],
+						"1.875": [1.23, 0, 0.22],
+						"2.0833": [0.64, 0, 0.11],
+						"2.2917": [0.18, 0, 0.03],
+						"2.5": [0, 0, 0]
+					}
+				}
+			}
+		},
+		"animation.seal.draw.tpp": {
+			"loop": "hold_on_last_frame",
+			"animation_length": 1,
+			"bones": {
+				"root": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*-5", "variable.is_third_person*0", "variable.is_third_person*-0.87"],
+						"0.25": ["variable.is_third_person*-5.67", "variable.is_third_person*0", "variable.is_third_person*-0.98"],
+						"0.375": ["variable.is_third_person*-2.56", "variable.is_third_person*0", "variable.is_third_person*-0.44"],
+						"0.5": ["variable.is_third_person*1.13", "variable.is_third_person*0", "variable.is_third_person*0.2"],
+						"0.5833": ["variable.is_third_person*1.37", "variable.is_third_person*0", "variable.is_third_person*0.24"],
+						"0.75": ["variable.is_third_person*-2", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"1.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*-16.21", "variable.is_third_person*3.8", "variable.is_third_person*-26.96"],
+						"0.375": ["variable.is_third_person*-21.01", "variable.is_third_person*1.3", "variable.is_third_person*-28.13"],
+						"0.5833": ["variable.is_third_person*-38.5", "variable.is_third_person*5.62", "variable.is_third_person*-23.69"],
+						"0.75": ["variable.is_third_person*-55.39", "variable.is_third_person*10.26", "variable.is_third_person*-19.1"],
+						"1.0": ["variable.is_third_person*-55.39", "variable.is_third_person*10.26", "variable.is_third_person*-19.1"]
+					}
+				},
+				"leftItem": {
+					"scale": 0
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*-65.48", "variable.is_third_person*-15.25", "variable.is_third_person*2.72"],
+						"0.25": ["variable.is_third_person*-77.61", "variable.is_third_person*-19.09", "variable.is_third_person*3.55"],
+						"0.375": ["variable.is_third_person*-58.6", "variable.is_third_person*-20.18", "variable.is_third_person*4.16"],
+						"0.5": ["variable.is_third_person*-25.89", "variable.is_third_person*-18.65", "variable.is_third_person*5.11"],
+						"0.5833": ["variable.is_third_person*-15.78", "variable.is_third_person*-18.25", "variable.is_third_person*6.48"],
+						"0.75": ["variable.is_third_person*6", "variable.is_third_person*-16.86", "variable.is_third_person*11.32"],
+						"1.0": ["variable.is_third_person*6", "variable.is_third_person*-16.86", "variable.is_third_person*11.32"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.75": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"],
+						"1.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"]
+					}
+				},
+				"rightItem": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*203.64", "variable.is_third_person*10.57", "variable.is_third_person*39.9"],
+						"0.125": ["variable.is_third_person*203.64", "variable.is_third_person*10.57", "variable.is_third_person*39.9"],
+						"0.2083": ["variable.is_third_person*179.57", "variable.is_third_person*10.57", "variable.is_third_person*29.67"],
+						"0.375": ["variable.is_third_person*62.9", "variable.is_third_person*10.57", "variable.is_third_person*-19.91"],
+						"0.5": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"0.5833": ["variable.is_third_person*-10.42", "variable.is_third_person*10.57", "variable.is_third_person*-51.08"],
+						"0.75": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"1.0": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"1.0": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"]
+					}
+				},
+				"nata": {
+					"rotation": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"]
+				},
+				"leftLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*-5.38", "variable.is_third_person*-1.05", "variable.is_third_person*-2.91"],
+						"0.375": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.5833": ["variable.is_third_person*-11.43", "variable.is_third_person*-2.23", "variable.is_third_person*-6.19"],
+						"0.75": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"1.0": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"]
+					}
+				},
+				"rightLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*3", "variable.is_third_person*0.12", "variable.is_third_person*2.25"],
+						"0.375": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.5833": ["variable.is_third_person*6.37", "variable.is_third_person*0.27", "variable.is_third_person*4.79"],
+						"0.75": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"1.0": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"]
+					}
+				},
+				"waist": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*12.8", "variable.is_third_person*-0.25", "variable.is_third_person*2.24"],
+						"0.375": ["variable.is_third_person*2", "variable.is_third_person*-0.13", "variable.is_third_person*0.35"],
+						"0.5": ["variable.is_third_person*-4.92", "variable.is_third_person*-0.04", "variable.is_third_person*-0.87"],
+						"0.5833": ["variable.is_third_person*-5.17", "variable.is_third_person*-0.01", "variable.is_third_person*-0.91"],
+						"0.75": ["variable.is_third_person*2", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"1.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				}
+			}
+		},
+		"animation.seal.drawleft.tpp": {
+			"loop": "hold_on_last_frame",
+			"animation_length": 1,
+			"bones": {
+				"root": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*-5", "variable.is_third_person*0", "variable.is_third_person*0.87"],
+						"0.25": ["variable.is_third_person*-5.67", "variable.is_third_person*0", "variable.is_third_person*0.98"],
+						"0.375": ["variable.is_third_person*-2.56", "variable.is_third_person*0", "variable.is_third_person*0.44"],
+						"0.5": ["variable.is_third_person*1.13", "variable.is_third_person*0", "variable.is_third_person*-0.2"],
+						"0.5833": ["variable.is_third_person*1.37", "variable.is_third_person*0", "variable.is_third_person*-0.24"],
+						"0.75": ["variable.is_third_person*-2", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"1.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*-65.48", "variable.is_third_person*15.25", "variable.is_third_person*-2.72"],
+						"0.25": ["variable.is_third_person*-77.61", "variable.is_third_person*19.09", "variable.is_third_person*-3.55"],
+						"0.375": ["variable.is_third_person*-58.6", "variable.is_third_person*20.18", "variable.is_third_person*-4.16"],
+						"0.5": ["variable.is_third_person*-25.89", "variable.is_third_person*18.65", "variable.is_third_person*-5.11"],
+						"0.5833": ["variable.is_third_person*-15.78", "variable.is_third_person*18.25", "variable.is_third_person*-6.48"],
+						"0.75": ["variable.is_third_person*6", "variable.is_third_person*16.86", "variable.is_third_person*-11.32"],
+						"1.0": ["variable.is_third_person*6", "variable.is_third_person*16.86", "variable.is_third_person*-11.32"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.75": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"],
+						"1.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"]
+					}
+				},
+				"leftItem": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*203.64", "variable.is_third_person*-10.57", "variable.is_third_person*-39.9"],
+						"0.125": ["variable.is_third_person*203.64", "variable.is_third_person*-10.57", "variable.is_third_person*-39.9"],
+						"0.2083": ["variable.is_third_person*179.57", "variable.is_third_person*-10.57", "variable.is_third_person*-29.67"],
+						"0.375": ["variable.is_third_person*62.9", "variable.is_third_person*-10.57", "variable.is_third_person*19.91"],
+						"0.5": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"0.5833": ["variable.is_third_person*-10.42", "variable.is_third_person*-10.57", "variable.is_third_person*51.08"],
+						"0.75": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"1.0": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"1.0": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"]
+					}
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*-16.21", "variable.is_third_person*-3.8", "variable.is_third_person*26.96"],
+						"0.375": ["variable.is_third_person*-21.01", "variable.is_third_person*-1.3", "variable.is_third_person*28.13"],
+						"0.5833": ["variable.is_third_person*-38.5", "variable.is_third_person*-5.62", "variable.is_third_person*23.69"],
+						"0.75": ["variable.is_third_person*-55.39", "variable.is_third_person*-10.26", "variable.is_third_person*19.1"],
+						"1.0": ["variable.is_third_person*-55.39", "variable.is_third_person*-10.26", "variable.is_third_person*19.1"]
+					}
+				},
+				"rightItem": {
+					"scale": 0
+				},
+				"leftLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*3", "variable.is_third_person*-0.12", "variable.is_third_person*-2.25"],
+						"0.375": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.5833": ["variable.is_third_person*6.37", "variable.is_third_person*-0.27", "variable.is_third_person*-4.79"],
+						"0.75": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"1.0": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"]
+					}
+				},
+				"rightLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*-5.38", "variable.is_third_person*1.05", "variable.is_third_person*2.91"],
+						"0.375": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.5833": ["variable.is_third_person*-11.43", "variable.is_third_person*2.23", "variable.is_third_person*6.19"],
+						"0.75": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"1.0": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"]
+					}
+				},
+				"nata2": {
+					"rotation": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"]
+				},
+				"waist": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.2083": ["variable.is_third_person*12.8", "variable.is_third_person*-0.25", "variable.is_third_person*2.24"],
+						"0.375": ["variable.is_third_person*2", "variable.is_third_person*-0.13", "variable.is_third_person*0.35"],
+						"0.5": ["variable.is_third_person*-4.92", "variable.is_third_person*-0.04", "variable.is_third_person*-0.87"],
+						"0.5833": ["variable.is_third_person*-5.17", "variable.is_third_person*-0.01", "variable.is_third_person*-0.91"],
+						"0.75": ["variable.is_third_person*2", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"1.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				}
+			}
+		},
+		"animation.seal.slash.tpp": {
+			"loop": "hold_on_last_frame",
+			"animation_length": 999,
+			"bones": {
+				"root": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.125": ["variable.is_third_person*-3.09", "variable.is_third_person*0", "variable.is_third_person*2.86"],
+						"0.1667": ["variable.is_third_person*-3.18", "variable.is_third_person*0", "variable.is_third_person*3.3"],
+						"0.25": ["variable.is_third_person*2.64", "variable.is_third_person*0", "variable.is_third_person*1.1"],
+						"0.2917": ["variable.is_third_person*4.75", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.4167": ["variable.is_third_person*3.53", "variable.is_third_person*0", "variable.is_third_person*-0.24"],
+						"0.625": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*-55.39", "variable.is_third_person*10.26", "variable.is_third_person*-19.1"],
+						"0.125": ["variable.is_third_person*-71.44", "variable.is_third_person*24.54", "variable.is_third_person*-14.3"],
+						"0.25": ["variable.is_third_person*-27.74", "variable.is_third_person*-1.26", "variable.is_third_person*-38.99"],
+						"0.4167": ["variable.is_third_person*-38.84", "variable.is_third_person*2.88", "variable.is_third_person*-30.59"],
+						"0.625": ["variable.is_third_person*-55.39", "variable.is_third_person*10.26", "variable.is_third_person*-19.1"]
+					}
+				},
+				"leftItem": {
+					"scale": {
+						"0.0": [0, 0, 0],
+						"0.125": [0, 0, 0],
+						"0.1667": [0, 0, 0],
+						"0.25": [0, 0, 0],
+						"0.2917": [0, 0, 0],
+						"0.4167": [0, 0, 0],
+						"0.625": [0, 0, 0]
+					}
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*6", "variable.is_third_person*-16.86", "variable.is_third_person*11.32"],
+						"0.125": ["variable.is_third_person*-98.82", "variable.is_third_person*0.42", "variable.is_third_person*66.61"],
+						"0.1667": ["variable.is_third_person*-116.28", "variable.is_third_person*3.31", "variable.is_third_person*79.92"],
+						"0.25": ["variable.is_third_person*-48.25", "variable.is_third_person*-7.83", "variable.is_third_person*80.68"],
+						"0.2917": ["variable.is_third_person*-11.34", "variable.is_third_person*-13.9", "variable.is_third_person*71.1"],
+						"0.4167": ["variable.is_third_person*2.73", "variable.is_third_person*-16.25", "variable.is_third_person*47.99"],
+						"0.625": ["variable.is_third_person*6", "variable.is_third_person*-16.86", "variable.is_third_person*11.32"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"],
+						"0.125": ["variable.is_third_person*0.85", "variable.is_third_person*0", "variable.is_third_person*-2.43"],
+						"0.1667": ["variable.is_third_person*0.98", "variable.is_third_person*0", "variable.is_third_person*-2.8"],
+						"0.25": ["variable.is_third_person*0.33", "variable.is_third_person*0", "variable.is_third_person*-0.93"],
+						"0.2917": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"],
+						"0.4167": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"],
+						"0.625": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"]
+					}
+				},
+				"rightItem": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"0.0833": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"0.125": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"0.1667": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"0.25": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"0.4167": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"0.625": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.0833": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.125": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.1667": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.25": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.4167": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.625": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"]
+					}
+				},
+				"nata": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.125": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.1667": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.25": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.2917": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.4167": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.625": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"]
+					}
+				},
+				"leftLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.125": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.1667": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.25": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.2917": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.4167": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.625": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"]
+					}
+				},
+				"rightLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.0833": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.125": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.1667": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.25": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.4167": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.625": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"]
+					}
+				},
+				"waist": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.125": ["variable.is_third_person*-6.9", "variable.is_third_person*-28.51", "variable.is_third_person*3.86"],
+						"0.25": ["variable.is_third_person*-1.73", "variable.is_third_person*7.87", "variable.is_third_person*0.96"],
+						"0.2917": ["variable.is_third_person*0", "variable.is_third_person*20", "variable.is_third_person*0"],
+						"0.4167": ["variable.is_third_person*0", "variable.is_third_person*12", "variable.is_third_person*0"],
+						"0.625": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				}
+			}
+		},
+		"animation.seal.slashleft.tpp": {
+			"animation_length": 999,
+			"bones": {
+				"root": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.125": ["variable.is_third_person*-3.09", "variable.is_third_person*0", "variable.is_third_person*-2.86"],
+						"0.1667": ["variable.is_third_person*-3.18", "variable.is_third_person*0", "variable.is_third_person*-3.3"],
+						"0.25": ["variable.is_third_person*2.64", "variable.is_third_person*0", "variable.is_third_person*-1.1"],
+						"0.2917": ["variable.is_third_person*4.75", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.4167": ["variable.is_third_person*3.53", "variable.is_third_person*0", "variable.is_third_person*0.24"],
+						"0.625": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*6", "variable.is_third_person*16.86", "variable.is_third_person*-11.32"],
+						"0.125": ["variable.is_third_person*-98.82", "variable.is_third_person*-0.42", "variable.is_third_person*-66.61"],
+						"0.1667": ["variable.is_third_person*-116.28", "variable.is_third_person*-3.31", "variable.is_third_person*-79.92"],
+						"0.25": ["variable.is_third_person*-48.25", "variable.is_third_person*7.83", "variable.is_third_person*-80.68"],
+						"0.2917": ["variable.is_third_person*-11.34", "variable.is_third_person*13.9", "variable.is_third_person*-71.1"],
+						"0.4167": ["variable.is_third_person*2.73", "variable.is_third_person*16.25", "variable.is_third_person*-47.99"],
+						"0.625": ["variable.is_third_person*6", "variable.is_third_person*16.86", "variable.is_third_person*-11.32"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"],
+						"0.125": ["variable.is_third_person*-0.85", "variable.is_third_person*0", "variable.is_third_person*-2.43"],
+						"0.1667": ["variable.is_third_person*-0.98", "variable.is_third_person*0", "variable.is_third_person*-2.8"],
+						"0.25": ["variable.is_third_person*-0.33", "variable.is_third_person*0", "variable.is_third_person*-0.93"],
+						"0.2917": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"],
+						"0.4167": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"],
+						"0.625": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"]
+					}
+				},
+				"leftItem": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"0.0833": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"0.125": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"0.1667": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"0.25": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"0.4167": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"0.625": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.0833": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.125": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.1667": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.25": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.4167": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.625": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"]
+					}
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*-55.39", "variable.is_third_person*-10.26", "variable.is_third_person*19.1"],
+						"0.125": ["variable.is_third_person*-71.44", "variable.is_third_person*-24.54", "variable.is_third_person*14.3"],
+						"0.25": ["variable.is_third_person*-27.74", "variable.is_third_person*1.26", "variable.is_third_person*38.99"],
+						"0.4167": ["variable.is_third_person*-38.84", "variable.is_third_person*-2.88", "variable.is_third_person*30.59"],
+						"0.625": ["variable.is_third_person*-55.39", "variable.is_third_person*-10.26", "variable.is_third_person*19.1"]
+					}
+				},
+				"rightItem": {
+					"scale": 0
+				},
+				"leftLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.0833": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.125": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.1667": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.25": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.4167": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.625": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"]
+					}
+				},
+				"rightLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.125": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.1667": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.25": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.2917": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.4167": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.625": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"]
+					}
+				},
+				"nata2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"],
+						"0.0833": ["variable.is_third_person*89.08", "variable.is_third_person*25.51", "variable.is_third_person*52.95"],
+						"0.125": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"],
+						"0.1667": ["variable.is_third_person*89.08", "variable.is_third_person*5.51", "variable.is_third_person*52.95"],
+						"0.25": ["variable.is_third_person*89.08", "variable.is_third_person*-5.51", "variable.is_third_person*52.95"],
+						"0.2917": ["variable.is_third_person*89.08", "variable.is_third_person*-5.51", "variable.is_third_person*52.95"],
+						"0.4167": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"],
+						"0.625": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"]
+					}
+				},
+				"waist": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.125": ["variable.is_third_person*-6.9", "variable.is_third_person*28.51", "variable.is_third_person*-3.86"],
+						"0.25": ["variable.is_third_person*-1.73", "variable.is_third_person*-7.87", "variable.is_third_person*-0.96"],
+						"0.2917": ["variable.is_third_person*0", "variable.is_third_person*-20", "variable.is_third_person*0"],
+						"0.4167": ["variable.is_third_person*0", "variable.is_third_person*-12", "variable.is_third_person*0"],
+						"0.625": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				}
+			}
+		},
+		"animation.seal.stab.tpp": {
+			"animation_length": 999,
+			"bones": {
+				"root": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.0833": ["variable.is_third_person*-5", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.125": ["variable.is_third_person*-3.09", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.25": ["variable.is_third_person*5.5", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.375": ["variable.is_third_person*3.41", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.5": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.6667": ["variable.is_third_person*-2", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"1.2917": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*-55.39", "variable.is_third_person*10.26", "variable.is_third_person*-19.1"],
+						"0.0833": ["variable.is_third_person*-60.84", "variable.is_third_person*3.72", "variable.is_third_person*-22.81"],
+						"0.125": ["variable.is_third_person*-50.11", "variable.is_third_person*5.26", "variable.is_third_person*-23.24"],
+						"0.25": ["variable.is_third_person*-11.23", "variable.is_third_person*13.25", "variable.is_third_person*-23.2"],
+						"0.375": ["variable.is_third_person*-45.26", "variable.is_third_person*11.09", "variable.is_third_person*-19.94"],
+						"0.4167": ["variable.is_third_person*-55.39", "variable.is_third_person*10.26", "variable.is_third_person*-19.1"],
+						"0.5": ["variable.is_third_person*-55.39", "variable.is_third_person*10.26", "variable.is_third_person*-19.1"],
+						"1.2917": ["variable.is_third_person*-55.39", "variable.is_third_person*10.26", "variable.is_third_person*-19.1"]
+					}
+				},
+				"leftItem": {
+					"scale": {
+						"0.0": [0, 0, 0],
+						"0.0833": [0, 0, 0],
+						"0.125": [0, 0, 0],
+						"0.25": [0, 0, 0],
+						"0.375": [0, 0, 0],
+						"0.4167": [0, 0, 0],
+						"0.5": [0, 0, 0],
+						"1.2917": [0, 0, 0]
+					}
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*6", "variable.is_third_person*-16.86", "variable.is_third_person*11.32"],
+						"0.0833": ["variable.is_third_person*49.91", "variable.is_third_person*-20.72", "variable.is_third_person*14.68"],
+						"0.125": ["variable.is_third_person*31.14", "variable.is_third_person*-16.28", "variable.is_third_person*17.53"],
+						"0.25": ["variable.is_third_person*-51.11", "variable.is_third_person*0.48", "variable.is_third_person*25.86"],
+						"0.375": ["variable.is_third_person*-7.97", "variable.is_third_person*-12.84", "variable.is_third_person*14.54"],
+						"0.4167": ["variable.is_third_person*6", "variable.is_third_person*-16.86", "variable.is_third_person*11.32"],
+						"0.5": ["variable.is_third_person*6", "variable.is_third_person*-16.86", "variable.is_third_person*11.32"],
+						"1.2917": ["variable.is_third_person*6", "variable.is_third_person*-16.86", "variable.is_third_person*11.32"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"],
+						"1.2917": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"]
+					}
+				},
+				"rightItem": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"0.0833": ["variable.is_third_person*-1.37", "variable.is_third_person*-9.39", "variable.is_third_person*-46.36"],
+						"0.125": ["variable.is_third_person*1.93", "variable.is_third_person*0.11", "variable.is_third_person*-46.26"],
+						"0.25": ["variable.is_third_person*35.27", "variable.is_third_person*40.81", "variable.is_third_person*-45.39"],
+						"0.375": ["variable.is_third_person*6.39", "variable.is_third_person*17.89", "variable.is_third_person*-45.14"],
+						"0.4167": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"0.5": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"],
+						"1.2917": ["variable.is_third_person*3.64", "variable.is_third_person*10.57", "variable.is_third_person*-45.1"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.0833": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.125": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.25": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.375": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.4167": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.5": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"1.2917": ["variable.is_third_person*0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"]
+					},
+					"scale": {
+						"0.0": ["variable.is_third_person ? 0.2 : 0.25", "variable.is_third_person ? 0.2 : 0.25", "variable.is_third_person ? 0.2 : 0.25"],
+						"1.2917": ["variable.is_third_person ? 0.2 : 0.25", "variable.is_third_person ? 0.2 : 0.25", "variable.is_third_person ? 0.2 : 0.25"]
+					}
+				},
+				"nata": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.0833": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.125": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.25": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.375": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.4167": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"0.5": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"],
+						"1.2917": ["variable.is_third_person*89.08", "variable.is_third_person*-15.51", "variable.is_third_person*-52.95"]
+					}
+				},
+				"leftLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.0833": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.125": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.25": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.375": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.4167": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"0.5": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"],
+						"1.2917": ["variable.is_third_person*-10.76", "variable.is_third_person*-2.1", "variable.is_third_person*-5.83"]
+					}
+				},
+				"rightLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.0833": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.125": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.25": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.375": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.4167": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"0.5": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"],
+						"1.2917": ["variable.is_third_person*6", "variable.is_third_person*0.25", "variable.is_third_person*4.51"]
+					}
+				},
+				"waist": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.125": ["variable.is_third_person*14.19", "variable.is_third_person*14.98", "variable.is_third_person*15.47"],
+						"0.25": ["variable.is_third_person*-3.29", "variable.is_third_person*-20.45", "variable.is_third_person*3.51"],
+						"0.2917": ["variable.is_third_person*-7.5", "variable.is_third_person*-27.5", "variable.is_third_person*0"],
+						"0.375": ["variable.is_third_person*-6.24", "variable.is_third_person*-20.22", "variable.is_third_person*-1.11"],
+						"0.5": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.6667": ["variable.is_third_person*4", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"1.2917": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				}
+			}
+		},
+		"animation.seal.stableft.tpp": {
+			"animation_length": 999,
+			"bones": {
+				"root": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.0833": ["variable.is_third_person*-5", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.125": ["variable.is_third_person*-3.09", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.25": ["variable.is_third_person*5.5", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.375": ["variable.is_third_person*3.41", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.5": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.6667": ["variable.is_third_person*-2", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"1.2917": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				},
+				"leftArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*6", "variable.is_third_person*16.86", "variable.is_third_person*-11.32"],
+						"0.0833": ["variable.is_third_person*49.91", "variable.is_third_person*20.72", "variable.is_third_person*-14.68"],
+						"0.125": ["variable.is_third_person*31.14", "variable.is_third_person*16.28", "variable.is_third_person*-17.53"],
+						"0.25": ["variable.is_third_person*-51.11", "variable.is_third_person*-0.48", "variable.is_third_person*-25.86"],
+						"0.375": ["variable.is_third_person*-7.97", "variable.is_third_person*12.84", "variable.is_third_person*-14.54"],
+						"0.4167": ["variable.is_third_person*6", "variable.is_third_person*16.86", "variable.is_third_person*-11.32"],
+						"0.5": ["variable.is_third_person*6", "variable.is_third_person*16.86", "variable.is_third_person*-11.32"],
+						"1.2917": ["variable.is_third_person*6", "variable.is_third_person*16.86", "variable.is_third_person*-11.32"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"],
+						"1.2917": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0.725"]
+					}
+				},
+				"leftItem": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"0.0833": ["variable.is_third_person*-1.37", "variable.is_third_person*9.39", "variable.is_third_person*46.36"],
+						"0.125": ["variable.is_third_person*1.93", "variable.is_third_person*-0.11", "variable.is_third_person*46.26"],
+						"0.25": ["variable.is_third_person*35.27", "variable.is_third_person*-40.81", "variable.is_third_person*45.39"],
+						"0.375": ["variable.is_third_person*6.39", "variable.is_third_person*-17.89", "variable.is_third_person*45.14"],
+						"0.4167": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"0.5": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"],
+						"1.2917": ["variable.is_third_person*3.64", "variable.is_third_person*-10.57", "variable.is_third_person*45.1"]
+					},
+					"position": {
+						"0.0": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.0833": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.125": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.25": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.375": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.4167": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"0.5": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"],
+						"1.2917": ["variable.is_third_person*-0.98", "variable.is_third_person*-0.53", "variable.is_third_person*-1"]
+					},
+					"scale": "variable.is_third_person ? 0.2 : 0.25"
+				},
+				"rightArm": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*-55.39", "variable.is_third_person*-10.26", "variable.is_third_person*19.1"],
+						"0.0833": ["variable.is_third_person*-60.84", "variable.is_third_person*-3.72", "variable.is_third_person*22.81"],
+						"0.125": ["variable.is_third_person*-50.11", "variable.is_third_person*-5.26", "variable.is_third_person*23.24"],
+						"0.25": ["variable.is_third_person*-11.23", "variable.is_third_person*-13.25", "variable.is_third_person*23.2"],
+						"0.375": ["variable.is_third_person*-45.26", "variable.is_third_person*-11.09", "variable.is_third_person*19.94"],
+						"0.4167": ["variable.is_third_person*-55.39", "variable.is_third_person*-10.26", "variable.is_third_person*19.1"],
+						"0.5": ["variable.is_third_person*-55.39", "variable.is_third_person*-10.26", "variable.is_third_person*19.1"],
+						"1.2917": ["variable.is_third_person*-55.39", "variable.is_third_person*-10.26", "variable.is_third_person*19.1"]
+					}
+				},
+				"rightItem": {
+					"scale": {
+						"0.0": [0, 0, 0],
+						"1.2917": [0, 0, 0]
+					}
+				},
+				"leftLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.0833": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.125": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.25": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.375": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.4167": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"0.5": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"],
+						"1.2917": ["variable.is_third_person*6", "variable.is_third_person*-0.25", "variable.is_third_person*-4.51"]
+					}
+				},
+				"rightLeg2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.0833": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.125": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.25": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.375": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.4167": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"0.5": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"],
+						"1.2917": ["variable.is_third_person*-10.76", "variable.is_third_person*2.1", "variable.is_third_person*5.83"]
+					}
+				},
+				"nata2": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"],
+						"0.0833": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"],
+						"0.125": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"],
+						"0.25": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"],
+						"0.375": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"],
+						"0.4167": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"],
+						"0.5": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"],
+						"1.2917": ["variable.is_third_person*89.08", "variable.is_third_person*15.51", "variable.is_third_person*52.95"]
+					}
+				},
+				"waist": {
+					"rotation": {
+						"0.0": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.125": ["variable.is_third_person*14.19", "variable.is_third_person*-14.98", "variable.is_third_person*-15.47"],
+						"0.25": ["variable.is_third_person*-3.29", "variable.is_third_person*20.45", "variable.is_third_person*-3.51"],
+						"0.2917": ["variable.is_third_person*-7.5", "variable.is_third_person*27.5", "variable.is_third_person*0"],
+						"0.375": ["variable.is_third_person*-6.24", "variable.is_third_person*20.22", "variable.is_third_person*1.11"],
+						"0.5": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"0.6667": ["variable.is_third_person*4", "variable.is_third_person*0", "variable.is_third_person*0"],
+						"1.2917": ["variable.is_third_person*0", "variable.is_third_person*0", "variable.is_third_person*0"]
+					}
+				}
+			}
+		}
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

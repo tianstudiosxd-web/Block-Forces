@@ -11,10 +11,10 @@ import {
   scheduleNextFrame,
 } from '../lib/blockForceScene';
 import { soundEngine } from '../lib/soundEngine';
-import { useIsTouchHudDevice, useViewportSize } from '../lib/touchHud';
+import { useViewportSize } from '../lib/touchHud';
 import { WeaponIcon3D } from './WeaponIcon3D';
 
-type StashCategoryId = 'rifle' | 'shotgun' | 'sniper' | 'smg' | 'pistol';
+type StashCategoryId = 'rifle' | 'shotgun' | 'sniper' | 'smg' | 'pistol' | 'melee';
 
 interface StashCategoryTab {
   id: StashCategoryId;
@@ -27,6 +27,7 @@ const STASH_CATEGORIES: StashCategoryTab[] = [
   { id: 'sniper', label: 'SNIPER' },
   { id: 'smg', label: 'SMG' },
   { id: 'pistol', label: 'PISTOL' },
+  { id: 'melee', label: 'MELEE' },
 ];
 
 const WEAPON_CATEGORY_MAP: Record<PrimaryWeaponId, StashCategoryId> = {
@@ -107,11 +108,10 @@ interface StashModalProps {
 }
 
 export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
-  const isTouchHud = useIsTouchHudDevice();
   const viewport = useViewportSize();
-  const isCompactPhone = isTouchHud && viewport.height < 520;
-  const isTabletTouch = isTouchHud && !isCompactPhone;
-  const isNarrowWidth = viewport.width < 680;
+  const uiScale = Math.min(1, Math.max(0.5, Math.min(viewport.width / 1280, viewport.height / 720)));
+  const px = (windowsPx: number, minPx = 0) => Math.max(minPx, Math.round(windowsPx * uiScale));
+  const scaledBorder = uiScale < 0.7 ? 2 : 3;
 
   const defaultCategory = useMemo<StashCategoryId>(() => {
     if (initialWeaponId && WEAPON_CATEGORY_MAP[initialWeaponId]) {
@@ -415,84 +415,52 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
 
   return (
     <div
-      className={`ore-modal-backdrop fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#16181c] select-none ${
-        isCompactPhone
-          ? 'gap-1.5 p-1.5'
-          : isTabletTouch
-            ? 'gap-2.5 p-2.5'
-            : 'gap-2 p-2 sm:gap-3 sm:p-3.5 md:p-4'
-      }`}
+      className="ore-modal-backdrop fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#16181c] select-none"
+      style={{ gap: `${px(12, 6)}px`, padding: `${px(16, 6)}px` }}
       role="dialog"
       aria-modal="true"
       aria-label="Stash"
     >
       {/* Top section: Col 1 = vertical #GUN NAME + STATS panel, Cols 2-5 = rotatable #3D GUN MODEL */}
       <div
-        className={`grid min-h-0 flex-1 grid-cols-5 ${
-          isCompactPhone
-            ? 'gap-1.5'
-            : isTabletTouch
-              ? 'gap-2'
-              : 'gap-2 sm:gap-2.5 md:gap-3'
-        }`}
+        className="grid min-h-0 flex-1 grid-cols-5"
+        style={{ gap: `${px(12, 6)}px` }}
       >
         {/* Left tall STATS box — aligned 1:1 with the first category column below */}
         <div
-          className={`ore-panel col-span-1 flex min-h-0 flex-col overflow-hidden ${
-            isCompactPhone
-              ? 'px-1.5 py-1.5'
-              : isTabletTouch
-                ? 'px-2 py-2'
-                : 'px-2 py-2 sm:px-2.5 sm:py-2.5 md:px-3 md:py-3'
-          }`}
+          className="ore-panel col-span-1 flex min-h-0 flex-col overflow-hidden"
+          style={{
+            padding: `${px(12, 6)}px ${px(12, 6)}px`,
+            borderWidth: `${scaledBorder}px`,
+          }}
         >
           <h2
-            className={`font-mc-ten shrink-0 text-center leading-tight text-white uppercase [text-shadow:0_2px_0_#141516] ${
-              isCompactPhone
-                ? 'text-[10px] tracking-wide'
-                : isTabletTouch
-                  ? 'text-xs tracking-wide'
-                  : isNarrowWidth
-                    ? 'text-[10px] tracking-normal'
-                    : 'text-sm tracking-wider md:text-lg lg:text-xl'
-            }`}
+            className="font-mc-ten shrink-0 text-center leading-tight tracking-wider text-white uppercase [text-shadow:0_2px_0_#141516]"
+            style={{ fontSize: `${px(20, 10)}px` }}
           >
             {activeWeapon ? activeWeapon.name : activeCategory.label}
           </h2>
 
           <div
-            className={`font-mc-ten shrink-0 leading-none text-white uppercase [text-shadow:0_1px_0_#141516] ${
-              isCompactPhone
-                ? 'mt-1.5 text-[8.5px] tracking-wide'
-                : isTabletTouch
-                  ? 'mt-2 text-[11px] tracking-wide'
-                  : 'mt-2 text-[9px] tracking-wider sm:mt-2.5 sm:text-xs md:mt-3 md:text-base'
-            }`}
+            className="font-mc-ten shrink-0 leading-none tracking-wider text-white uppercase [text-shadow:0_1px_0_#141516]"
+            style={{ marginTop: `${px(12, 6)}px`, fontSize: `${px(16, 8.5)}px` }}
           >
             STATS
           </div>
 
           <div
-            className={`ore-scroll flex min-h-0 flex-1 flex-col overflow-y-auto ${
-              isCompactPhone
-                ? 'mt-1.5 gap-2 pr-0.5'
-                : isTabletTouch
-                  ? 'mt-2 gap-2.5 pr-0.5'
-                  : 'mt-2 gap-2 sm:mt-2.5 sm:gap-2.5 md:mt-2.5 md:gap-3'
-            }`}
+            className="ore-scroll flex min-h-0 flex-1 flex-col overflow-y-auto pr-0.5"
+            style={{ marginTop: `${px(10, 6)}px`, gap: `${px(12, 6)}px` }}
           >
             {statBars.map((stat) => (
-              <div key={stat.key} className="flex shrink-0 flex-col gap-0.5 sm:gap-1">
+              <div
+                key={stat.key}
+                className="flex shrink-0 flex-col"
+                style={{ gap: `${px(4, 2)}px` }}
+              >
                 <div
-                  className={`flex flex-wrap items-baseline justify-between gap-x-1 leading-none ${
-                    isCompactPhone
-                      ? 'text-[7.5px]'
-                      : isTabletTouch
-                        ? 'text-[9.5px]'
-                        : isNarrowWidth
-                          ? 'text-[7px]'
-                          : 'text-[9px] md:text-[11px]'
-                  }`}
+                  className="flex flex-wrap items-baseline justify-between gap-x-1 leading-none"
+                  style={{ fontSize: `${px(11, 7)}px` }}
                 >
                   <span className="font-mc-ten whitespace-nowrap text-[#b9c0c7] uppercase">
                     {stat.label}
@@ -502,9 +470,8 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                   </span>
                 </div>
                 <div
-                  className={`w-full overflow-hidden bg-[#1a1b1e] ${
-                    isCompactPhone ? 'h-[3px]' : isTabletTouch ? 'h-[4px]' : 'h-[3px] sm:h-[4px] md:h-[5px]'
-                  }`}
+                  className="w-full overflow-hidden bg-[#1a1b1e]"
+                  style={{ height: `${px(5, 3)}px` }}
                 >
                   <div
                     className="h-full bg-[#e6edf5] transition-[width] duration-200"
@@ -537,27 +504,17 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
               soundEngine.playClick();
               onClose();
             }}
-            className={`ore-btn-stone absolute top-0 right-0 z-10 flex cursor-pointer items-center justify-center ${
-              isCompactPhone
-                ? 'h-6 w-6'
-                : isTabletTouch
-                  ? 'h-8 w-8'
-                  : 'h-7 w-7 sm:h-8 sm:w-8 md:h-9 md:w-9'
-            }`}
+            className="ore-btn-stone absolute top-0 right-0 z-10 flex cursor-pointer items-center justify-center"
+            style={{ width: `${px(36, 26)}px`, height: `${px(36, 26)}px` }}
           >
-            <X className={isCompactPhone ? 'h-3 w-3' : 'h-3.5 w-3.5 sm:h-4 sm:w-4'} />
+            <X style={{ width: `${px(16, 12)}px`, height: `${px(16, 12)}px` }} />
           </button>
 
           {!activeWeapon && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#16181c] px-2 text-center">
               <span
-                className={`font-mc-ten leading-tight tracking-widest text-[#7a828c] uppercase ${
-                  isCompactPhone
-                    ? 'text-[10px]'
-                    : isTabletTouch
-                      ? 'text-sm'
-                      : 'text-xs sm:text-sm md:text-base'
-                }`}
+                className="font-mc-ten leading-tight tracking-widest text-[#7a828c] uppercase"
+                style={{ fontSize: `${px(16, 10)}px` }}
               >
                 NO {activeCategory.label} AVAILABLE
               </span>
@@ -567,9 +524,8 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
           {activeWeapon && (modelLoading || !rendererReady) && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#16181c]">
               <span
-                className={`font-mc-ten tracking-widest text-[#9ea4ab] uppercase ${
-                  isCompactPhone ? 'text-[9px]' : 'text-[10px] sm:text-xs'
-                }`}
+                className="font-mc-ten tracking-widest text-[#9ea4ab] uppercase"
+                style={{ fontSize: `${px(12, 9)}px` }}
               >
                 Loading
               </span>
@@ -578,21 +534,12 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
         </div>
       </div>
 
-      {/* Bottom section: 5 category header tabs on top, and 5 weapon card slots below showing ONLY the selected type */}
-      <div
-        className={`flex shrink-0 flex-col ${
-          isCompactPhone ? 'gap-1' : isTabletTouch ? 'gap-1.5' : 'gap-1.5'
-        }`}
-      >
-        {/* Category tab headers */}
+      {/* Bottom section: category header tabs on top (horizontally scrollable), and 5 weapon card slots below */}
+      <div className="flex shrink-0 flex-col" style={{ gap: `${px(6, 4)}px` }}>
+        {/* Category tab headers (horizontally scrollable) */}
         <div
-          className={`grid grid-cols-5 ${
-            isCompactPhone
-              ? 'gap-1.5'
-              : isTabletTouch
-                ? 'gap-2'
-                : 'gap-2 sm:gap-2.5 md:gap-3'
-          }`}
+          className="ore-scroll flex flex-nowrap overflow-x-auto overflow-y-hidden pb-1 snap-x touch-pan-x"
+          style={{ gap: `${px(12, 6)}px` }}
         >
           {STASH_CATEGORIES.map((cat) => {
             const isTabActive = cat.id === selectedCategory;
@@ -602,19 +549,18 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                 type="button"
                 aria-pressed={isTabActive}
                 onClick={() => handleSelectCategory(cat.id)}
-                className={`font-mc-ten flex w-full cursor-pointer items-center justify-center whitespace-nowrap px-0.5 leading-none uppercase transition-colors ${
-                  isCompactPhone
-                    ? 'h-[22px] border-2 text-[8px] tracking-normal'
-                    : isTabletTouch
-                      ? 'h-[28px] border-[3px] text-[10.5px] tracking-wide'
-                      : isNarrowWidth
-                        ? 'h-[24px] border-2 text-[7.5px] tracking-normal'
-                        : 'h-[30px] border-[3px] text-xs tracking-wider md:h-[34px] md:text-sm'
-                } ${
+                className={`font-mc-ten flex shrink-0 flex-1 snap-start cursor-pointer items-center justify-center whitespace-nowrap leading-none tracking-wider uppercase transition-colors ${
                   isTabActive
                     ? 'border-[#63c241] bg-[#2a5c1d] text-white'
                     : 'border-[#1e1e1f] bg-[#313233] text-[#e5e9ee] hover:bg-[#3d3e40]'
                 }`}
+                style={{
+                  height: `${px(36, 24)}px`,
+                  minWidth: `${px(152, 76)}px`,
+                  borderWidth: `${scaledBorder}px`,
+                  paddingInline: `${px(16, 10)}px`,
+                  fontSize: `${px(14, 8.5)}px`,
+                }}
               >
                 {cat.label}
               </button>
@@ -623,35 +569,27 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
         </div>
 
         {/* Filtered weapon cards strictly for the selected category */}
-        <div
-          className={`grid grid-cols-5 ${
-            isCompactPhone
-              ? 'gap-1.5'
-              : isTabletTouch
-                ? 'gap-2'
-                : 'gap-2 sm:gap-2.5 md:gap-3'
-          }`}
-        >
+        <div className="grid grid-cols-5" style={{ gap: `${px(12, 6)}px` }}>
           {Array.from({ length: STASH_SLOT_COUNT }).map((_, slotIdx) => {
             const weapon = categoryWeapons[slotIdx] ?? null;
             const isSelectedWeapon = Boolean(weapon && activeWeapon && weapon.id === activeWeapon.id);
-            const cardSizeClass = isCompactPhone
-              ? 'h-[62px] border-2 px-1 py-1'
-              : isTabletTouch
-                ? 'h-[96px] border-[3px] px-2 py-1.5'
-                : 'h-[74px] border-[3px] px-1.5 py-1.5 sm:h-[104px] sm:px-2.5 sm:py-2 md:h-[138px] md:px-3 md:py-2.5';
+            const cardStyle: React.CSSProperties = {
+              height: `${px(138, 66)}px`,
+              borderWidth: `${scaledBorder}px`,
+              padding: `${px(10, 4)}px ${px(12, 4)}px`,
+            };
 
             if (!weapon) {
               return (
                 <div
                   key={`empty-${selectedCategory}-${slotIdx}`}
                   aria-hidden="true"
-                  className={`flex w-full flex-col items-center justify-center border-[#1e1e1f] bg-[#1e1f22]/75 ${cardSizeClass}`}
+                  className="flex w-full flex-col items-center justify-center border-[#1e1e1f] bg-[#1e1f22]/75"
+                  style={cardStyle}
                 >
                   <span
-                    className={`font-mc-ten leading-none tracking-wider text-[#4f5660] uppercase ${
-                      isCompactPhone ? 'text-[7.5px]' : isTabletTouch ? 'text-[9.5px]' : 'text-[8px] sm:text-[10px]'
-                    }`}
+                    className="font-mc-ten leading-none tracking-wider text-[#4f5660] uppercase"
+                    style={{ fontSize: `${px(10, 7.5)}px` }}
                   >
                     EMPTY
                   </span>
@@ -667,20 +605,16 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                   soundEngine.playClick();
                   setSelectedWeaponId(weapon.id);
                 }}
-                className={`flex w-full cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden transition-colors ${cardSizeClass} ${
+                className={`flex w-full cursor-pointer flex-col items-center justify-center overflow-hidden transition-colors ${
                   isSelectedWeapon
                     ? 'border-[#63c241] bg-[#262b26]'
                     : 'border-[#1e1e1f] bg-[#252628] hover:bg-[#2f3033]'
                 }`}
+                style={{ ...cardStyle, gap: `${px(4, 2)}px` }}
               >
                 <span
-                  className={`font-mc-ten shrink-0 whitespace-nowrap leading-none text-white uppercase [text-shadow:0_1px_0_#141516] ${
-                    isCompactPhone
-                      ? 'text-[8.5px] tracking-normal'
-                      : isTabletTouch
-                        ? 'text-[11px] tracking-wide'
-                        : 'text-[9px] tracking-wide sm:text-xs md:text-sm'
-                  }`}
+                  className="font-mc-ten shrink-0 whitespace-nowrap leading-none tracking-wide text-white uppercase [text-shadow:0_1px_0_#141516]"
+                  style={{ fontSize: `${px(14, 8.5)}px` }}
                 >
                   {weapon.name}
                 </span>
@@ -688,13 +622,8 @@ export function StashModal({ initialWeaponId, onClose }: StashModalProps) {
                 <WeaponIcon3D
                   weaponId={weapon.id}
                   alt={weapon.name}
-                  className={`min-h-0 flex-1 w-full object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.65)] ${
-                    isCompactPhone
-                      ? 'max-h-[40px]'
-                      : isTabletTouch
-                        ? 'max-h-[64px]'
-                        : 'h-[46px] sm:h-[68px] md:h-[92px]'
-                  }`}
+                  className="min-h-0 flex-1 w-full object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.65)]"
+                  style={{ maxHeight: `${px(92, 42)}px` }}
                 />
               </button>
             );
