@@ -11258,10 +11258,10 @@ export function BlockForceGame({
         </div>
       )}
 
-      {/* Minimal FPS-style HP & Armor bars — no text, no background panel; customizable via HUD settings */}
+      {/* FPS-style HP & 5-segment Armor bars with left-side HP label; customizable via HUD settings */}
       {!result && (
         <div
-          className="pointer-events-none fixed z-20 flex flex-col justify-between gap-[3px]"
+          className="pointer-events-none fixed z-20 flex items-end gap-2"
           style={{
             left: vitalsRect.left,
             top: vitalsRect.top,
@@ -11270,19 +11270,39 @@ export function BlockForceGame({
             opacity: vitalsRect.opacity,
           }}
         >
-          <div className="h-[34%] w-full overflow-hidden shadow-[inset_0_0_0_1px_rgba(0,0,0,0.6),0_1px_2px_rgba(0,0,0,0.65)]">
-            <div
-              className="h-full bg-[#38bdf8] transition-[width] duration-100"
-              style={{ width: `${armorPct}%` }}
-            />
-          </div>
-          <div className="h-[52%] w-full overflow-hidden shadow-[inset_0_0_0_1px_rgba(0,0,0,0.6),0_1px_2px_rgba(0,0,0,0.65)]">
-            <div
-              className={`h-full transition-[width] duration-100 ${
-                hud.hp <= 30 ? 'bg-[#ff453a]' : 'bg-[#e0483e]'
-              }`}
-              style={{ width: `${hpPct}%` }}
-            />
+          <span
+            className={`font-mc-ten shrink-0 whitespace-nowrap leading-none tracking-wide tabular-nums [text-shadow:0_1px_2px_rgba(0,0,0,0.95)] ${
+              hud.hp <= 30 ? 'animate-pulse text-[#ff3b30]' : 'text-white'
+            }`}
+            style={{ fontSize: `${Math.max(10, Math.round(vitalsRect.height * 0.52))}px` }}
+          >
+            HP: {Math.round(hud.hp)}
+          </span>
+          <div className="flex h-full min-w-0 flex-1 flex-col gap-[3px]">
+            <div className="grid h-[40%] w-full grid-cols-5 gap-[3px]">
+              {[0, 1, 2, 3, 4].map((segIdx) => {
+                const segFill = Math.max(0, Math.min(100, (armorPct - segIdx * 20) * 5));
+                return (
+                  <div
+                    key={segIdx}
+                    className="h-full w-full overflow-hidden bg-black/50 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.7),0_1px_2px_rgba(0,0,0,0.65)]"
+                  >
+                    <div
+                      className="h-full bg-[#38bdf8] transition-[width] duration-100"
+                      style={{ width: `${segFill}%` }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex-1 w-full overflow-hidden bg-black/50 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.7),0_1px_2px_rgba(0,0,0,0.65)]">
+              <div
+                className={`h-full transition-[width] duration-100 ${
+                  hud.hp <= 30 ? 'animate-pulse bg-[#ff3b30]' : 'bg-white'
+                }`}
+                style={{ width: `${hpPct}%` }}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -11429,27 +11449,27 @@ export function BlockForceGame({
         </div>
       )}
 
-      {/* Windows / Desktop Action Keybind HUD strip (toggled via Settings) */}
+      {/* Windows / Desktop Action Keybind HUD strip (compact bottom-left grid so it never overlaps centered vitals bar) */}
       {!isTouchHud && account.settings.showKeybindGuide !== false && !hud.paused && !result && (
         <div className="pointer-events-none fixed bottom-0 left-0 z-20">
-          <div className="ore-dock-panel ore-skew-left -ml-5 flex min-h-[42px] items-center border-b-0 border-l-0 pl-8 pr-5">
-            <div className="ore-unskew-left flex flex-wrap items-center gap-2.5 text-[10px] text-[#cfd4dc] sm:gap-3 sm:text-[11px]">
-              <span className="font-mc-ten">
+          <div className="ore-dock-panel ore-skew-left -ml-5 flex min-h-[38px] items-center border-b-0 border-l-0 pl-7 pr-4 py-1">
+            <div className="ore-unskew-left grid grid-cols-2 gap-x-2.5 gap-y-0.5 text-[9.5px] leading-tight text-[#cfd4dc] lg:grid-cols-3 lg:text-[10.5px]">
+              <span className="font-mc-ten whitespace-nowrap">
                 <span className="text-[#ffd24d]">[LMB]</span> Fire
               </span>
-              <span className="font-mc-ten">
+              <span className="font-mc-ten whitespace-nowrap">
                 <span className="text-[#ffd24d]">[RMB]</span> Scope
               </span>
-              <span className="font-mc-ten">
+              <span className="font-mc-ten whitespace-nowrap">
                 <span className="text-[#ffd24d]">[R]</span> Reload
               </span>
-              <span className="font-mc-ten">
+              <span className="font-mc-ten whitespace-nowrap">
                 <span className="text-[#ffd24d]">[F]</span> Inspect
               </span>
-              <span className="font-mc-ten">
+              <span className="font-mc-ten whitespace-nowrap">
                 <span className="text-[#ffd24d]">[B]</span> Kit
               </span>
-              <span className="font-mc-ten">
+              <span className="font-mc-ten whitespace-nowrap">
                 <span className="text-[#ffd24d]">[Space]</span> Jump
               </span>
             </div>

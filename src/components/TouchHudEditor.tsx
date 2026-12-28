@@ -251,12 +251,24 @@ export function TouchHudEditor({
     }
     if (id === 'vitals') {
       return (
-        <div className="flex h-full w-full flex-col justify-between gap-[3px]">
-          <div className="h-[34%] w-full overflow-hidden shadow-[inset_0_0_0_1px_rgba(0,0,0,0.6),0_1px_2px_rgba(0,0,0,0.65)]">
-            <div className="h-full w-[72%] bg-[#38bdf8]" />
-          </div>
-          <div className="h-[52%] w-full overflow-hidden shadow-[inset_0_0_0_1px_rgba(0,0,0,0.6),0_1px_2px_rgba(0,0,0,0.65)]">
-            <div className="h-full w-[88%] bg-[#e0483e]" />
+        <div className="flex h-full w-full items-end gap-2">
+          <span className="font-mc-ten shrink-0 whitespace-nowrap text-[12px] leading-none tracking-wide text-white tabular-nums [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+            HP: 88
+          </span>
+          <div className="flex h-full min-w-0 flex-1 flex-col gap-[3px]">
+            <div className="grid h-[40%] w-full grid-cols-5 gap-[3px]">
+              {[100, 100, 100, 60, 0].map((fill, segIdx) => (
+                <div
+                  key={segIdx}
+                  className="h-full w-full overflow-hidden bg-black/50 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.7),0_1px_2px_rgba(0,0,0,0.65)]"
+                >
+                  <div className="h-full bg-[#38bdf8]" style={{ width: `${fill}%` }} />
+                </div>
+              ))}
+            </div>
+            <div className="flex-1 w-full overflow-hidden bg-black/50 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.7),0_1px_2px_rgba(0,0,0,0.65)]">
+              <div className="h-full w-[88%] bg-white" />
+            </div>
           </div>
         </div>
       );

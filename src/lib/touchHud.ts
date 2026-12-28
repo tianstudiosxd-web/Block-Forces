@@ -38,7 +38,7 @@ export const TOUCH_HUD_BASE_SIZES: Record<
   reload: { w: 40, h: 40, label: 'Reload' },
   kit: { w: 40, h: 40, label: 'Kit' },
   inspect: { w: 38, h: 38, label: 'Inspect' },
-  vitals: { w: 204, h: 15, label: 'HP & Armor' },
+  vitals: { w: 360, h: 24, label: 'HP & Armor' },
 };
 
 export const DEFAULT_TOUCH_HUD_LAYOUT: TouchHudLayout = {
@@ -51,7 +51,7 @@ export const DEFAULT_TOUCH_HUD_LAYOUT: TouchHudLayout = {
   reload: { x: 0.83, y: 0.73, scale: 1.0, opacity: 0.9 },
   kit: { x: 0.75, y: 0.73, scale: 1.0, opacity: 0.9 },
   inspect: { x: 0.75, y: 0.60, scale: 1.0, opacity: 0.85 },
-  vitals: { x: 0.5, y: 0.945, scale: 1.0, opacity: 0.92 },
+  vitals: { x: 0.5, y: 0.962, scale: 1.0, opacity: 0.95 },
 };
 
 /**
